@@ -169,7 +169,7 @@ struct PageView: UIViewRepresentable {
         }
         /// With finger drawing on, the first finger of a pinch or a two-finger tap must not write.
         private func dropPinchedStroke() {
-            guard penDown, fingers.areTogether else { return }
+            guard penDown, fingers.areTogether, canvas?.drawingPolicy == .anyInput else { return }
             hold?.invalidate()
             track = []
             dropStroke()
@@ -275,7 +275,8 @@ struct PageView: UIViewRepresentable {
             if changed { commit() }
             strokeTool = t
             view?.session.isDrawing = true
-            dropPinchedStroke()
+            // Once every recognizer has heard of the touch, because a palm that landed first must not stop the Pencil.
+            DispatchQueue.main.async { [weak self] in self?.dropPinchedStroke() }
             canvas?.items.select(nil)
         }
         func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {

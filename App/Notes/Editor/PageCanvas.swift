@@ -52,6 +52,17 @@ final class PageCanvas: PKCanvasView {
     override var undoManager: UndoManager? { nil }
     override var editingInteractionConfiguration: UIEditingInteractionConfiguration { .none }
 
+    /// PencilKit answers a finger's tap with its own Paste menu, which took the keyboard away from new text at once.
+    /// So touches that cannot draw go to the page itself. The app has its own menus.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let found = super.hitTest(point, with: event)
+        guard let hit = found, hit !== self else { return found }
+        for ours in [items, lasso, pictures] as [UIView] where hit.isDescendant(of: ours) { return hit }
+        let touches = event?.allTouches ?? []
+        let isFinger = !touches.isEmpty && !touches.contains { $0.type == .pencil }
+        return !isDrawingEnabled || (drawingPolicy == .pencilOnly && isFinger) ? self : hit
+    }
+
     /// PencilKit describes only the ink, so VoiceOver would never find typed text and math.
     override var accessibilityElements: [Any]? {
         get { (super.accessibilityElements ?? []) + pictures.subviews + items.spoken + (lasso.isAccessibilityElement ? [lasso] : []) }
@@ -160,9 +171,11 @@ final class FingerWatch: UIGestureRecognizer {
             if t.type == .pencil { pencils.insert(t); continue }
             if starts.isEmpty { firstAt = t.timestamp; haveMoved = false }
             starts[t] = t.location(in: nil)
-            if starts.count > 1, pencils.isEmpty, t.timestamp - firstAt < 0.25 { areTogether = true }
         }
-        if !pencils.isEmpty { areTogether = false }
+        // The other finger can be beside the page, such as on the toolbar.
+        let down = (event.allTouches ?? touches).filter { $0.phase != .ended && $0.phase != .cancelled }, now = touches.first?.timestamp ?? 0
+        if down.count > 1, now - firstAt < 0.25 { areTogether = true }
+        if !pencils.isEmpty || down.contains(where: { $0.type == .pencil }) { areTogether = false }
         if areTogether { joined?() }
     }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
