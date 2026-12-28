@@ -200,6 +200,11 @@ final class FingerWatch: UIGestureRecognizer {
 
 // MARK: - Ink helpers
 
+extension PKDrawing {
+    /// The same strokes in a new drawing. PencilKit can bring undone strokes back with the next one if it is given an earlier state of a drawing it has shown.
+    var fresh: PKDrawing { PKDrawing(strokes: strokes) }
+}
+
 extension ToolState {
     var pencilKitTool: PKTool {
         switch tool {
@@ -289,9 +294,12 @@ enum InkRules {
     static func protect(_ before: PKDrawing, _ after: PKDrawing, erases: Set<WritingKind>) -> PKDrawing? {
         let kept = before.strokes.filter { !erases.contains($0.kind) }
         guard !kept.isEmpty else { return nil }
-        // Pieces of an erased stroke keep its date, so sorting by date restores the order.
-        let all = (kept + after.strokes.filter { erases.contains($0.kind) }).enumerated()
-            .sorted { ($0.element.path.creationDate, $0.offset) < ($1.element.path.creationDate, $1.offset) }
-        return PKDrawing(strokes: all.map(\.element))
+        // Pieces of an erased stroke keep its date and its place among the others. Pasted ink keeps its old date, so dates alone do not give the order.
+        var left = after.strokes.filter { erases.contains($0.kind) }[...], all: [PKStroke] = []
+        for s in before.strokes {
+            guard erases.contains(s.kind) else { all.append(s); continue }
+            while let piece = left.first, piece.path.creationDate == s.path.creationDate { all.append(piece); left.removeFirst() }
+        }
+        return PKDrawing(strokes: all + left)
     }
 }

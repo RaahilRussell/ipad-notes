@@ -78,6 +78,9 @@ public struct FolderDisk: Disk {
         try remove(temporary)
         #else
         guard rename(url(temporary).path, url(path).path) == 0 else { throw DiskError.failed("Could not replace \(path)") }
+        // The folder too, or a power cut could still bring the old name back.
+        let folder = open(url(path).deletingLastPathComponent().path, O_RDONLY)
+        if folder >= 0 { fsync(folder); close(folder) }
         #endif
     }
 

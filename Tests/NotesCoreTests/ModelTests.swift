@@ -212,6 +212,23 @@ private typealias Ink = [String]
         #expect(s.editor.order.count == 2 && m.notice?.contains("picture") == true)
         #expect(await m.openCopy(of: id, version: 9999) == nil)
     }
+    @Test func aDocumentOpensWhereItWasLeft() async throws {
+        let d = MemoryDisk(), m = await model(d), pages = (0..<5).map { _ in Page() }
+        let s = try #require(await m.create(title: "long", pages: pages)), id = s.id
+        await s.show(pages[3].id)
+        #expect(await m.close(id))
+        #expect(await m.open(id)?.current == pages[3].id)
+        await m.session?.show(pages[4].id)
+        await m.saveAll()
+        let again = await model(d)
+        #expect(await again.open(id)?.current == pages[4].id)
+        #expect(await again.close(id))
+        #expect(await again.open(id, page: pages[1].id)?.current == pages[1].id)
+        // The page it was left on can go.
+        again.session?.change { $0.trash(pages[1].id, date: Date()) }
+        #expect(await again.close(id))
+        #expect(await again.open(id).map { $0.editor.order.contains($0.current) } == true)
+    }
     /// Writing in the note goes on being saved while a big version is copied.
     @Test func savingGoesOnDuringACopy() async throws {
         let d = MemoryDisk(), (m, id, v) = try await withVersions(d), s = try #require(m.session)

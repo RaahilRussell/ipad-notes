@@ -384,6 +384,18 @@ import XCTest
         p.forceQuitAndReopen(); openOnlyNote(p)
         p.expect(strokes: 3, nil, "After the undo.")
     }
+    /// Ink that was undone must not come back with the next stroke.
+    func testUndoneInkStaysGone() {
+        let p = Person()
+        p.newNote()
+        for i in 0..<3 { p.draw(0.2, 0.3 + 0.1 * Double(i), 0.7, 0.3 + 0.1 * Double(i)) }
+        p.expect(strokes: 3)
+        p.tap("Undo"); p.tap("Undo"); p.expect(strokes: 1)
+        p.draw(0.2, 0.7, 0.7, 0.7); p.expect(strokes: 2)
+        p.draw(0.2, 0.8, 0.7, 0.8); p.expect(strokes: 3)
+        p.library(); openOnlyNote(p)
+        p.expect(strokes: 3)
+    }
     /// Decided on 28 December 2026: an earlier version opens as a new note, and this one stays.
     func testAnEarlierVersionOpensAsACopy() {
         let p = Person()

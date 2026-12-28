@@ -32,6 +32,7 @@ struct PageView: UIViewRepresentable {
         private var isSetting = false, changed = false, commitWaiting = false, penDown = false
         private var tool: ToolState?, dark = false, isAppDark = false
         /// The tool of the stroke being drawn, even if another is chosen before it ends.
+        private var toldMissing: Set<PageID> = []
         private let fingers = FingerWatch()
         private var strokeTool: ToolState?, watchedTool: ToolState?, erasedShapes: Set<ItemID> = []
         private var track: [Point] = [], hold: Timer?
@@ -174,7 +175,7 @@ struct PageView: UIViewRepresentable {
             track = []
             dropStroke()
             // Whatever the canvas kept of it goes too.
-            if !changed, let c = canvas, c.drawing != last { quietly { $0.drawing = last } }
+            if !changed, let c = canvas, c.drawing != last { last = last.fresh; quietly { $0.drawing = last } }
         }
         private func settle() {
             if penDown { dropStroke(); if last != canvas?.drawing { changed = true } }
@@ -183,7 +184,7 @@ struct PageView: UIViewRepresentable {
         /// One step for ink and objects together.
         private func write(_ d: PKDrawing?, _ items: @escaping (inout Page) -> Void) {
             guard mayChange, let v = view, let p = shown else { return }
-            if let d {
+            if let d = d?.fresh {
                 quietly { $0.drawing = d }
                 last = d
                 v.session.setDrawing(d.strokes.isEmpty ? nil : d, on: p, items: items)
@@ -235,7 +236,7 @@ struct PageView: UIViewRepresentable {
             guard let v = view else { return }
             c.lasso.forget()
             isSetting = true
-            last = v.session.drawing(v.pageID) ?? PKDrawing()
+            last = v.session.drawing(v.pageID)?.fresh ?? PKDrawing()
             c.drawing = last
             isSetting = false
             shownInk = v.session.editor.ink(v.pageID)
@@ -248,7 +249,12 @@ struct PageView: UIViewRepresentable {
             c.pageSize = page.size
             c.paper.look = PaperView.Look(paper: page.paper, size: page.size, dark: dark, isPDF: page.background != nil)
             let near = [v.session.neighbor(1), v.session.neighbor(-1)].compactMap { $0 }.compactMap { v.app.pdfs.page(v.session.editor.page($0)?.background, in: v.session) }
-            c.paper.setPDF(v.app.pdfs.page(page.background, in: v.session), neighbors: near)
+            let pdf = v.app.pdfs.page(page.background, in: v.session)
+            c.paper.setPDF(pdf, neighbors: near)
+            if pdf == nil, page.background != nil, toldMissing.insert(page.id).inserted {
+                // A white page without a word would look as if the PDF had been empty. Not during a SwiftUI update.
+                DispatchQueue.main.async { v.app.model.notice = "The PDF behind this page could not be read. What you wrote is safe." }
+            }
         }
         private func showItems() {
             guard let v = view, let p = shown, let page = v.session.editor.page(p) else { return }
@@ -311,6 +317,7 @@ struct PageView: UIViewRepresentable {
             var gone = shapes.intersection(v.session.editor.page(p)?.items.map(\.id) ?? [])
             if d != last, t.tool == .eraser, InkRules.isSame(last, d, t.erases) {
                 // Only protected ink was rubbed, so nothing happened.
+                last = last.fresh
                 d = last
                 quietly { $0.drawing = d }
             }
@@ -324,7 +331,7 @@ struct PageView: UIViewRepresentable {
                 if fixed == nil, !gone.isEmpty { fixed = PKDrawing(strokes: d.strokes.dropLast()) }
             }
             if let fixed {
-                d = fixed
+                d = fixed.fresh
                 quietly { $0.drawing = d }
             }
             if d == last { v.session.change { $0.edit(p) { $0.items.removeAll { gone.contains($0.id) } } } } else {

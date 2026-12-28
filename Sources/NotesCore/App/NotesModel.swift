@@ -185,6 +185,7 @@ public final class NotesModel<Drawing> {
     public func open(_ id: DocumentID, page: PageID? = nil) async -> Session? {
         // A tab closed a moment ago may still be saving its last stroke.
         if sessions[id] == nil, let old = closed[id]?.session, old.editor.hasUnsaved { _ = await old.finish() }
+        let isNew = sessions[id] == nil
         if sessions[id] == nil {
             let store = DocumentStore(disk: disk, id: id), mayClean = backupState != .running
             do {
@@ -211,10 +212,10 @@ public final class NotesModel<Drawing> {
                 return nil
             }
         }
-        let s = sessions[id]!
+        let s = sessions[id]!, place = isNew ? library.entries[id]?.place : nil
         if !tabs.contains(id) { tabs.append(id) }
         current = id
-        await s.show(page.flatMap { s.editor.order.contains($0) ? $0 : nil } ?? s.current)
+        await s.show([page, place].compactMap { $0 }.first { s.editor.order.contains($0) } ?? s.current)
         return s
     }
 
@@ -237,8 +238,14 @@ public final class NotesModel<Drawing> {
     /// Back to the library. Tabs stay open.
     public func goHome() async {
         guard let s = session else { return }
+        rememberPlaces([s])
         current = nil
         if s.isQuickNote, s.editor.isUntouched { await close(s.id) } else { if await s.save() { await keepVersions([s]) } }
+    }
+    /// So that a document opens again on the page it was left on.
+    private func rememberPlaces(_ list: [Session]) {
+        let new = list.filter { s in library.entries[s.id].map { $0.place != s.current && ($0.place != nil || s.pageNumber > 1) } ?? false }
+        if !new.isEmpty { changeLibrary { for s in new { $0.setPlace(s.id, s.current) } } }
     }
     /// A tab can stay open for days, so versions are also kept on leaving, at most one an hour.
     private func keepVersions(_ list: [Session]) async {
@@ -274,6 +281,7 @@ public final class NotesModel<Drawing> {
         return true
     }
     private func remove(tab id: DocumentID) {
+        if let s = sessions[id] { rememberPlaces([s]) }
         let place = tabs.firstIndex(of: id)
         tabs.removeAll { $0 == id }
         closed = closed.filter { $0.value.session != nil }
@@ -284,6 +292,7 @@ public final class NotesModel<Drawing> {
     /// Call when the app leaves the screen.
     public func saveAll() async {
         for s in sessions.values { _ = await s.finish() }
+        rememberPlaces(Array(sessions.values))
         await writeLibrary()
         await keepVersions(Array(sessions.values))
     }
