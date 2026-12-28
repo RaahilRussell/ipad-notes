@@ -51,6 +51,22 @@ private func wrong(_ shown: String, _ expected: String, strict: Bool) -> String?
         if line.contains("ft²") { #expect(got.hasPrefix("21.5278") && got.hasSuffix(" ft^2")) } else { #expect(got == expected, "\(line)") }
     }
 
+    @Test(arguments: [
+        ["100 km / 50 km/h =", "2 h"], ["100 mi / 50 mph =", "2 h"], ["100 km / 50 km/h to h =", "2 h"], ["100 mi / 50 mph to h =", "2 h"], ["10 m / 2 m/s =", "5 s"], ["20 m/s / 4 m/s^2 =", "5 s"], ["20 m/s / 4 m/s² =", "5 s"],
+        ["20 kg / 4 kg*m/s^2 =", "5 s^2/m"], ["d = 100 km", "d / 50 km/h to h =", "2 h"], ["100 km / (50 km/h) to h =", "2 h"], ["100 km / -50 km/h to h =", "−2 h"],
+        ["100 km / 2 h / 5 kg =", "2.777777778 m/kg·s"], ["8 J/kg/K × 2 kg × 3 K to J =", "48 J"], ["10 m / 2 s =", "5 m/s"],
+        ["1/4 cup =", "0.25 cups"], ["1/4 cup to mL =", "59.1470591 mL"], ["1/2 mile in km =", "0.804672 km"], ["1/2 m/s to km/h =", "1.8 km/h"], ["3 × 1/4 cup =", "0.75 cups"], ["2 cups + 1/2 cup =", "2.5 cups"],
+        ["-1/2 km to m =", "−500 m"], ["1/2 m^2 =", "0.5 m^2"], ["1/(4 s) =", "0.25 1/s"], ["6 m / 2 =", "3 m"], ["1/2 C to F =", "32.9 °F"],
+    ] as [[String]])
+    func unitsAroundASlash(c: [String]) { #expect(shown(NotebookMath.solve(Array(c.dropLast())).last!) == c.last) }
+    @Test func unclearSlashesAreRefused() {
+        #expect(refused(last("100 km / 1/2 h =")))
+        #expect(refused(last("h = 3 m", "100 km / 50 km/h =")))
+        #expect(last("h = 3 m", "50 km/h to m/s =") == "13.88888889 m/s")
+        #expect(refused(last("1 1/2 cups =")))
+        #expect(last("x = 4", "1/2 x =") == "2")
+    }
+
     /// An angle with a unit means the same in both settings.
     @Test func anglesDoNotDependOnTheSetting() {
         for d in [false, true] {
