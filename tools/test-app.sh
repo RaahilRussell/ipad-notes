@@ -2,7 +2,7 @@
 # Runs the app's own tests in one simulator.
 #   tools/test-app.sh inside [-only-testing:SpeedTests/LassoPatterns ...]    tests inside the app, about 5 minutes
 #   tools/test-app.sh screens [-only-testing:UITests/ChecklistTests ...]     tests that tap the screens, 20 minutes or more
-#   tools/test-app.sh speed                                                  speed measurements
+#   tools/test-app.sh speed [-only-testing:SpeedTests/SpeedPieces ...]        speed measurements
 # LANDSCAPE=1 turns the iPad on its side for the screen tests.
 # DEVICE picks another simulator. PART gives the log a name of its own. The full log is in build/.
 set -o pipefail
@@ -10,8 +10,8 @@ cd "$(dirname "$0")/.."
 kind=$1; shift
 to="platform=iOS Simulator,name=${DEVICE:-iPad Pro 13-inch (M5)}"
 case "$kind" in
-  inside) scheme=Speed; set -- "$@"; [ $# = 0 ] && set -- -skip-testing:SpeedTests/SpeedTests ;;
-  speed) scheme=Speed; set -- -only-testing:SpeedTests/SpeedTests "$@" ;;
+  inside) scheme=Speed; set -- "$@"; [ $# = 0 ] && set -- -skip-testing:SpeedTests/SpeedTests -skip-testing:SpeedTests/SpeedPieces ;;
+  speed) scheme=Speed; [ $# = 0 ] && set -- -only-testing:SpeedTests/SpeedTests -only-testing:SpeedTests/SpeedPieces ;;
   screens) scheme=Notes ;;
   *) sed -n 2,7p "$0"; exit 1 ;;
 esac
