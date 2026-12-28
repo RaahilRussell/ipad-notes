@@ -38,13 +38,10 @@ public struct GraphEquation: Sendable {
     public let unit: String?
     let degrees: Bool
     private let expression: Expression, values: [String: Quantity]
-    private let quick: QuickMath?
     private let dimension: Dimension, size: Double
 
     public var isSurface: Bool { across.count == 2 }
     public var text: String { "\(up) = \(source)" }
-    /// True if points are worked out without the slower unit rules.
-    var isQuick: Bool { quick != nil }
 
     init(up: String, _ source: String, known: [String: Quantity], degrees: Bool) throws(MathError) {
         let (e, unknown) = try Self.read(source, known: Set(known.keys))
@@ -71,11 +68,9 @@ public struct GraphEquation: Sendable {
             let shown = q.shown.flatMap { $0.dimension.matches(q.dimension) ? $0 : nil }
             size = shown?.size ?? 1
             unit = String(Quantity(size, q.dimension, shown: shown).text().dropFirst(2))      // after "1 "
-            quick = nil
         } else {
             size = 1
             unit = nil
-            quick = QuickMath(e.root, across: across, values: values, degrees: degrees)
         }
     }
 
@@ -105,19 +100,18 @@ public struct GraphEquation: Sendable {
         do { return try e.value(v, degrees: degrees) } catch { throw error as? MathError ?? .noAnswer }
     }
 
-    /// The careful answer with its unit, or nil where there is none.
+    /// The answer with its unit, or nil where there is none.
     func quantity(_ x: Double, _ y: Double = 0) -> Quantity? {
         guard x.isFinite, y.isFinite, let q = try? Self.work(expression, values, across, x, y, degrees), q.dimension.matches(dimension) else { return nil }
         return q
     }
-    /// The same answer, quickly, in the unit of the axis.
-    func sample(_ x: Double, _ y: Double = 0) -> GraphSample? {
-        guard x.isFinite, y.isFinite else { return nil }
-        if let quick { return quick.value(x, y) }
-        return quantity(x, y).map { GraphSample(value: $0.value / size, doubt: $0.doubt / size, side: 0) }
+    /// The height in the unit of the axis, or nil where the graph has a gap.
+    public func value(_ x: Double, _ y: Double = 0) -> Double? { quantity(x, y).map { $0.value / size } }
+    /// The height to draw. Not a number in a gap, and where rounding is bigger than `step`: the shape would be made up.
+    public func drawn(_ x: Double, _ y: Double = 0, step: Double) -> Double {
+        guard let q = quantity(x, y) else { return .nan }
+        return q.doubt / size > max(step, abs(q.value / size) * 1e-3) ? .nan : q.value / size
     }
-    /// The height, or nil where the graph has a gap.
-    public func value(_ x: Double, _ y: Double = 0) -> Double? { sample(x, y)?.value }
 }
 
 extension GraphEquation: Equatable {

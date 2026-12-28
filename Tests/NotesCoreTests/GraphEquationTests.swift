@@ -129,39 +129,43 @@ private func problem(_ r: GraphReading?) -> String {
         #expect(try graph("y = x!").value(5) == 120)
     }
 
-    /// The quick way and the careful way must agree to the last bit, gaps included.
-    @Test func quickIsTheSameAsCareful() throws {
+    /// Made-up equations, against the same thing worked out here with plain Swift.
+    @Test func madeUpEquations() throws {
+        typealias F = (Double, Double) -> Double
         var r = SeededRandom(seed: 41)
-        func made(_ depth: Int) -> String {
-            if depth == 0 { return ["x", "y", "a", "2", "0.3", "pi", "7", "10%"].randomElement(using: &r)! }
-            let a = made(depth - 1), b = made(Int.random(in: 0..<depth, using: &r))
-            switch Int.random(in: 0..<9, using: &r) {
-            case 0: return "(\(a))+(\(b))"
-            case 1: return "(\(a))-(\(b))"
-            case 2, 3: return "(\(a))*(\(b))"
-            case 4: return "(\(a))/(\(b))"
-            case 5: return "(\(a))^(\(["2", "3", "-1", "0.5", "x"].randomElement(using: &r)!))"
-            case 6: return "-(\(a))"
-            default: return "\(["sin", "cos", "tan", "sqrt", "ln", "exp", "abs", "atan", "acos", "round"].randomElement(using: &r)!)(\(a))"
+        func made(_ depth: Int) -> (String, F) {
+            if depth == 0 {
+                let k = (Double.random(in: 0.1...9, using: &r) * 100).rounded() / 100
+                return [("x", { x, _ in x }), ("y", { _, y in y }), ("a", { _, _ in 1.0 / 3 }), ("\(k)", { _, _ in k })].randomElement(using: &r)!
+            }
+            let (s, f) = made(depth - 1), (t, g) = made(Int.random(in: 0..<depth, using: &r))
+            switch Int.random(in: 0..<11, using: &r) {
+            case 0: return ("(\(s))+(\(t))", { f($0, $1) + g($0, $1) })
+            case 1: return ("(\(s))-(\(t))", { f($0, $1) - g($0, $1) })
+            case 2, 3: return ("(\(s))*(\(t))", { f($0, $1) * g($0, $1) })
+            case 4: return ("(\(s))/(\(t))", { f($0, $1) / g($0, $1) })
+            case 5: return ("(\(s))^2", { pow(f($0, $1), 2) })
+            case 6: return ("-(\(s))", { -f($0, $1) })
+            case 7: return ("sin(\(s))", { sin(f($0, $1)) })
+            case 8: return ("√(\(s))", { f($0, $1).squareRoot() })
+            case 9: return ("ln(\(s))", { log(f($0, $1)) })
+            default: return ("atan(\(s))", { atan(f($0, $1)) })
             }
         }
-        var quick = 0, gaps = 0, bad = 0
-        for n in 0..<3000 {
-            let source = made(Int.random(in: 1...4, using: &r))
-            guard case .graph(let e)? = read("a = 1/3", "z = " + source, degrees: n % 5 == 0) else { continue }
-            if e.isQuick { quick += 1 }
-            for _ in 0..<12 {
-                let whole = Bool.random(using: &r)
-                let x = whole ? Double(Int.random(in: -4...4, using: &r)) : Double.random(in: -6...6, using: &r)
-                let y = whole ? Double(Int.random(in: -4...4, using: &r)) : Double.random(in: -6...6, using: &r)
-                let q = e.sample(x, y), c = e.quantity(x, y)
-                if c == nil { gaps += 1 }
-                if q?.value != c?.value || q?.doubt != c?.doubt, bad < 5 {
-                    bad += 1
-                    Issue.record("\(source) at \(x), \(y): \(q as Any), \(c as Any)")
-                }
+        var points = 0, gaps = 0
+        for _ in 0..<2000 {
+            let (s, f) = made(Int.random(in: 1...4, using: &r))
+            guard case .graph(let e)? = read("a = 1/3", "z = " + s) else { continue }
+            for _ in 0..<8 {
+                let x = Double.random(in: -6...6, using: &r), y = Double.random(in: -6...6, using: &r)
+                // With one unknown it may be the y.
+                let v = e.across == ["y"] ? e.value(y) : e.value(x, y), real = f(x, y)
+                guard let v else { gaps += 1; #expect(!real.isFinite || abs(real) < 1e-9 || abs(real) > 1e9, "\(s) at \(x), \(y) is \(real)"); continue }
+                points += 1
+                // Never a height where there is none.
+                #expect(real.isFinite && abs(v - real) <= max(abs(real), 1e-3) * 1e-7, "\(s) at \(x), \(y): \(v), not \(real)")
             }
         }
-        #expect(quick > 1000 && gaps > 1000, "\(quick) \(gaps)")
+        #expect(points > 5000 && gaps > 500, "\(points) \(gaps)")
     }
 }

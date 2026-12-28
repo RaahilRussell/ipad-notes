@@ -67,15 +67,15 @@ public struct GraphViewport: Hashable, Codable, Sendable {
 }
 
 enum GraphHeights {
-    /// From the lowest to the highest with some room, but one asymptote must not flatten the rest.
-    static func range(_ values: [Double]) -> ClosedRange<Double>? {
+    /// From the lowest to the highest, but one asymptote must not flatten the rest. `room` is a part of the height, added above and below.
+    static func range(_ values: [Double], room k: Double = 0.1) -> ClosedRange<Double>? {
         let s = values.filter { abs($0) < 1e11 }.sorted()
         guard var low = s.first, var high = s.last else { return nil }
         func part(_ k: Double) -> Double { s[Int((Double(s.count - 1) * k).rounded())] }
         if high - low > 8 * (part(0.9) - part(0.1)), part(0.95) > part(0.05) { low = part(0.05); high = part(0.95) }
         // A flat line gets room above and below.
         if high - low <= max(abs(low), abs(high)) * 1e-6 { let room = max(1, abs(high) / 2); return low - room ... high + room }
-        let room = (high - low) * 0.1
+        let room = (high - low) * k
         return low - room ... high + room
     }
 }
