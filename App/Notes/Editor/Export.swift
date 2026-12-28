@@ -26,10 +26,12 @@ struct PagePicture: @unchecked Sendable {
             }
         }
         let results = page.solved(degrees: degrees)
-        for i in page.items { ItemDrawing.draw(i, results[i.id], dark: dark, in: ctx) }
+        for i in page.items { if let g = graphs[i.id] { g.draw(in: i.frame.cg, ctx) } else { ItemDrawing.draw(i, results[i.id], dark: dark, in: ctx) } }
         for l in written { l.draw(dark: dark, in: ctx) }
     }
     var degrees = false
+    /// Made on the main thread, before drawing.
+    var graphs: [ItemID: GraphPicture] = [:]
     /// Answers to handwritten sums.
     var written: [WrittenLine] = []
 
@@ -48,7 +50,7 @@ extension AppState {
     func picture(_ p: PageID, in s: Session, dark: Bool = false) async -> PagePicture? {
         if let page = s.editor.page(p) {
             let ink = s.drawing(p)      // now, before anything waits
-            return PagePicture(page: page, drawing: ink, pdf: pdfs.page(page.background, in: s), dark: page.isDark(app: dark), pictures: await pictures(of: page, in: s), degrees: tools.degrees)
+            return PagePicture(page: page, drawing: ink, pdf: pdfs.page(page.background, in: s), dark: page.isDark(app: dark), pictures: await pictures(of: page, in: s), degrees: tools.degrees, graphs: graphs(of: page, dark: dark))
         }
         guard let ref = s.editor.ref(p) else { return nil }
         let store = s.store
@@ -60,11 +62,17 @@ extension AppState {
                 d = try? PKDrawing(data: data)
                 if d == nil { return nil }
             }
-            return PagePicture(page: c.page, drawing: d, pdf: pdfs.page(c.page.background, in: s), dark: c.page.isDark(app: dark), pictures: await pictures(of: c.page, in: s), degrees: tools.degrees)
+            return PagePicture(page: c.page, drawing: d, pdf: pdfs.page(c.page.background, in: s), dark: c.page.isDark(app: dark), pictures: await pictures(of: c.page, in: s), degrees: tools.degrees, graphs: graphs(of: c.page, dark: dark))
         case .damaged, .unreadable: return nil
         }
     }
 
+    private func graphs(of page: Page, dark: Bool) -> [ItemID: GraphPicture] {
+        let all = page.items.compactMap { i -> Graph? in if case .graph(let g) = i { g } else { nil } }
+        guard !all.isEmpty else { return [:] }
+        let r = page.graphReadings(degrees: tools.degrees), isDark = page.isDark(app: dark)
+        return all.reduce(into: [:]) { $0[$1.id] = GraphPicture($1, r, dark: isDark) }
+    }
     private func pictures(of page: Page, in s: Session) async -> [FileID: UIImage] {
         var out: [FileID: UIImage] = [:]
         for case .image(let p) in page.items where out[p.file] == nil { out[p.file] = await pictures.image(p.file, in: s) }

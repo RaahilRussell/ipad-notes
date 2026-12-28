@@ -46,8 +46,10 @@ final class SelectionBox: UIView {
         handle.layer.cornerRadius = n / 2
     }
     var zoom: CGFloat = 1
+    /// A 3D graph is turned by dragging inside. The edge still moves it.
+    var isOpen = false
     func isOnHandle(_ p: CGPoint) -> Bool { !handle.isHidden && hypot(p.x - bounds.maxX, p.y - bounds.maxY) < 26 / zoom }
-    override func point(inside p: CGPoint, with event: UIEvent?) -> Bool { bounds.insetBy(dx: -10 / zoom, dy: -10 / zoom).contains(p) || isOnHandle(p) }
+    override func point(inside p: CGPoint, with event: UIEvent?) -> Bool { bounds.insetBy(dx: -10 / zoom, dy: -10 / zoom).contains(p) && !(isOpen && bounds.insetBy(dx: 18 / zoom, dy: 18 / zoom).contains(p)) || isOnHandle(p) }
 }
 
 /// Typed text, math and shapes, above the ink. Its bounds are in page units.
@@ -58,7 +60,8 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
     private(set) var page = Page()
     private(set) var selected: ItemID?
     private var results: [ItemID: LineResult] = [:], dark = false, zoom: CGFloat = 1
-    private var views: [ItemID: ItemView] = [:]
+    private var views: [ItemID: ItemView] = [:], graphs: [ItemID: GraphView] = [:], readings: [ItemID: GraphReading] = [:]
+    var degrees = false
     let box = SelectionBox(), move = UIPanGestureRecognizer()
     private var editor: UITextView?, editing: ItemID?
     /// A box just opened. It joins the page with its first letter, so an empty one leaves no trace.
@@ -93,9 +96,17 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         dark = d
         let ids = Set(p.items.map(\.id))
         for (id, v) in views where !ids.contains(id) { v.removeFromSuperview(); views[id] = nil }
+        for (id, v) in graphs where !ids.contains(id) { v.keepGestures(); v.removeFromSuperview(); graphs[id] = nil }
+        if p.items.contains(where: { if case .graph = $0 { true } else { false } }) { readings = p.graphReadings(degrees: degrees) }
         for (n, i) in p.items.enumerated() {
             switch i {
             case .unknown, .image: continue      // pictures have a view of their own, under the ink
+            case .graph(let g):
+                let v = graphs[g.id] ?? newGraph(g)
+                if n >= subviews.count || subviews[n] !== v { insertSubview(v, at: min(n, subviews.count)) }
+                v.show(g, readings, dark: d)
+                if v.transform.isIdentity, v.frame != g.frame.cg { v.frame = g.frame.cg }
+                continue
             default: break
             }
             let v = views[i.id] ?? ItemView(i), look = Look(item: i, result: ItemDrawing.shown(r[i.id]), dark: d, typing: i.id == editing)
@@ -119,6 +130,36 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         placeBox()
         placeEditor()
     }
+    private func newGraph(_ g: Graph) -> GraphView {
+        let v = GraphView(g, readings, dark: dark), id = g.id
+        // Off until it is chosen, so that the Pencil can write over it.
+        v.isUserInteractionEnabled = false
+        v.sharpen(sharpness)
+        v.onChange = { [weak self] g, ended in
+            guard let self else { return }
+            // The frame may have changed since.
+            if case .graph(let old)? = self.page.items.first(where: { $0.id == id }) {
+                var g = g
+                g.frame = old.frame
+                if g != old { self.replace(.graph(g), group: "graph \(id)") }
+            }
+            if ended { self.endGroup?() }
+        }
+        graphs[id] = v
+        return v
+    }
+    /// Draws a typed equation below its line.
+    private func addGraph(of m: MathLine, _ e: GraphEquation) {
+        let f = frame(of: .math(m)), w = min(360, page.size.width - 16), h = min(320, page.size.height - 16)
+        var g = Graph(frame: Rect(x: min(max(8, Double(f.minX)), page.size.width - w - 8), y: min(Double(f.maxY) + 12, page.size.height - h - 8), width: w, height: h), line: m.id)
+        g.fit(e)
+        add(g)
+    }
+    /// Adds a graph and chooses it.
+    func add(_ g: Graph) {
+        change?(nil) { $0.items.append(.graph(g)) }
+        select(g.id)
+    }
     private static func spoken(_ i: Item, _ r: LineResult?) -> String {
         switch i {
         case .text(let t): return t.text
@@ -141,6 +182,7 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         zoom = z
         box.zoom = z
         for v in views.values { v.contentScaleFactor = sharpness(for: v.bounds.size); v.setNeedsDisplay() }
+        for v in graphs.values { v.sharpen(sharpness) }
         editor?.contentScaleFactor = sharpness
         placeBox()
     }
@@ -173,8 +215,15 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
     private var selectedItem: Item? { page.items.first { $0.id == selected } }
     func frame(of i: Item) -> CGRect { ItemDrawing.frame(i, results[i.id]) }
     /// Shows items elsewhere for now, while they are dragged.
-    func slide(_ ids: Set<ItemID>, _ t: CGAffineTransform) { for i in ids { views[i]?.transform = t } }
+    func slide(_ ids: Set<ItemID>, _ t: CGAffineTransform) { for i in ids { views[i]?.transform = t; graphs[i]?.transform = t } }
     private func placeBox() {
+        let chosen = editing == nil ? selectedItem.flatMap { graphs[$0.id] } : nil
+        for v in graphs.values where v !== chosen && v.isUserInteractionEnabled { v.isUserInteractionEnabled = false; v.keepGestures() }
+        if let chosen, !chosen.isUserInteractionEnabled {
+            chosen.isUserInteractionEnabled = true
+            for g in chosen.gestures { box.addGestureRecognizer(g) }
+        }
+        box.isOpen = chosen?.isSolid ?? false
         guard let i = selectedItem, editing == nil else { box.isHidden = true; return }
         box.isHidden = false
         box.frame = ItemDrawing.frame(i, results[i.id]).insetBy(dx: -4, dy: -4)
@@ -216,6 +265,10 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
             p.frame.width *= k
             p.frame.height *= k
             return .image(p)
+        case .graph(var g):
+            g.frame.width = max(180, g.frame.width + Double(d.x))
+            g.frame.height = max(160, g.frame.height + Double(d.y))
+            return .graph(g)
         case .shape(var s):
             s.end = Point(s.end.x + Double(d.x), s.end.y + Double(d.y))
             return .shape(s)
@@ -245,6 +298,15 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         case .text, .math: actions.append(UIAction(title: "Edit") { [weak self] _ in self?.edit(i.id) })
         default: break
         }
+        if case .math(let m) = i, case .graph(let e)? = page.graphReadings(degrees: degrees)[m.id] {
+            actions.append(UIAction(title: "Make Graph") { [weak self] _ in self?.addGraph(of: m, e) })
+            // The last graph on the page, if this fits on it.
+            let last = page.items.reversed().compactMap { x -> Graph? in if case .graph(let g) = x { g } else { nil } }.first
+            if var g = last, graphs[g.id]?.isSolid == e.isSurface, !g.lines.contains(where: { $0.line == m.id }) {
+                actions.append(UIAction(title: "Add to Graph") { [weak self] _ in g.lines.append(GraphLine(line: m.id)); self?.replace(.graph(g), group: nil) })
+            }
+        }
+        if let v = graphs[i.id] { actions += v.actions }
         if case .answer(let q, _)? = results[i.id] { actions.append(UIAction(title: "Copy Answer") { _ in UIPasteboard.general.string = q.text() }) }
         actions.append(UIAction(title: "Duplicate") { [weak self] _ in self?.duplicateSelected() })
         actions.append(UIAction(title: "Delete", attributes: .destructive) { [weak self] _ in self?.deleteSelected() })
@@ -370,7 +432,7 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
     }
     /// What VoiceOver can reach, in page order, with the box being typed in.
     var spoken: [UIView] {
-        page.items.compactMap { i in i.id == editing ? editor : views[i.id] } + (draft != nil ? [editor].compactMap { $0 } : []) + (box.isHidden || box.handle.isHidden ? [] : [box.handle])
+        page.items.compactMap { i in i.id == editing ? editor : views[i.id] ?? graphs[i.id] } + (draft != nil ? [editor].compactMap { $0 } : []) + (box.isHidden || box.handle.isHidden ? [] : [box.handle])
     }
     var isEditing: Bool { editing != nil }
 }

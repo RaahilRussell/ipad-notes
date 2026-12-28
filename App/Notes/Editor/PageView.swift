@@ -270,6 +270,7 @@ struct PageView: UIViewRepresentable {
                 solved = (page, v.tools.degrees, page.solved(degrees: v.tools.degrees))
             }
             canvas?.pictures.show(page.items)
+            canvas?.items.degrees = v.tools.degrees
             canvas?.items.show(page, results: solved!.results, dark: dark)
         }
 

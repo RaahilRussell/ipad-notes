@@ -8,11 +8,48 @@ public struct MathLine: Hashable, Codable, Sendable {
     public var id = ItemID(), frame: Rect, source: String, size = 22.0
     public init(frame: Rect, source: String) { self.frame = frame; self.source = source }
 }
-/// Draws one of the page's `y = …` lines.
+/// An equation kept with a graph, for a handwritten line. The numbers are the names it uses, and how far off each may be.
+public struct GraphCopy: Hashable, Codable, Sendable {
+    public var up: String, source: String, values: [String: Double], doubts: [String: Double], degrees: Bool
+}
+/// One line on a graph.
+public struct GraphLine: Hashable, Codable, Sendable {
+    /// The math line with the equation.
+    public var line: ItemID
+    /// Nil takes the next color of the graph's own set.
+    public var color: RGBA?
+    public var isHidden: Bool?
+    /// Used if the page has no such math line.
+    public var copy: GraphCopy?
+    public init(copy: GraphCopy) { line = ItemID(); self.copy = copy }
+    public init(line: ItemID, color: RGBA? = nil, isHidden: Bool? = nil) { self.line = line; self.color = color; self.isHidden = isHidden }
+}
+/// Draws some of the page's `y = …` lines, or a `z = …` line in 3D.
 public struct Graph: Hashable, Codable, Sendable {
-    public var id = ItemID(), frame: Rect, line: ItemID
+    public var id = ItemID(), frame: Rect
+    /// The first line. All of them are in `lines`.
+    public private(set) var line: ItemID
     public var left = -5.0, right = 5.0, bottom = -5.0, top = 5.0
+    // Optional, because older files do not have them.
+    private var all: [GraphLine]?
+    /// How a 3D graph is turned, in degrees: around, and up or down.
+    public var turn: Double?, tilt: Double?
     public init(frame: Rect, line: ItemID) { self.frame = frame; self.line = line }
+    public init(frame: Rect, copy: GraphCopy) {
+        let l = GraphLine(copy: copy)
+        self.init(frame: frame, line: l.line)
+        lines = [l]
+    }
+
+    /// Never empty: a graph with no line left keeps its last one.
+    public var lines: [GraphLine] {
+        get { if let all, !all.isEmpty { all } else { [GraphLine(line: line)] } }
+        set {
+            guard let first = newValue.first else { return }
+            line = first.line
+            all = newValue == [GraphLine(line: first.line)] ? nil : newValue
+        }
+    }
 }
 public struct Picture: Hashable, Codable, Sendable {
     public var id = ItemID(), frame: Rect, file: FileID, rotation = 0.0
