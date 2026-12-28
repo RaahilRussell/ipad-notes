@@ -222,6 +222,8 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         select(copy.id)
     }
 
+    /// Beside the box, never over it, so it can still be dragged.
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, targetRectFor _: UIEditMenuConfiguration) -> CGRect { box.frame.insetBy(dx: -14 / zoom, dy: -14 / zoom) }
     func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor c: UIEditMenuConfiguration, suggestedActions: [UIMenuElement]) -> UIMenu? {
         guard let i = selectedItem else { return nil }
         var actions: [UIMenuElement] = []

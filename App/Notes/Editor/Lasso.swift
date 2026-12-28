@@ -224,6 +224,12 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
             UIAction(title: "Delete", attributes: .destructive) { [weak self] _ in self?.deletePicked() },
         ])
     }
+    /// Beside what was picked, never over it, so it can still be dragged.
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, targetRectFor _: UIEditMenuConfiguration) -> CGRect {
+        guard let c = canvas else { return .null }
+        if let p = pastePlace { return CGRect(origin: convert(p, to: c), size: .zero) }
+        return picked.map { convert($0.frame, to: c).insetBy(dx: -14, dy: -14) } ?? .null
+    }
     private var clip: Clip? {
         guard let p = picked, let now = read?() else { return nil }
         let s = now.drawing.strokes.enumerated().filter { p.strokes.contains($0.offset) }.map(\.element)
