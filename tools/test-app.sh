@@ -17,12 +17,15 @@ case "$kind" in
 esac
 [ -n "$LANDSCAPE" ] && export TEST_RUNNER_LANDSCAPE=1
 extra=(); [ $scheme = Speed ] && extra=(ENABLE_TESTABILITY=YES)      # the Speed scheme builds for release
+share=(-parallel-testing-enabled NO)
+[ -n "$PARALLEL" ] && [ "$kind" != speed ] && share=(-parallel-testing-enabled YES -parallel-testing-worker-count "$PARALLEL")
 mkdir -p build
 log="build/test-$kind${PART:+-$PART}.log"
+# PARALLEL=3 shares the tests out over that many simulators. Not for speed measurements.
 # BUILT=1 uses the last build, so that the tests can be run in parts.
 action=test; [ -n "$BUILT" ] && action=test-without-building
 xcodebuild $action -project App/Notes.xcodeproj -scheme $scheme -destination "$to" -derivedDataPath "build/$scheme" \
-  -parallel-testing-enabled NO "$@" ${extra[@]+"${extra[@]}"} > "$log" 2>&1
+  ${share[@]+"${share[@]}"} "$@" ${extra[@]+"${extra[@]}"} > "$log" 2>&1
 result=$?
 grep -E "Test Case.*(passed|failed)|error:|^SPEED|^PATTERN.*fail|BUILD FAILED" "$log" | cut -c1-400
 exit $result

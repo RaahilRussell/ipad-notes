@@ -114,9 +114,9 @@ final class ChecklistTests: XCTestCase {
         newNote()
         draw(0.2, 0.4, to: 0.7, 0.4)
         expect(1, "drawn")
-        app.windows.firstMatch.tap(withNumberOfTaps: 1, numberOfTouches: 2)
+        app.descendants(matching: .any).matching(identifier: "Canvas").firstMatch.tap(withNumberOfTaps: 1, numberOfTouches: 2)
         expect(0, "undone")
-        app.windows.firstMatch.tap(withNumberOfTaps: 1, numberOfTouches: 3)
+        app.descendants(matching: .any).matching(identifier: "Canvas").firstMatch.tap(withNumberOfTaps: 1, numberOfTouches: 3)
         expect(1, "redone")
     }
 

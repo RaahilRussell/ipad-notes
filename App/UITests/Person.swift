@@ -50,8 +50,10 @@ import XCTest
     }
     func tapPage(_ x: Double, _ y: Double) { at(x, y).tap(); wait(0.3) }
     func drag(_ x: Double, _ y: Double, _ x2: Double, _ y2: Double) { at(x, y).press(forDuration: 0.1, thenDragTo: at(x2, y2), withVelocity: .default, thenHoldForDuration: 0.1); wait(0.4) }
-    func fingers(_ n: Int) { app.windows.firstMatch.tap(withNumberOfTaps: 1, numberOfTouches: n); wait(0.5) }
-    func pinch(_ scale: Double) { app.windows.firstMatch.pinch(withScale: scale, velocity: scale > 1 ? 2 : -2); wait(0.8) }
+    /// The page. On the window, XCTest puts the outer fingers on the toolbar or cannot place them at all.
+    var canvas: XCUIElement { app.descendants(matching: .any).matching(identifier: "Canvas").firstMatch }
+    func fingers(_ n: Int) { canvas.tap(withNumberOfTaps: 1, numberOfTouches: n); wait(0.5) }
+    func pinch(_ scale: Double) { canvas.pinch(withScale: scale, velocity: scale > 1 ? 2 : -2); wait(0.8) }
     func swipe(left: Bool) { left ? drag(0.85, 0.6, 0.15, 0.6) : drag(0.15, 0.6, 0.85, 0.6); wait(0.5) }
     func rotate(landscape: Bool) { XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait; wait(1.5) }
     /// Chooses "Text" or "Math", taps the page and types. End math with "\n" to finish it.

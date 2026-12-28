@@ -32,6 +32,7 @@ struct PageView: UIViewRepresentable {
         private var isSetting = false, changed = false, commitWaiting = false, penDown = false
         private var tool: ToolState?, dark = false, isAppDark = false
         /// The tool of the stroke being drawn, even if another is chosen before it ends.
+        private let fingers = FingerWatch()
         private var strokeTool: ToolState?, watchedTool: ToolState?, erasedShapes: Set<ItemID> = []
         private var track: [Point] = [], hold: Timer?
         private var oneFinger: [UISwipeGestureRecognizer] = []
@@ -89,6 +90,8 @@ struct PageView: UIViewRepresentable {
                 if let pinch = c.pinchGestureRecognizer { t.require(toFail: pinch) }
                 all.append(t)
             }
+            fingers.joined = { [weak self] in self?.dropPinchedStroke() }
+            all.append(fingers)
             for g in all {
                 g.cancelsTouchesInView = false
                 g.delaysTouchesEnded = false
@@ -163,6 +166,15 @@ struct PageView: UIViewRepresentable {
             penDown = false
             strokeTool = nil
             view?.session.isDrawing = false
+        }
+        /// With finger drawing on, the first finger of a pinch or a two-finger tap must not write.
+        private func dropPinchedStroke() {
+            guard penDown, fingers.areTogether else { return }
+            hold?.invalidate()
+            track = []
+            dropStroke()
+            // Whatever the canvas kept of it goes too.
+            if !changed, let c = canvas, c.drawing != last { quietly { $0.drawing = last } }
         }
         private func settle() {
             if penDown { dropStroke(); if last != canvas?.drawing { changed = true } }
@@ -263,6 +275,7 @@ struct PageView: UIViewRepresentable {
             if changed { commit() }
             strokeTool = t
             view?.session.isDrawing = true
+            dropPinchedStroke()
             canvas?.items.select(nil)
         }
         func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
@@ -401,7 +414,8 @@ struct PageView: UIViewRepresentable {
             }
         }
         @objc private func manyTapped(_ g: UITapGestureRecognizer) {
-            guard canEdit, let v = view else { return }
+            // A quick pinch can look like a tap.
+            guard canEdit, let v = view, !fingers.haveMoved else { return }
             if g.numberOfTouchesRequired == 2 { v.app.undo(v.session) } else { v.app.redo(v.session) }
         }
         @objc private func swiped(_ g: UISwipeGestureRecognizer) {
@@ -427,6 +441,7 @@ struct PageView: UIViewRepresentable {
             if let v = touch.view, v !== c.items, v.isDescendant(of: c.items) { return false }
             if g is UISwipeGestureRecognizer { return touch.type == .direct }
             if let t = g as? UITapGestureRecognizer, t.numberOfTouchesRequired > 1 { return touch.type == .direct }
+            if g is FingerWatch { return true }
             if g is UILongPressGestureRecognizer || g is LassoGesture { return c.drawingPolicy == .anyInput || touch.type == .pencil }
             return true
         }

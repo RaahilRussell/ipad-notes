@@ -23,6 +23,7 @@ final class PageCanvas: PKCanvasView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        accessibilityIdentifier = "Canvas"      // so that the screen tests can put fingers on the page
         backgroundColor = .clear
         isOpaque = false
         contentInsetAdjustmentBehavior = .never
@@ -142,6 +143,38 @@ final class PageCanvas: PKCanvasView {
         drawingGestureRecognizer.isEnabled = false
         drawingGestureRecognizer.isEnabled = true
     }
+}
+
+/// Follows the fingers on the page and never claims them. The Pencil does not count as a finger.
+final class FingerWatch: UIGestureRecognizer {
+    /// Called when another finger lands.
+    var joined: (() -> Void)?
+    private var starts: [UITouch: CGPoint] = [:], firstAt = 0.0, pencils: Set<UITouch> = []
+    /// Two or more fingers that landed almost at once, and no Pencil. A palm beside the Pencil, or a finger that comes late, is not this.
+    private(set) var areTogether = false
+    /// Whether any of the fingers has gone further than a tap does.
+    private(set) var haveMoved = false
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        for t in touches {
+            if t.type == .pencil { pencils.insert(t); continue }
+            if starts.isEmpty { firstAt = t.timestamp; haveMoved = false }
+            starts[t] = t.location(in: nil)
+            if starts.count > 1, pencils.isEmpty, t.timestamp - firstAt < 0.25 { areTogether = true }
+        }
+        if !pencils.isEmpty { areTogether = false }
+        if areTogether { joined?() }
+    }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        for t in touches { if let s = starts[t] { let p = t.location(in: nil); if hypot(p.x - s.x, p.y - s.y) > 20 { haveMoved = true } } }
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches) }
+    private func lift(_ touches: Set<UITouch>) {
+        for t in touches { starts[t] = nil; pencils.remove(t) }
+        if starts.isEmpty && pencils.isEmpty { state = .failed }
+    }
+    override func reset() { starts = [:]; pencils = []; areTogether = false }
 }
 
 /// Lets the zoom buttons and the app reach the canvas on screen.
