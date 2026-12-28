@@ -56,7 +56,12 @@ public struct BackupEngine: Sendable {
                 lists.append((store.manifestPath, try Coding.file(opened.manifest)))
                 var needed = Set(store.files(of: opened.manifest))
                 for v in try store.versions() {
-                    guard let m = try store.version(v) else { new.problems.append("\(store.folder)/history/\(v).json"); continue }
+                    guard let m = try store.version(v) else {
+                        // One that was only just removed, to make room for a newer one, is not a problem.
+                        guard try store.versions().contains(v) else { continue }
+                        new.problems.append("\(store.folder)/history/\(v).json")
+                        continue
+                    }
                     lists.append(("\(store.folder)/history/\(v).json", try Coding.file(m)))
                     needed.formUnion(store.files(of: m))
                 }

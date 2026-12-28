@@ -148,6 +148,83 @@ private typealias Ink = [String]
         #expect(try s.store.versions().count == 1)
     }
 
+    /// An evening of notes, cleared by mistake: the state with the most in it must be among the versions.
+    @Test func theFullestStateIsKept() async throws {
+        let d = MemoryDisk(), m = await model(d)
+        let s = try #require(await m.create(title: "x")), p = s.current
+        for ink: Ink? in [["heading"], ["heading", "50 minutes of notes"], nil] { s.setDrawing(ink, on: p); await m.saveAll() }
+        s.setDrawing(["stray"], on: p)
+        #expect(await m.close(s.id))
+        let seen = try s.store.versions().map { n -> Data? in
+            let r = try #require(try s.store.version(n)).pages[0]
+            guard case .ready(let c) = s.store.load(r) else { return nil }
+            return c.ink
+        }
+        #expect(seen.contains { $0.map { String(decoding: $0, as: UTF8.self).contains("50 minutes") } ?? false })
+    }
+    private func withVersions(_ d: MemoryDisk) async throws -> (NotesModel<Ink>, DocumentID, Int) {
+        let m = await model(d)
+        let s = try #require(await m.create(title: "Bio")), id = s.id
+        s.setDrawing(["one"], on: s.current)
+        let q = Page(); s.change { $0.insert([q], at: 1) }; await s.show(q.id); s.setDrawing(["p2"], on: q.id)
+        _ = await s.addFile(Data("picture".utf8), type: "png", name: "pic")
+        #expect(await m.close(id))
+        let t = try #require(await m.open(id)); t.setDrawing(["two"], on: t.current); _ = await t.save()
+        return (m, id, try #require(await m.versions(of: id).first).id)
+    }
+    /// The app is ended at every moment of making the copy. Nothing half made may show, and backups must stay clean.
+    @Test func aCopyCutOffLeavesNothing() async throws {
+        var cuts = 0
+        for cut in 0..<60 {
+            let d = MemoryDisk(), (m, id, v) = try await withVersions(d)
+            d.cutAfter = cut
+            _ = await m.openCopy(of: id, version: v)
+            let left = d.cutAfter!; d.cutAfter = nil
+            if left >= 0 { break }
+            cuts += 1
+            let disk = MemoryDisk(d.files), again = await model(disk)
+            for e in again.library.entries.values where e.id != id { #expect(e.pages == 2 && e.title.hasPrefix("Bio ("), "cut \(cut): \(e.title)") }
+            #expect(!disk.files.keys.contains { $0.hasPrefix("Making/") })
+            let box = MemoryDisk(); await again.backUp(to: box)
+            #expect(try #require(await again.readBackups(in: box).last).problems.isEmpty, "cut \(cut)")
+        }
+        #expect(cuts > 5)
+    }
+    @Test func aNewDocumentCutOffLeavesNothing() async throws {
+        var cuts = 0
+        for cut in 0..<60 {
+            let d = MemoryDisk(), m = await model(d)
+            await m.saveAll()
+            d.cutAfter = cut
+            _ = await m.create(title: "PDF", pages: [Page(), Page()], files: [(FileRef(type: "pdf", name: "a"), Data("pdf".utf8))])
+            let left = d.cutAfter!; d.cutAfter = nil
+            if left >= 0 { break }
+            cuts += 1
+            let again = await model(MemoryDisk(d.files))
+            #expect(again.library.entries.values.allSatisfy { $0.title == "PDF" && $0.pages == 2 }, "cut \(cut)")
+        }
+        #expect(cuts > 5)
+    }
+    @Test func aMissingPictureDoesNotStopAVersion() async throws {
+        let d = MemoryDisk(), (m, id, v) = try await withVersions(d)
+        for k in d.files.keys where k.contains("/files/") { d.files[k] = nil }
+        let s = try #require(await m.openCopy(of: id, version: v))
+        #expect(s.editor.order.count == 2 && m.notice?.contains("picture") == true)
+        #expect(await m.openCopy(of: id, version: 9999) == nil)
+    }
+    /// Writing in the note goes on being saved while a big version is copied.
+    @Test func savingGoesOnDuringACopy() async throws {
+        let d = MemoryDisk(), (m, id, v) = try await withVersions(d), s = try #require(m.session)
+        s.setDrawing(["not saved yet"], on: s.current)
+        #expect(await m.versions(of: id).map(\.id) == [v] && s.saveState == .saved)
+        let copy = Task { await m.openCopy(of: id, version: v)?.id }
+        s.setDrawing(["two", "meanwhile"], on: s.current)
+        #expect(await s.save())
+        await m.goHome()
+        let c = await copy.value
+        #expect(m.library.entries.count == 2 && (c == nil || m.current == c))
+    }
+
     @Test func badInkLocksThePage() async throws {
         let d = MemoryDisk(), m = await model(d)
         let s = try #require(await m.create(title: "x")), p = s.current

@@ -236,6 +236,7 @@ extension Tool {
 struct VersionsScreen: View {
     @Environment(AppState.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
     let session: Session
     @State private var list: [NotesModel<PKDrawing>.Version]?
     @State private var isOpening = false
@@ -255,8 +256,10 @@ struct VersionsScreen: View {
             }
             .disabled(isOpening)
             .navigationTitle("Earlier Versions").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .task { list = await app.model.versions(of: session.id) }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(isOpening) } }
+            .interactiveDismissDisabled(isOpening)
+            // Again on coming back, because leaving the app can keep a new version and drop the oldest.
+            .task(id: phase) { if phase == .active { list = await app.model.versions(of: session.id) } }
         }
     }
     private func open(_ v: NotesModel<PKDrawing>.Version) {

@@ -32,7 +32,7 @@ struct PageView: UIViewRepresentable {
         private var isSetting = false, changed = false, commitWaiting = false, penDown = false
         private var tool: ToolState?, dark = false, isAppDark = false
         /// The tool of the stroke being drawn, even if another is chosen before it ends.
-        private var strokeTool: ToolState?, erasedShapes: Set<ItemID> = []
+        private var strokeTool: ToolState?, watchedTool: ToolState?, erasedShapes: Set<ItemID> = []
         private var track: [Point] = [], hold: Timer?
         private var oneFinger: [UISwipeGestureRecognizer] = []
 
@@ -257,9 +257,11 @@ struct PageView: UIViewRepresentable {
         }
         func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
             // A quick writer can begin again before the last stroke was handed over.
-            if changed { commit() }
+            // The canvas already draws this stroke with `t`, so handing over the last one must not change the tool now.
+            let t = tool ?? view?.tools
             penDown = true
-            strokeTool = tool ?? view?.tools
+            if changed { commit() }
+            strokeTool = t
             view?.session.isDrawing = true
             canvas?.items.select(nil)
         }
@@ -284,7 +286,9 @@ struct PageView: UIViewRepresentable {
         /// Hands the canvas's ink to the document.
         private func commit() {
             let shapes = erasedShapes
-            guard changed || !shapes.isEmpty, let c = canvas, let v = view, let p = shown else { return }
+            // An eraser that met no ink changes nothing, and must not be remembered.
+            guard changed || !shapes.isEmpty else { if !penDown { strokeTool = nil }; return }
+            guard let c = canvas, let v = view, let p = shown else { return }
             changed = false
             erasedShapes = []
             var d = c.drawing
@@ -330,7 +334,8 @@ struct PageView: UIViewRepresentable {
         // MARK: Hold for a clean shape
 
         @objc private func watched(_ g: UILongPressGestureRecognizer) {
-            guard let c = canvas, let v = view, let t = strokeTool ?? tool, t.leavesInk, canEdit else { return }
+            if g.state == .began { watchedTool = penDown ? strokeTool ?? tool : tool }
+            guard let c = canvas, let v = view, let t = watchedTool, t.leavesInk, canEdit else { return }
             let p = Point(c.pagePoint(g)), holds = t.tool == .writing && t.holdMakesShapes
             switch g.state {
             case .began:

@@ -36,9 +36,21 @@ public struct OpenedDocument: Sendable {
 public struct DocumentStore: Sendable {
     public let disk: any Disk
     public let id: DocumentID
-    public init(disk: any Disk, id: DocumentID) { self.disk = disk; self.id = id }
+    private let place: String
+    public init(disk: any Disk, id: DocumentID) { self.init(disk: disk, id: id, place: "Documents") }
+    private init(disk: any Disk, id: DocumentID, place: String) { self.disk = disk; self.id = id; self.place = place }
 
-    var folder: String { "Documents/\(id)" }
+    /// Where new documents are put together. Nothing looks for notes here, so one that is cut off never shows up half made.
+    static let making = "Making"
+    static func waiting(disk: any Disk, id: DocumentID) -> DocumentStore { DocumentStore(disk: disk, id: id, place: making) }
+    /// Moves a finished document from the waiting folder into the library, in one step.
+    func moveIn() throws -> DocumentStore {
+        let to = DocumentStore(disk: disk, id: id)
+        try disk.move(folder, to: to.folder)
+        return to
+    }
+
+    var folder: String { "\(place)/\(id)" }
     private var main: String { folder + "/manifest.json" }
     private var previous: String { folder + "/manifest.previous.json" }
     private var history: String { folder + "/history" }
@@ -228,15 +240,37 @@ public struct DocumentStore: Sendable {
         return nil
     }
     /// Keeps the saved document as a version you can go back to. The oldest go once there are more than `limit`.
-    /// With `apart`, only if the last one is at least that many seconds older.
+    /// With `apart`, there is about one for each such stretch of time: until it is over, the newest one is replaced.
+    /// It is replaced only if nothing in it was taken out since. Otherwise both stay, whatever the time.
     public func keepVersion(limit: Int = 30, apart: TimeInterval = 0) throws {
         guard case .good(let m) = try look(main) else { return }
         var all = try versions()
         guard all.last != m.revision else { return }
-        if apart > 0, let n = all.last, let last = try version(n), abs(m.modified.timeIntervalSince(last.modified)) < apart { return }
+        var replaced: Int?
+        if apart > 0, let n = all.last, let last = try version(n) {
+            let before = try all.dropLast().last.flatMap { try version($0) }?.modified ?? m.created
+            if abs(last.modified.timeIntervalSince(before)) < apart, try has(m, allOf: last) { replaced = n }
+        }
         try disk.swapIn(try Coding.file(m), at: "\(history)/\(m.revision).json")
+        if let replaced { try removeVersion(replaced); all.removeLast() }
         all.append(m.revision)
         for n in all.dropLast(limit) { try removeVersion(n) }
+    }
+    /// Whether every page and file is still there, with at least as much on each page. If in doubt, no.
+    private func has(_ m: Manifest, allOf old: Manifest) throws -> Bool {
+        guard Set(old.files).isSubset(of: m.files) else { return false }
+        let now = Dictionary(m.pages.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for o in old.pages {
+            guard let n = now[o.id] else { return false }
+            if o.ink != n.ink, let a = o.ink {
+                guard let b = n.ink, let was = try readInk(o.id, a), let ink = try readInk(o.id, b), ink.count >= was.count else { return false }
+            }
+            if o.revision != n.revision {
+                guard let was = try readPage(o.id, o.revision), let page = try readPage(o.id, n.revision) else { return false }
+                guard page.paper == was.paper, page.background == was.background, was.items.allSatisfy(page.items.contains) else { return false }
+            }
+        }
+        return true
     }
     public func removeVersion(_ n: Int) throws { try disk.remove("\(history)/\(n).json") }
 

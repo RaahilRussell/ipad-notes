@@ -7,12 +7,15 @@ import XCTest
 
     /// Starts the app with an empty library. `pencilOnly` is what a new owner gets: fingers do not draw.
     init(_ mode: Mode = .finger) {
-        XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.orientation = Self.isWide ? .landscapeLeft : .portrait
         app.launchEnvironment["NOTES_TEST_LIBRARY"] = UUID().uuidString
         app.launchEnvironment["NOTES_TEST_PENCIL"] = mode == .pencilOnly ? "1" : "0"
         app.launchArguments = ["-appearance", "1"]
         app.launch()
     }
+
+    /// `LANDSCAPE=1 tools/test-app.sh screens` runs every test with the iPad on its side.
+    static var isWide: Bool { ProcessInfo.processInfo.environment["LANDSCAPE"] == "1" }
 
     // MARK: Do
 

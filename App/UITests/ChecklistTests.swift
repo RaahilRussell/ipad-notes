@@ -8,7 +8,7 @@ final class ChecklistTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         await MainActor.run {
-            XCUIDevice.shared.orientation = .portrait
+            XCUIDevice.shared.orientation = Person.isWide ? .landscapeLeft : .portrait
             app = XCUIApplication()
             app.launchEnvironment["NOTES_TEST_LIBRARY"] = UUID().uuidString
             app.launchArguments = ["-appearance", "1"]
