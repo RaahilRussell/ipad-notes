@@ -11,6 +11,7 @@ struct PageView: UIViewRepresentable {
     let state: PageState?
     let tools: ToolState
     let isReading: Bool, topRoom: CGFloat
+    let found: FoundMarks
     @Environment(\.colorScheme) private var scheme
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -125,6 +126,7 @@ struct PageView: UIViewRepresentable {
                 setDrawing(c)
             }
             if v.page != nil { dark = v.page!.isDark(app: app); look(c); showItems() }
+            c.show(v.page == nil ? FoundMarks() : v.found)
 
             c.topRoom = v.topRoom
             c.drawingPolicy = v.tools.fingerDraws ? .anyInput : .pencilOnly
@@ -136,7 +138,7 @@ struct PageView: UIViewRepresentable {
             guard let v = view else { return }
             let s = v.session, p = s.current
             update(PageView(app: v.app, session: s, pageID: p, page: s.editor.page(p), ink: s.editor.ink(p), state: s.states[p],
-                            tools: v.app.tools, isReading: v.app.isReading, topRoom: v.topRoom), dark: isAppDark)
+                            tools: v.app.tools, isReading: v.app.isReading, topRoom: v.topRoom, found: v.app.finder.found(on: p)), dark: isAppDark)
         }
         /// The app's own tools are always the newest. This view hears of them a moment later.
         private func applyTool(_ chosen: ToolState? = nil) {

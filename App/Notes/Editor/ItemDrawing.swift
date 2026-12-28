@@ -48,6 +48,28 @@ enum ItemDrawing {
         }
     }
 
+    /// Where the words are in typed text and math.
+    static func places(of words: SearchWords, in i: Item) -> [CGRect] {
+        let s: NSAttributedString, text: String
+        switch i {
+        case .text(let t): (s, text) = (self.text(t, dark: false), t.text)
+        case .math(let m): (s, text) = (math(m, nil, dark: false), m.source)
+        default: return []
+        }
+        let found = words.ranges(in: text), f = frame(i, nil)
+        guard !found.isEmpty else { return [] }
+        var width = f.width
+        if case .math = i { width = .greatestFiniteMagnitude }
+        let store = NSTextStorage(attributedString: s), layout = NSLayoutManager(), box = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+        box.lineFragmentPadding = 0
+        layout.addTextContainer(box)
+        store.addLayoutManager(layout)
+        return found.map {
+            let glyphs = layout.glyphRange(forCharacterRange: NSRange($0, in: text), actualCharacterRange: nil)
+            return layout.boundingRect(forGlyphRange: glyphs, in: box).offsetBy(dx: f.minX, dy: f.minY)
+        }
+    }
+
     static func draw(_ i: Item, _ r: LineResult?, dark: Bool, hideSource: Bool = false, in ctx: CGContext) {
         UIGraphicsPushContext(ctx)
         defer { UIGraphicsPopContext() }

@@ -39,6 +39,8 @@ struct EditorScreen: View {
         }
         .background { shortcuts }
         .task { await session.show(session.current) }
+        .task(id: app.finder.key(session)) { await app.finder.look(in: session, app) }
+        .onDisappear { app.finder.end(session.id) }
     }
 
     // MARK: Two layouts
@@ -172,7 +174,7 @@ struct EditorScreen: View {
         return ZStack {
             Theme.background
             PageView(app: app, session: session, pageID: p, page: session.editor.page(p), ink: session.editor.ink(p), state: state,
-                     tools: app.tools, isReading: app.isReading, topRoom: topRoom)
+                     tools: app.tools, isReading: app.isReading, topRoom: topRoom, found: app.finder.found(on: p))
                 .opacity(session.editor.page(p) == nil ? 0 : 1)
             if let state { PageProblem(session: session, page: p, state: state) }
         }
@@ -181,6 +183,7 @@ struct EditorScreen: View {
         }
         .overlay(alignment: .bottomLeading) { ZoomControl().padding(16) }
         .overlay(alignment: .bottomTrailing) { pageCount.padding(16) }
+        .overlay(alignment: .bottom) { if app.finder.document == session.id { FindBar(session: session).padding(.bottom, 72) } }
         .overlay(alignment: .leading) {
             if showsPages { PagesPanel(session: session).transition(.move(edge: .leading)).padding(.top, app.tools.isCompact ? 72 : 0) }
         }
@@ -540,17 +543,25 @@ struct SearchResults: View {
         } else if sorted.isEmpty {
             Text("Nothing found. New writing can be searched a few seconds after you stop.").font(.callout).foregroundStyle(Theme.small).padding().frame(maxHeight: .infinity, alignment: .top)
         } else {
-            List(sorted, id: \.self) { h in
-                Button {
-                    app.canvas.canvas?.finishEditing()
-                    Task { await app.model.open(h.document, page: h.page); done() }
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(app.model.library.entries[h.document]?.title ?? "").font(.subheadline.bold())
-                        if h.source != .title { Text(h.snippet).font(.footnote).foregroundStyle(Theme.small).lineLimit(2) }
-                    }.foregroundStyle(Theme.text).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                }
+            List {
+                if sorted[0].isSimilar { Section("Similar") { rows(sorted) } } else { rows(sorted) }
             }.listStyle(.plain)
+        }
+    }
+    private func rows(_ hits: [SearchHit]) -> some View {
+        ForEach(hits, id: \.self) { h in
+            Button {
+                app.canvas.canvas?.finishEditing()
+                Task {
+                    if await app.model.open(h.document, page: h.page) != nil { app.finder.start(query, h, app.model) }
+                    done()
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(app.model.library.entries[h.document]?.title ?? "").font(.subheadline.bold())
+                    if h.source != .title { Text(h.snippet).font(.footnote).foregroundStyle(Theme.small).lineLimit(2) }
+                }.foregroundStyle(Theme.text).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
         }
     }
 }

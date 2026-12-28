@@ -29,6 +29,13 @@ enum PDFRender {
         p.draw(with: .cropBox, to: ctx)
         ctx.restoreGState()
     }
+    /// From the PDF's own places to ours, for a page drawn as `draw` does.
+    static func toPage(_ p: PDFPage, _ to: CGSize) -> CGAffineTransform {
+        let s = size(p), k = min(to.width / max(s.width, 1), to.height / max(s.height, 1))
+        return p.transform(for: .cropBox)
+            .concatenating(CGAffineTransform(scaleX: k, y: -k))
+            .concatenating(CGAffineTransform(translationX: (to.width - s.width * k) / 2, y: (to.height + s.height * k) / 2))
+    }
     static func image(_ p: PDFPage, pixels: CGSize) -> CGImage? {
         let f = UIGraphicsImageRendererFormat()
         f.scale = 1
@@ -67,7 +74,19 @@ final class PDFTextReader: @unchecked Sendable {
     func text(path: String, page: Int) -> String? {
         lock.lock()
         defer { lock.unlock() }
+        return find(path, page)?.string
+    }
+    /// Where the words are, on a page of our size.
+    func places(of words: SearchWords, path: String, page: Int, size: CGSize) -> [CGRect] {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let p = find(path, page), let text = p.string else { return [] }
+        let t = PDFRender.toPage(p, size)
+        return words.ranges(in: text).flatMap { p.selection(for: NSRange($0, in: text))?.selectionsByLine() ?? [] }
+            .map { $0.bounds(for: p).applying(t) }.filter { $0.width > 0 && $0.height > 0 }
+    }
+    private func find(_ path: String, _ page: Int) -> PDFPage? {
         if last?.path != path { last = PDFDocument(url: root.appendingPathComponent(path)).map { (path, $0) } }
-        return last?.document.page(at: page)?.string
+        return last?.document.page(at: page)
     }
 }

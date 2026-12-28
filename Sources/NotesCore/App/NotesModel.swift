@@ -417,6 +417,10 @@ public final class NotesModel<Drawing> {
     public func search(_ q: String) -> [SearchHit] {
         index.search(q, in: Set(library.entries.values.filter { $0.trashed == nil }.map(\.id)))
     }
+    /// The pages of one document that a search finds.
+    public func pages(with q: String, in id: DocumentID, similar: Bool) -> [PageID] {
+        index.search(q, in: [id], limit: .max).filter { $0.isSimilar == similar }.compactMap(\.page)
+    }
     private func queueIndex(_ id: DocumentID) {
         waiting.insert(id)
         startIndexing(after: indexDelay)

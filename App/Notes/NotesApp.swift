@@ -31,6 +31,8 @@ final class AppState {
     let thumbnails = Thumbnails()
     let backup = BackupFolder()
     let canvas = CanvasLink()
+    let finder = Finder()
+    let pdfText: PDFTextReader
     var tools: ToolState { didSet { if tools != oldValue { store(tools); canvas.canvas?.toolChosen?(tools) } } }
     /// Read Only. Whatever is being typed or drawn is finished first.
     var isReading = false { willSet { if newValue, !isReading { canvas.canvas?.settle?(); canvas.canvas?.finishEditing() } } }
@@ -45,6 +47,7 @@ final class AppState {
         pdfs = PDFStore(root: root)
         pictures = PictureStore(root: root)
         let reader = PDFTextReader(root: root)
+        pdfText = reader
         model = Model(disk: FolderDisk(root: root), codec: .pencilKit, pdfText: { reader.text(path: $0, page: $1) }, inkText: { HandwritingReader.text($0, $1) })
         isTest = test != nil
         if test != nil {
