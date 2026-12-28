@@ -32,19 +32,26 @@ public struct BackupEngine: Sendable {
     public func run(now: Date, full: Bool = false) throws -> Snapshot {
         do {
             let old = try snapshots()
-            let known = full ? [:] : (old.good.last?.files ?? [:])
+            // Page files never change, so what an earlier backup holds under the same name is right.
+            var known: [String: Snapshot.File] = [:]
+            for s in old.good { known.merge(s.files) { _, new in new } }
             var here: Set<String> = []
             for a in try target.listIfPresent("objects") { here.formUnion(try target.listIfPresent("objects/\(a)")) }
 
-            var new = Snapshot(date: now), lists: [(String, Data)] = []
-            for name in [LibraryStore.main] { if let d = try source.readIfPresent(name) { lists.append((name, d)) } }
+            var new = Snapshot(date: now), lists: [(String, Data)] = [], mayPrune = true
+            var gone: Set<DocumentID> = []
+            for name in [LibraryStore.main] {
+                guard let d = try source.readIfPresent(name) else { continue }
+                lists.append((name, d))
+                if let l = try? Coding.decode(Library.self, d) { gone = Set(l.deleted.keys) }
+            }
             for name in try source.listIfPresent("Documents") {
                 guard let id = DocumentID(name) else { continue }
                 let store = DocumentStore(disk: source, id: id)
                 let opened: OpenedDocument
                 do { opened = try store.open() } catch StoreError.notFound { new.problems.append("Documents/\(name)"); continue }
                 new.titles[id] = opened.manifest.title
-                if opened.source != .current { new.problems.append(store.manifestPath) }
+                if opened.source != .current { new.problems.append(store.manifestPath); mayPrune = false }
                 // The list is taken once. Page files never change after that, so writing can go on.
                 lists.append((store.manifestPath, try Coding.file(opened.manifest)))
                 var needed = Set(store.files(of: opened.manifest))
@@ -54,18 +61,27 @@ public struct BackupEngine: Sendable {
                     needed.formUnion(store.files(of: m))
                 }
                 for f in needed.sorted() {
-                    if let k = known[f], here.contains(k.hash) { new.files[f] = k; continue }
-                    guard let data = try source.readIfPresent(f) else { new.problems.append(f); continue }
+                    if !full, let k = known[f], here.contains(k.hash) { new.files[f] = k; continue }
+                    let data = try source.readIfPresent(f)
+                    if let k = known[f], data.map({ SHA256.text($0) != k.hash }) ?? true, try contents(k) != nil {
+                        // Lost or damaged here, but an earlier backup has the good one. Carry that on.
+                        new.problems.append(f)
+                        new.files[f] = k
+                        continue
+                    }
+                    guard let data else { new.problems.append(f); continue }
+                    // Damaged before any backup was made. Better than nothing, but say so.
+                    if Sealed.isSealed(data) ? Sealed.open(data) == nil : f.hasSuffix(".ink") || (f.hasSuffix(".json") && (try? Coding.decode(Page.self, data)) == nil) { new.problems.append(f) }
                     new.files[f] = try keep(data, &here, check: full)
                 }
             }
             for (name, data) in lists { new.files[name] = try keep(data, &here, check: full) }
 
-            var stamp = Int(now.timeIntervalSince1970)
-            while old.all.contains(stamp) { stamp += 1 }
+            // Always after the last one, even if the clock was moved back. Otherwise the newest backup would count as an old one.
+            let stamp = max(Int(now.timeIntervalSince1970), (old.all.last ?? 0) + 1)
             try target.swapIn(try Coding.file(new), at: path(stamp))
-            // Old backups go only after a new one that has everything.
-            if new.problems.isEmpty { try prune() }
+            // Old backups go only after a new one that has everything they have.
+            if mayPrune { try prune(deleted: gone) }
             return new
         } catch let e as DiskError {
             if case .failed(let why) = e { throw BackupError.failed(why) }
@@ -103,11 +119,22 @@ public struct BackupEngine: Sendable {
         return Set(newest(days, 7) + newest(weeks, 4))
     }
 
-    private func prune() throws {
+    private func prune(deleted: Set<DocumentID>) throws {
         let (good, all) = try snapshots()
         // If one cannot be understood, what it needs is unknown. Remove nothing.
         guard good.count == all.count else { return }
-        let keep = Self.kept(all)
+        // By number and by date, because after the clock was wrong the two differ.
+        let dates = good.map { Int($0.date.timeIntervalSince1970) }, wanted = Self.kept(dates)
+        var newest: [Int: Int] = [:]
+        for (stamp, date) in zip(all, dates) where wanted.contains(date) { newest[date] = stamp }
+        var keep = Self.kept(all).union(newest.values)
+        // The last backup that holds a note stays, or a new, empty library using the same folder would push out all the old notes.
+        // Notes deleted on purpose go with their old backups.
+        var held = deleted
+        for (stamp, s) in zip(all, good).reversed() {
+            let ids = Set(s.titles.keys)
+            if keep.contains(stamp) || !ids.isSubset(of: held) { keep.insert(stamp); held.formUnion(ids) }
+        }
         var needed: Set<String> = []
         for (stamp, s) in zip(all, good) {
             if keep.contains(stamp) { needed.formUnion(s.files.values.map(\.hash)) } else { try target.remove(path(stamp)) }
@@ -139,11 +166,18 @@ public struct BackupEngine: Sendable {
     public func restore(_ s: Snapshot, only: Set<DocumentID>? = nil) throws -> Restored {
         do {
             var out = Restored()
-            let every = try snapshots().good
+            // The highest page file number any backup holds, for each document.
+            var used: [String: Int] = [:]
+            for name in try snapshots().good.flatMap(\.files.keys) where name.contains("/pages/") {
+                let parts = name.split(separator: "/")
+                if let n = parts.last?.split(separator: ".").first.flatMap({ Int($0) }) { used[String(parts[1]), default: 0] = max(used[String(parts[1])] ?? 0, n) }
+            }
             if let f = s.files[LibraryStore.main], let d = try contents(f), let l = try? Coding.decode(Library.self, d) { out.library = l }
             let here = Set(try source.listIfPresent("Documents").compactMap { DocumentID($0) })
             for id in s.titles.keys.sorted(by: { $0.description < $1.description }) where only?.contains(id) ?? true {
-                if here.contains(id) { out.alreadyHere.insert(id); continue }
+                // Files that hold nothing readable at all do not count as having the note. They are moved aside, not removed.
+                let isLost = here.contains(id) && { do { _ = try DocumentStore(disk: source, id: id).open(); return false } catch StoreError.notFound { return true } catch { return false } }()
+                if here.contains(id), !isLost { out.alreadyHere.insert(id); continue }
                 let folder = DocumentStore(disk: source, id: id).folder + "/", waiting = "Restoring/\(id)"
                 let files = s.files.filter { $0.key.hasPrefix(folder) }
                 try source.remove(waiting)
@@ -160,10 +194,9 @@ public struct BackupEngine: Sendable {
                 // New saves must not reuse a file name that any backup already holds with other contents.
                 let list = "\(waiting)/manifest.json"
                 if var m = try source.readIfPresent(list).flatMap({ try? Coding.decode(Manifest.self, $0) }) {
-                    let used = every.flatMap(\.files.keys).filter { $0.hasPrefix(folder + "pages/") }
-                        .compactMap { $0.split(separator: "/").last?.split(separator: ".").first.flatMap { Int($0) } }.max() ?? 0
-                    if used > m.revision { m.revision = used; try source.writeChecked(try Coding.file(m), to: list) }
+                    if let n = used[id.description], n > m.revision { m.revision = n; try source.writeChecked(try Coding.file(m), to: list) }
                 }
+                if isLost { try source.move(String(folder.dropLast()), to: "Damaged/\(id)-\(UUID().uuidString.prefix(8))") }
                 try source.move(waiting, to: String(folder.dropLast()))
                 out.added.insert(id)
             }

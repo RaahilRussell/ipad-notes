@@ -17,7 +17,7 @@ private typealias Ink = [String]
 // MARK: - Shortest failing sequence
 
 /// Drops pieces of a failing sequence while it still fails.
-@MainActor private func shortest<A: Sendable>(_ all: [A], limit: Int = 400, _ fails: @MainActor ([A]) async -> String?) async -> ([A], String) {
+@MainActor func shortest<A: Sendable>(_ all: [A], limit: Int = 400, _ fails: @MainActor ([A]) async -> String?) async -> ([A], String) {
     var list = all, why = await fails(all) ?? "", runs = 0, size = max(1, all.count / 2)
     while runs < limit {
         var i = 0, cut = false
@@ -33,7 +33,7 @@ private typealias Ink = [String]
     return (list, why)
 }
 /// Runs many sequences. Reports the first failure, with its seed and shortest steps, and how many failed.
-@MainActor private func forEverySeed<A: Sendable>(_ name: String, count: Int = 300, make: (inout SeededRandom) -> [A], run: @MainActor ([A]) async -> String?) async {
+@MainActor func forEverySeed<A: Sendable>(_ name: String, count: Int = 300, make: (inout SeededRandom) -> [A], run: @MainActor ([A]) async -> String?) async {
     var failed: [Int] = [], first: (Int, [A])?
     for seed in 0..<count {
         var rng = SeededRandom(seed: UInt64(seed))

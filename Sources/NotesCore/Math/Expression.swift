@@ -4,7 +4,7 @@ public enum MathError: Error, Hashable, Sendable {
     case unknownName(String), unreadable(String), reserved(String), unitOrName(String)
     case incomplete, extra, bracket, tooDeep
     case unitsDiffer, unitInPower, needsPlainNumber(String), whichUnit, addBrackets(String)
-    case divideByZero, noRealRoot, badFactorial, noAnswer
+    case divideByZero, noRealRoot, badFactorial, noAnswer, notExact
 
     public var message: String {
         switch self {
@@ -25,12 +25,13 @@ public enum MathError: Error, Hashable, Sendable {
         case .noRealRoot: "No real square root"
         case .badFactorial: "! needs a whole number up to 170"
         case .noAnswer: "This has no answer"
+        case .notExact: "This needs more digits than I can work out"
         }
     }
     /// True when only this value is a problem. A graph leaves a gap there and carries on.
     var isGap: Bool {
         switch self {
-        case .divideByZero, .noRealRoot, .badFactorial, .noAnswer: true
+        case .divideByZero, .noRealRoot, .badFactorial, .noAnswer, .notExact: true
         default: false
         }
     }
@@ -61,7 +62,7 @@ public struct Expression: Sendable {
     static let constants: [String: Double] = ["pi": .pi, "π": .pi, "e": 2.718281828459045]
 }
 
-indirect enum Node: Sendable {
+indirect enum Node: Hashable, Sendable {
     case number(Double), unit(UnitName), name(String)
     case negative(Node), add(Node, Node), subtract(Node, Node)
     case multiply(Node, Node), divide(Node, Node), power(Node, Node)
@@ -76,12 +77,15 @@ indirect enum Node: Sendable {
     }
 
     /// Adds, treating what is only rounding as zero: 0.1 + 0.2 − 0.3 is 0, not 5.6e−17.
-    private static func sum(_ a: Double, _ b: Double) throws -> Double {
-        let r = a + b, size = max(Swift.abs(a), Swift.abs(b))
-        guard Swift.abs(r) <= size * 1e-15 else { return r }
-        // Past this size whole numbers are rounded too, so the difference is not known.
-        guard size < 9_007_199_254_740_992 else { throw MathError.noAnswer }
-        return 0
+    private static func sum(_ a: Quantity, _ b: Double, _ d: Double) -> (Double, doubt: Double) {
+        let r = a.value + b, doubt = a.doubt + d + rounding(r, a.value, b)
+        // Too small to tell from zero. The doubt stays, so that 0 × 10^16 is not shown as a certain 0 later on.
+        return (Swift.abs(r) <= doubt ? 0 : r, doubt)
+    }
+    /// Whole numbers are exact up to 2^53. Anything else may be off by half a step.
+    private static func rounding(_ r: Double, _ parts: Double...) -> Double {
+        let isExact = Swift.abs(r) < 9_007_199_254_740_992 && r == r.rounded() && parts.allSatisfy { $0 == $0.rounded() }
+        return isExact ? 0 : Swift.abs(r) * NumberText.step
     }
     /// A product or quotient too small to hold is not zero.
     private static func small(_ r: Double, _ a: Double, _ b: Double) throws -> Double {
@@ -91,11 +95,11 @@ indirect enum Node: Sendable {
 
     private func work(_ env: [String: Quantity], _ degrees: Bool) throws -> Quantity {
         switch self {
-        case .number(let v): return Quantity(v)
-        case .unit(let u): return Quantity(u.size, u.dimension, shown: u)
+        case .number(let v): return Quantity(v, doubt: Node.rounding(v))
+        case .unit(let u): return Quantity(u.size, u.dimension, shown: u, doubt: Node.rounding(u.size))
         case .name(let n):
             if let v = env[n] { return v }
-            if let c = Expression.constants[n] { return Quantity(c) }
+            if let c = Expression.constants[n] { return Quantity(c, doubt: c * NumberText.step) }
             throw MathError.unknownName(n)
         case .negative(let n):
             var a = try n.value(env, degrees)
@@ -106,73 +110,111 @@ indirect enum Node: Sendable {
             guard a.dimension.matches(b.dimension) else { throw MathError.unitsDiffer }
             var minus = false
             if case .subtract = self { minus = true }
-            return Quantity(try Node.sum(a.value, minus ? -b.value : b.value), a.dimension, shown: a.shown ?? b.shown)
+            // The same thing taken from itself is exactly 0.
+            if minus, l == r { return Quantity(0, a.dimension, shown: a.shown) }
+            let r = Node.sum(a, minus ? -b.value : b.value, b.doubt)
+            return Quantity(r.0, a.dimension, shown: a.shown ?? b.shown, doubt: r.doubt)
         case .multiply(let l, let r):
             let a = try l.value(env, degrees), b = try r.value(env, degrees)
-            return Quantity(try Node.small(a.value * b.value, a.value, b.value), a.dimension.adding(b.dimension, times: 1),
-                            shown: b.isPlain ? a.shown : a.isPlain ? b.shown : nil)
+            let v = try Node.small(a.value * b.value, a.value, b.value)
+            return Quantity(v, a.dimension.adding(b.dimension, times: 1), shown: b.isPlain ? a.shown : a.isPlain ? b.shown : nil,
+                            doubt: Swift.abs(a.value) * b.doubt + Swift.abs(b.value) * a.doubt + a.doubt * b.doubt + Node.rounding(v, a.value, b.value))
         case .divide(let l, let r):
             let a = try l.value(env, degrees), b = try r.value(env, degrees)
-            guard b.value != 0 else { throw MathError.divideByZero }
-            return Quantity(try Node.small(a.value / b.value, a.value, b.value), a.dimension.adding(b.dimension, times: -1),
-                            shown: b.isPlain ? a.shown : nil)
+            guard Swift.abs(b.value) > b.doubt else { throw MathError.divideByZero }
+            let v = try Node.small(a.value / b.value, a.value, b.value)
+            return Quantity(v, a.dimension.adding(b.dimension, times: -1), shown: b.isPlain ? a.shown : nil,
+                            doubt: l == r ? 0 : (a.doubt + Swift.abs(v) * b.doubt) / (Swift.abs(b.value) - b.doubt) + Node.rounding(v, a.value, b.value))
         case .power(let l, let r):
             let a = try l.value(env, degrees), b = try r.value(env, degrees)
             guard b.isPlain else { throw MathError.unitInPower }
             if a.value == 0, b.value < 0 { throw MathError.divideByZero }
-            return Quantity(try Node.small(pow(a.value, b.value), a.value, 1), a.dimension.scaled(b.value))
+            let v = try Node.small(pow(a.value, b.value), a.value, 1), size = Swift.abs(a.value)
+            // How much the answer moves if the base or the power is a little off.
+            let moves = size == 0 ? 0 : expm1(Swift.abs(b.value) * a.doubt / max(size - a.doubt, 1e-300) + Swift.abs(log(size)) * b.doubt)
+            return Quantity(v, a.dimension.scaled(b.value), doubt: Swift.abs(v) * moves + 2 * Node.rounding(v, a.value, b.value))
         case .factorial(let n):
             let a = try n.value(env, degrees)
             guard a.isPlain, a.value >= 0, a.value <= 170, a.value == a.value.rounded() else { throw MathError.badFactorial }
-            return Quantity(stride(from: 2.0, through: a.value, by: 1).reduce(1, *))
+            let v = stride(from: 2.0, through: a.value, by: 1).reduce(1, *)
+            return Quantity(v, doubt: a.value * Node.rounding(v))
         case .percent(let n):
             var a = try n.value(env, degrees)
             a.value /= 100
+            a.doubt = a.doubt / 100 + Swift.abs(a.value) * NumberText.step
             return a
         case .withUnit(let n, let u):
             let a = try n.value(env, degrees)
             guard a.isPlain else { throw MathError.extra }
-            return Quantity(a.value * u.size, u.dimension, shown: u)
+            let v = a.value * u.size
+            return Quantity(v, u.dimension, shown: u, doubt: a.doubt * u.size + 2 * Node.rounding(v, a.value, u.size))
         case .convert(let n, let u):
             var a = try n.value(env, degrees)
             guard a.dimension.matches(u.dimension) else { throw MathError.unitsDiffer }
             a.shown = u
             return a
+        case .call(.round, .number(let v)): return Quantity(v.rounded())
         case .call(let f, let n):
             return try Node.call(f, n.value(env, degrees), degrees)
         }
     }
 
     private static func call(_ f: MathFunction, _ a: Quantity, _ degrees: Bool) throws -> Quantity {
-        let v = a.value, turn = degrees ? Double.pi / 180 : 1
-        // sin(pi) is 0. The tiny value left over comes from rounding pi.
-        func clean(_ r: Double) -> Double { Swift.abs(v * turn) > 1 && Swift.abs(r) <= 1e-15 * Swift.abs(v * turn) ? 0 : r }
+        let v = a.value, d = a.doubt, turn = degrees ? Double.pi / 180 : 1
         switch f {
-        case .abs: return Quantity(Swift.abs(v), a.dimension, shown: a.shown)
+        case .abs: return Quantity(Swift.abs(v), a.dimension, shown: a.shown, doubt: d)
         case .round:
-            let size = a.shown?.size ?? 1
-            return Quantity((v / size).rounded() * size, a.dimension, shown: a.shown)
+            let size = a.shown?.size ?? 1, x = Swift.abs(v / size), slack = d / size + x * NumberText.step
+            guard slack < 0.25 else { throw MathError.notExact }
+            // 1.005 × 100 is 100.5, even if it is held as 100.49999999999999.
+            let r = (x + slack + 0.5).rounded(.down) * (v < 0 ? -size : size)
+            return Quantity(r, a.dimension, shown: a.shown, doubt: rounding(r))
         case .sqrt:
-            guard v >= 0 else { throw MathError.noRealRoot }
-            return Quantity(v.squareRoot(), a.dimension.scaled(0.5))
+            guard v >= -d else { throw MathError.noRealRoot }
+            let r = max(v, 0).squareRoot()
+            return Quantity(r, a.dimension.scaled(0.5), doubt: (r == 0 ? d.squareRoot() : d / r) + (r * r == v ? rounding(r, v) : r * NumberText.step))
         default: break
         }
         guard a.isPlain else { throw MathError.needsPlainNumber(f.rawValue) }
-        let r: Double
-        switch f {
-        case .sin: r = clean(Foundation.sin(v * turn))
-        case .cos: r = clean(Foundation.cos(v * turn))
-        case .tan: r = Swift.abs(Foundation.cos(v * turn)) < 1e-12 ? .nan : clean(Foundation.tan(v * turn))
-        case .asin: r = Foundation.asin(v) / turn
-        case .acos: r = Foundation.acos(v) / turn
-        case .atan: r = Foundation.atan(v) / turn
-        case .ln: r = Foundation.log(v)
-        case .log: r = Foundation.log10(v)
-        case .exp: r = try small(Foundation.exp(v), 1, 1)
-        case .abs, .round, .sqrt: r = v
+        func work(_ v: Double) -> Double {
+            switch f {
+            case .sin: Foundation.sin(v * turn)
+            case .cos: Foundation.cos(v * turn)
+            case .tan: Foundation.tan(v * turn)
+            case .asin: Foundation.asin(min(1, max(-1, v))) / turn
+            case .acos: Foundation.acos(min(1, max(-1, v))) / turn
+            case .atan: Foundation.atan(v) / turn
+            case .ln: Foundation.log(v)
+            case .log: Foundation.log10(v)
+            case .exp: Foundation.exp(v)
+            case .abs, .round, .sqrt: v
+            }
         }
+        switch f {
+        case .asin, .acos: guard Swift.abs(v) <= 1 + d else { throw MathError.noAnswer }
+        case .ln, .log: guard v > d else { throw MathError.noAnswer }
+        case .sin, .cos, .tan:
+            // Turning degrees into radians rounds too.
+            let far = d * turn + (degrees ? 2 * Swift.abs(v * turn) * NumberText.step : 0)
+            guard far < 0.1 else { throw MathError.notExact }
+            if f == .tan, Swift.abs(Foundation.cos(v * turn)) <= max(far, 1e-12) { throw MathError.noAnswer }
+            let r = work(v), slope = f == .tan ? 1 + r * r : 1, doubt = 2 * far * slope + Swift.abs(r) * 2 * NumberText.step
+            guard r.isFinite else { throw MathError.noAnswer }
+            // sin(pi) is 0. The tiny value left over comes from rounding pi.
+            if Swift.abs(v) > 1, Swift.abs(r) <= doubt { return Quantity(0, doubt: doubt) }
+            return Quantity(r, doubt: doubt)
+        default: break
+        }
+        // The angle between two parallel lines: 0.9999999999999999 is 1 here.
+        if f == .acos || f == .asin, Swift.abs(Swift.abs(v) - 1) <= d {
+            let r = work(v < 0 ? -1 : 1)
+            return Quantity(r, doubt: Swift.abs(r) * NumberText.step)
+        }
+        var r = work(v)
+        if f == .exp { r = try small(r, 1, 1) }
         guard r.isFinite else { throw MathError.noAnswer }
-        return Quantity(r)
+        let moves = max(Swift.abs(work(v + d) - r), Swift.abs(work(v - d) - r))
+        return Quantity(r, doubt: moves + (v == 0 ? 0 : Swift.abs(r) * 2 * NumberText.step))
     }
 }
 
@@ -213,6 +255,8 @@ enum Tokenizer {
                 if i < s.count, s[i] == "." {
                     text.append("."); i += 1
                     while digit(i) { text.append(s[i]); i += 1 }
+                    // 0..5 and 1.2.3 are slips, not two numbers.
+                    if i < s.count, s[i] == "." { throw MathError.unreadable("..") }
                     if text.hasSuffix(".") { text.append("0") }
                     if text.hasPrefix(".") { text = "0" + text }
                 }

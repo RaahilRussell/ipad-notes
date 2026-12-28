@@ -36,6 +36,12 @@ extension Disk {
         try write(data, to: path)
         guard try read(path) == data else { throw DiskError.failed("\(path) did not save correctly") }
     }
+    /// Keeps a copy of a damaged file beside it, because the next save takes its place.
+    func setAside(_ data: Data, from path: String) throws {
+        guard !data.isEmpty else { return }
+        let copy = path.replacingOccurrences(of: ".json", with: ".damaged-\(SHA256.text(data).prefix(8)).json")
+        if try readIfPresent(copy) != data { try swapIn(data, at: copy) }
+    }
     /// Swaps in new contents. A stop at any moment leaves the old file or the new one.
     func swapIn(_ data: Data, at path: String) throws {
         let temporary = path + ".new"

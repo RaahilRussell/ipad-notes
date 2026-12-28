@@ -187,9 +187,11 @@ public struct DocumentStore: Sendable {
         for i in m.trashed.indices { m.trashed[i].page = try updated(manifest.trashed[i].page) }
 
         // Keep the old list only if it is good. A bad one must not replace a good spare.
-        if let old = try disk.readIfPresent(main), let decoded = try? Coding.decode(Manifest.self, old) {
-            guard decoded.format <= Manifest.currentFormat else { throw StoreError.readOnly }
-            try disk.swapIn(old, at: previous)
+        if let old = try disk.readIfPresent(main) {
+            if let decoded = try? Coding.decode(Manifest.self, old) {
+                guard decoded.format <= Manifest.currentFormat else { throw StoreError.readOnly }
+                try disk.swapIn(old, at: previous)
+            } else { try disk.setAside(old, from: main) }
         }
         try disk.swapIn(try Coding.file(m), at: main)
         return m

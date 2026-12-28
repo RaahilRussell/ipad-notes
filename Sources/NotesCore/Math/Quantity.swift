@@ -51,23 +51,32 @@ public struct Quantity: Hashable, Codable, Sendable {
     public var value: Double
     public var dimension: Dimension
     public var shown: UnitName?
+    /// The true value is at most this far from `value`. Digits that depend on it are never shown.
+    var doubt = 0.0
     public init(_ value: Double, _ dimension: Dimension = Dimension(), shown: UnitName? = nil) {
         self.value = value; self.dimension = dimension; self.shown = shown
+    }
+    init(_ value: Double, _ dimension: Dimension = Dimension(), shown: UnitName? = nil, doubt: Double) {
+        self.init(value, dimension, shown: shown)
+        self.doubt = doubt
     }
     public var isPlain: Bool { dimension.isPlain }
 
     /// The answer as text, for example "85.59 m" or "−4".
-    public func text(places: Int? = nil) -> String {
-        var v = value, unit = ""
+    public func text(places: Int? = nil) -> String { sureText(places: places) ?? NumberText.format(value, places: places) }
+    /// Nil if fewer than five digits are certain.
+    func sureText(places: Int? = nil) -> String? {
+        var v = value, d = doubt, unit = ""
         if !isPlain {
             if let shown, shown.dimension.matches(dimension) {
                 v /= shown.size
+                if shown.size != 1 { d = d / shown.size + abs(v) * NumberText.step }
                 unit = " " + shown.rawValue
             } else {
                 unit = " " + baseUnits
             }
         }
-        return NumberText.format(v, places: places) + unit
+        return NumberText.sure(v, doubt: d, places: places).map { $0 + unit }
     }
 
     private var baseUnits: String {
@@ -83,6 +92,32 @@ public struct Quantity: Hashable, Codable, Sendable {
 }
 
 public enum NumberText {
+    /// How far one step of arithmetic can be off, for a value of 1.
+    static let step = 0x1p-53
+
+    /// The most digits that are the same wherever in its range the true value is. Nil if that is fewer than five.
+    static func sure(_ v: Double, doubt: Double, places: Int? = nil) -> String? {
+        if doubt == 0 { return format(v, places: places) }
+        let a = abs(v)
+        guard a > 0 else { return doubt < 1e-7 ? "0" : nil }
+        guard a.isFinite, doubt < a * 1e-4 else { return nil }
+        let low = v - doubt, high = v + doubt, whole = format(v, places: places)
+        if format(low, places: places) == whole, format(high, places: places) == whole { return whole }
+        let top = Int(floor(log10(a)))
+        for digits in stride(from: 9, through: 5, by: -1) {
+            let isLong = a >= 1e12 || a < 1e-6 || top >= digits
+            func write(_ x: Double) -> String { isLong ? scientific(x, digits: digits) : signed(trimmed(String(format: "%.\(digits - 1 - top)f", x))) }
+            if isLong && digits > 7 { continue }
+            let t = write(v)
+            if write(low) == t, write(high) == t { return t }
+        }
+        return nil
+    }
+    private static func scientific(_ v: Double, digits: Int) -> String {
+        let parts = String(format: "%.\(digits - 1)e", v).split(separator: "e")
+        return signed(trimmed(String(parts[0])) + "e\(Int(parts[1]) ?? 0)")
+    }
+
     /// Ten significant digits, or every digit of a whole number, no trailing zeros, a real minus sign.
     public static func format(_ v: Double, places: Int? = nil) -> String {
         guard v.isFinite else { return "?" }
@@ -109,7 +144,8 @@ public enum NumberText {
         guard v.isFinite, s < 1e4, s != s.rounded() else { return nil }
         for d in 2...999 {
             let n = (s * Double(d)).rounded()
-            if n > 0, abs(n / Double(d) - s) <= 4 * s.ulp { return (v < 0 ? "−" : "") + "\(Int(n))/\(d)" }
+            // 435 held as 434.99999999999994 is a whole number, not 870/2.
+            if n > 0, abs(n / Double(d) - s) <= 4 * s.ulp { return Int(n) % d == 0 ? nil : (v < 0 ? "−" : "") + "\(Int(n))/\(d)" }
         }
         return nil
     }
