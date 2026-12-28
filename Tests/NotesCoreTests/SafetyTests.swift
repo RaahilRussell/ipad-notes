@@ -8,11 +8,11 @@ private typealias Ink = [String]
     let m = NotesModel(disk: d, codec: codec); m.indexDelay = 0.01; await m.start(); return m
 }
 @MainActor private func until(_ what: () -> Bool) async -> Bool {
-    for _ in 0..<400 { if what() { return true }; try? await Task.sleep(for: .milliseconds(10)) }
+    for _ in 0..<1500 { if what() { return true }; try? await Task.sleep(for: .milliseconds(10)) }
     return false
 }
 private let day = 86400.0
-@MainActor @Suite(.serialized) struct SafetyTests {
+@MainActor @Suite struct SafetyTests {
   // cleanUp at open removes the only good older copy
   @Test func openingNeverDeletesTheLastGoodInk() async throws {
     let d = MemoryDisk(), m = await model(d)
@@ -103,7 +103,7 @@ private let day = 86400.0
     d.failWrites = true; m.changeLibrary { $0.add(Folder(name: "B", color: RGBA(hex: 1))) }; try? await Task.sleep(for: .milliseconds(50))
     d.failWrites = false; try? await Task.sleep(for: .seconds(3)); await m.saveAll()
   }
-  @Test func closingDuringAFailedSaveLosesNothing() async throws {
+  @Test(arguments: [0, 5, 9, 10, 11, 12, 15, 20]) func closingDuringAFailedSaveLosesNothing(wait: Int) async throws {
     let d = MemoryDisk(), m = await model(d)
     var s: DocumentSession<Ink>? = try #require(await m.create(title: "x")); let id = s!.id, p = s!.current
     s!.setDrawing(["first"], on: p)
@@ -111,13 +111,15 @@ private let day = 86400.0
     let c = Task { await m.close(id) }
     _ = await until { d.isHolding }
     s!.setDrawing(["first", "late"], on: p)
-    try? await Task.sleep(for: .milliseconds(600))   // autosave starts by itself and waits for the disk
+    try? await Task.sleep(for: .milliseconds(wait * 40))   // autosave may start by itself and wait for the disk
     s = nil
     d.failWrites = true; d.letGo()
     let closed = await c.value
-    try? await Task.sleep(for: .milliseconds(100)); d.failWrites = false; try? await Task.sleep(for: .seconds(4))
+    d.failWrites = false
+    // Either it refused to close and saves later, or it closed with everything on disk.
+    if !closed { #expect(await until { m.sessions[id]?.saveState == .saved }) } else { #expect(m.sessions[id] == nil) }
     let t = try #require(await model(d).open(id))
-    #expect(t.drawing(p) == ["first", "late"])
+    #expect(t.drawing(p) == ["first", "late"], "closed: \(closed)")
   }
   @Test func aChangedDigitOnDiskIsNoticed() async throws {
     let d = MemoryDisk(); var m = Manifest(title: "T", date: Date(timeIntervalSince1970: 1)); var p = Page()

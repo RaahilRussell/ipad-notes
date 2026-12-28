@@ -21,10 +21,17 @@ public struct Picture: Hashable, Codable, Sendable {
 public enum ShapeKind: String, Codable, Sendable, CaseIterable { case line, arrow, rectangle, oval, triangle }
 public struct Shape: Hashable, Codable, Sendable {
     public var id = ItemID(), kind: ShapeKind, start: Point, end: Point, width: Double, color: RGBA, fill: RGBA?
+    /// A triangle's corners, as parts of its frame from 0 to 1. Nil points up.
+    public var corners: [Point]?
     public init(kind: ShapeKind, start: Point, end: Point, width: Double, color: RGBA, fill: RGBA? = nil) {
         self.kind = kind; self.start = start; self.end = end; self.width = width; self.color = color; self.fill = fill
     }
     public var frame: Rect { Rect(around: [start, end])! }
+    /// Where a triangle's corners are on the page.
+    public var triangle: [Point] {
+        let f = frame, c = corners?.count == 3 ? corners! : [Point(0.5, 0), Point(1, 1), Point(0, 1)]
+        return c.map { Point(f.x + $0.x * f.width, f.y + $0.y * f.height) }
+    }
 }
 public struct StickyNote: Hashable, Codable, Sendable {
     public var id = ItemID(), frame: Rect, text: String, color = RGBA(hex: 0xFFE9A8)

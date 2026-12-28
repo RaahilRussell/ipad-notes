@@ -25,18 +25,25 @@ public enum Geometry {
 
     /// Fast back and forth, as when scratching something out. Ordinary writing must not match.
     public static func isScribble(_ p: [Point]) -> Bool {
-        guard p.count >= 12, let box = Rect(around: p), box.width >= 18 else { return false }
-        var length = 0.0, turns = 0, direction = 0.0, last = p[0]
-        for (a, b) in zip(p, p.dropFirst()) {
-            length += a.distance(to: b)
-            let dx = b.x - last.x
-            guard abs(dx) > max(6, box.width * 0.2) else { continue }
+        guard p.count >= 12, let box = Rect(around: p) else { return false }
+        // Up and down must be bigger and go on for longer, or a tall "m" would match.
+        let upright = box.height >= 50 && box.height >= 1.15 * box.width
+        return box.width >= 18 && turns(p.map(\.x), box.width) >= 4 && length(p) > 3.5 * box.diagonal
+            || upright && turns(p.map(\.y), box.height) >= 6 && length(p) > 3.5 * box.diagonal
+    }
+    private static func length(_ p: [Point]) -> Double { zip(p, p.dropFirst()).reduce(0) { $0 + $1.0.distance(to: $1.1) } }
+    /// How often a hand moving over `size` turned back.
+    private static func turns(_ v: [Double], _ size: Double) -> Int {
+        var turns = 0, direction = 0.0, last = v[0]
+        for b in v.dropFirst() {
+            let dx = b - last
+            guard abs(dx) > max(6, size * 0.2) else { continue }
             let sign = dx < 0 ? -1.0 : 1.0
             if direction != 0, sign != direction { turns += 1 }
             direction = sign
             last = b
         }
-        return turns >= 4 && length > 3.5 * box.diagonal
+        return turns
     }
 
     /// The clean shape a rough stroke looks like, or nil if it is not clear.
@@ -53,6 +60,16 @@ public enum Geometry {
         let rectangle = error { abs(max(abs($0.x - c.x) / rx, abs($0.y - c.y) / ry) - 1) }
         let corners = [Point(c.x, box.y), Point(box.maxX, box.maxY), Point(box.x, box.maxY), Point(c.x, box.y)]
         let triangle = error { distance($0, toPath: corners) / min(rx, ry) }
+        // Any other triangle: its corners are the two points furthest apart, and the one furthest from the line between them.
+        let one = p.max { $0.distance(to: a) < $1.distance(to: a) }!, two = p.max { $0.distance(to: one) < $1.distance(to: one) }!
+        let three = p.max { distance($0, one, two) < distance($1, one, two) }!, turned = [one, two, three]
+        let other = error { distance($0, toPath: turned + [one]) / min(rx, ry) }
+        // Pointing up is by far the most usual, so it wins when both are close.
+        if other <= 0.1, other + 0.04 < min(oval, rectangle, triangle), let f = Rect(around: turned), f.width > 12, f.height > 12 {
+            var s = Shape(kind: .triangle, start: Point(f.x, f.y), end: Point(f.maxX, f.maxY), width: width, color: color)
+            s.corners = turned.map { Point(($0.x - f.x) / f.width, ($0.y - f.y) / f.height) }
+            return s
+        }
         guard let best = [(oval, ShapeKind.oval), (rectangle, .rectangle), (triangle, .triangle)].min(by: { $0.0 < $1.0 }), best.0 <= 0.16 else { return nil }
         return Shape(kind: best.1, start: Point(box.x, box.y), end: Point(box.maxX, box.maxY), width: width, color: color)
     }
