@@ -76,6 +76,8 @@ extension AppState {
         let missing = pages.count - list.count
         let noPDF = list.filter { $0.page.background != nil && $0.pdf == nil }.count
         if noPDF > 0 { model.notice = "The PDF behind \(noPDF) page\(noPDF == 1 ? "" : "s") could not be read, so only your writing is in this file." }
+        let noPicture = list.reduce(0) { n, x in n + x.page.items.filter { if case .image(let p) = $0 { x.pictures[p.file] == nil } else { false } }.count }
+        if noPicture > 0 { model.notice = "\(noPicture) picture\(noPicture == 1 ? "" : "s") could not be read and \(noPicture == 1 ? "is" : "are") not in this file." }
         if missing > 0 { model.notice = "\(missing) page\(missing == 1 ? "" : "s") could not be read and \(missing == 1 ? "is" : "are") not in this PDF." }
         guard !list.isEmpty else { return nil }
         let name = s.editor.title.components(separatedBy: CharacterSet(charactersIn: "/\\:?%*|\"<>")).joined(separator: " ").shortened(to: 200)
