@@ -5,7 +5,7 @@ import UIKit
 /// The writing surface. The drawing is always in page units, and zoom scales it to the screen.
 /// Turning the iPad therefore never changes the ink. The layering follows OpenLeaf's canvas (GPL-3.0).
 final class PageCanvas: PKCanvasView {
-    let paper = PaperView(), pictures = PicturesView(), items = ItemsView(), lasso = LassoLayer(), lassoGesture = LassoGesture()
+    let paper = PaperView(), pictures = PicturesView(), items = ItemsView(), math = WrittenMathView(), lasso = LassoLayer(), lassoGesture = LassoGesture()
     var pageSize = PageSize.letter { didSet { if pageSize != oldValue { fitted = .zero; setNeedsLayout() } } }
     /// Room kept clear for the floating tool menu.
     var topRoom: CGFloat = 64 {
@@ -34,6 +34,8 @@ final class PageCanvas: PKCanvasView {
         pictures.isUserInteractionEnabled = false
         addSubview(items)
         items.layer.zPosition = 1
+        addSubview(math)
+        math.layer.zPosition = 1
         lasso.canvas = self
         lasso.layer.zPosition = 2
         addSubview(lasso)
@@ -65,7 +67,7 @@ final class PageCanvas: PKCanvasView {
 
     /// PencilKit describes only the ink, so VoiceOver would never find typed text and math.
     override var accessibilityElements: [Any]? {
-        get { (super.accessibilityElements ?? []) + pictures.subviews + items.spoken + (lasso.isAccessibilityElement ? [lasso] : []) }
+        get { (super.accessibilityElements ?? []) + pictures.subviews + items.spoken + math.spoken + (lasso.isAccessibilityElement ? [lasso] : []) }
         set { super.accessibilityElements = newValue }
     }
 
@@ -114,7 +116,7 @@ final class PageCanvas: PKCanvasView {
         if subviews.first !== paper || subviews[1] !== pictures { sendSubviewToBack(pictures); sendSubviewToBack(paper) }
         guard z != placed else { return }
         placed = z
-        for v in [paper, pictures, items, lasso] as [UIView] {
+        for v in [paper, pictures, items, math, lasso] as [UIView] {
             v.transform = .identity
             v.bounds = CGRect(origin: .zero, size: page)
             v.center = CGPoint(x: page.width * z / 2, y: page.height * z / 2)
@@ -127,7 +129,7 @@ final class PageCanvas: PKCanvasView {
         lasso.zoom = z
         onZoom?(relativeZoom)
     }
-    func zoomEnded() { items.sharpen(zoom: zoomScale) }
+    func zoomEnded() { items.sharpen(zoom: zoomScale); math.sharpen(zoom: zoomScale) }
 
     func setRelativeZoom(_ r: CGFloat) {
         let z = min(max(r * fit, minimumZoomScale), maximumZoomScale)

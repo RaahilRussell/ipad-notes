@@ -32,7 +32,7 @@ struct PageView: UIViewRepresentable {
         private var isSetting = false, changed = false, commitWaiting = false, penDown = false
         private var tool: ToolState?, dark = false, isAppDark = false
         /// The tool of the stroke being drawn, even if another is chosen before it ends.
-        private var toldMissing: Set<PageID> = []
+        private var toldMissing: Set<PageID> = [], asked: Asked?, reading: Task<Void, Never>?
         private let fingers = FingerWatch()
         private var strokeTool: ToolState?, watchedTool: ToolState?, erasedShapes: Set<ItemID> = []
         private var track: [Point] = [], hold: Timer?
@@ -69,6 +69,7 @@ struct PageView: UIViewRepresentable {
                 if let i = v.app.pictures.ready(file) { return done(i) }
                 Task { done(await v.app.pictures.image(file, in: v.session)) }
             }
+            c.math.retype = { [weak self] in self?.retype($0) }
             c.items.endGroup = { [weak self] in self?.view?.session.change { $0.endGroup() } }
 
             let watch = UILongPressGestureRecognizer(target: self, action: #selector(watched))
@@ -264,6 +265,55 @@ struct PageView: UIViewRepresentable {
                 solved = (page, v.tools.degrees, page.solved(degrees: v.tools.degrees))
             }
             canvas?.items.show(page, results: solved!.results, dark: dark)
+            readMath(page)
+        }
+
+        // MARK: Handwritten math
+
+        private struct Asked: Equatable { var page: PageID, ink: InkID?, typed: [InkPage.Typed], degrees: Bool, dark: Bool }
+        /// Answers written sums, a moment after the writing stops.
+        private func readMath(_ page: Page) {
+            guard let c = canvas, let v = view else { return }
+            guard v.app.tools.answersInk, let math = v.app.math else {
+                reading?.cancel()
+                asked = nil
+                c.math.show([], dark: dark)
+                return
+            }
+            let typed = page.items.compactMap { i -> InkPage.Typed? in
+                if case .math(let m) = i { InkPage.Typed(frame: Rect(c.items.frame(of: i)), source: m.source) } else { nil }
+            }
+            let new = Asked(page: page.id, ink: shownInk, typed: typed, degrees: v.app.tools.degrees, dark: dark)
+            guard new != asked else { return }
+            let turned = asked?.page != new.page
+            if turned { c.math.show([], dark: dark) }
+            asked = new
+            reading?.cancel()
+            let ink = last, app = v.app
+            reading = Task { [weak self] in
+                do {
+                    if !turned { try await Task.sleep(for: .seconds(0.45)) }
+                    let r = try await math.lines(new.page, ink, typed: typed, degrees: new.degrees)
+                    try Task.checkCancellation()
+                    guard let self, self.asked == new else { return }
+                    self.canvas?.math.show(r.lines, dark: new.dark)
+                    if r.failed { app.mathFailed() }
+                } catch {}
+            }
+        }
+        /// The written line goes, and the same math comes back typed, ready to correct. One undo step.
+        private func retype(_ l: WrittenLine) {
+            guard mayChange, let c = canvas, let v = view, let p = shown, let math = v.app.math else { return }
+            commit()
+            let ink = last
+            Task { [weak self] in
+                let left = await math.without(l.strokes, ink)
+                guard let self, self.shown == p, self.last == ink, self.mayChange else { return }
+                let m = MathLine(frame: Rect(x: Double(l.frame.minX), y: Double(l.frame.minY), width: 200, height: 30), source: l.source)
+                self.write(left) { $0.items.append(.math(m)) }
+                v.app.tools.pick(.math)
+                c.items.edit(m.id)
+            }
         }
 
         // MARK: Ink
@@ -400,6 +450,8 @@ struct PageView: UIViewRepresentable {
         @objc private func tapped(_ g: UITapGestureRecognizer) {
             guard let c = canvas, let v = view, canEdit else { return }
             let p = c.pagePoint(g), hit = c.items.item(at: p)
+            // With the pen, only a finger can ask about an answer, because the Pencil writes there.
+            if hit == nil, !c.items.isEditing, !v.tools.draws || c.drawingPolicy == .pencilOnly && !penDown, let l = c.math.line(at: p) { return c.math.showMenu(l) }
             switch v.tools.tool {
             case .text, .math:
                 let math = v.tools.tool == .math

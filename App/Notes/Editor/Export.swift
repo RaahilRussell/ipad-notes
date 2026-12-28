@@ -27,8 +27,11 @@ struct PagePicture: @unchecked Sendable {
         }
         let results = page.solved(degrees: degrees)
         for i in page.items { ItemDrawing.draw(i, results[i.id], dark: dark, in: ctx) }
+        for l in written { l.draw(dark: dark, in: ctx) }
     }
     var degrees = false
+    /// Answers to handwritten sums.
+    var written: [WrittenLine] = []
 
     func image(width: CGFloat) -> UIImage {
         let s = page.size.cg, k = width / s.width, f = UIGraphicsImageRendererFormat()
@@ -72,7 +75,16 @@ extension AppState {
     func makePDF(_ s: Session, pages: [PageID]) async -> URL? {
         canvas.canvas?.finishEditing()
         var list: [PagePicture] = []
-        for p in pages { if let x = await picture(p, in: s) { list.append(x) } }
+        for p in pages {
+            guard var x = await picture(p, in: s) else { continue }
+            if tools.answersInk, let d = x.drawing, let math {
+                let solved = x.page.solved(degrees: tools.degrees)
+                let typed = x.page.items.compactMap { i -> InkPage.Typed? in if case .math(let m) = i { InkPage.Typed(frame: Rect(ItemDrawing.frame(i, solved[i.id])), source: m.source) } else { nil } }
+                // Only answers are shared. Dots are for the person writing.
+                x.written = (try? await math.lines(p, d, typed: typed, degrees: tools.degrees).lines.filter { !$0.text.isEmpty }) ?? []
+            }
+            list.append(x)
+        }
         let missing = pages.count - list.count
         let noPDF = list.filter { $0.page.background != nil && $0.pdf == nil }.count
         if noPDF > 0 { model.notice = "The PDF behind \(noPDF) page\(noPDF == 1 ? "" : "s") could not be read, so only your writing is in this file." }

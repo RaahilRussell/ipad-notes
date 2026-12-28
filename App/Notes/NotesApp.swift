@@ -129,6 +129,16 @@ final class AppState {
         Task { await s.show(new.id) }
     }
 
+    /// Reads handwritten math. It loads its model with the first sum.
+    @ObservationIgnored private(set) lazy var math = PageMath()
+    @ObservationIgnored private var toldMathFailed = false
+    /// Missing answers would otherwise look like bad writing.
+    func mathFailed() {
+        guard !toldMathFailed else { return }
+        toldMathFailed = true
+        model.notice = "Handwritten math can't be read just now. Your notes are fine."
+    }
+
     /// A few words that go away by themselves.
     private(set) var hint: String?
     func tell(_ s: String) {

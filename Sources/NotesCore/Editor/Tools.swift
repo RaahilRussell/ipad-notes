@@ -61,6 +61,8 @@ public struct ToolState: Hashable, Codable, Sendable {
     public var erases: Set<WritingKind> = Set(WritingKind.allCases)
     public var returnsAfterErasing = false
     public var scribbleErases = true, holdMakesShapes = true, fingerDraws = false, isCompact = false, degrees = false
+    /// Answers handwritten sums that end in =.
+    public var answersInk = true
     private var before: Tool?
     public init() {}
 
