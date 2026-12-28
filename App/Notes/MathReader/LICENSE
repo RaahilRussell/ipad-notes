@@ -1,0 +1,7 @@
+The weights of this model are licensed under the Creative Commons Attribution-NonCommercial-ShareAlike 4.0
+International licence: https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+They were trained on MathWriting, (c) Google LLC, licensed CC BY-NC-SA 4.0:
+https://github.com/google-research/google-research/tree/master/mathwriting
+
+Model and code: https://github.com/dawei7/professor-euler-math-recognition (the code is MIT-licensed).
