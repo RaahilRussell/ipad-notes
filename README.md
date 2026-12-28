@@ -2,7 +2,7 @@
 
 A private iPad notes app: Goodnotes' layout, typed math that solves itself, and saving that is hard to break.
 
-**On the Mac, start with [MAC.md](MAC.md).**
+**To continue the work, start with [HANDOFF.md](HANDOFF.md). To install the app, see [MAC.md](MAC.md).**
 
 | Folder | What it is |
 |---|---|

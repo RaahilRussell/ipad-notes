@@ -1,0 +1,69 @@
+# Handoff
+
+28 December 2026. Continue on the branch `claude/ready-for-ipad`. It holds everything, including the core work from `claude/project-thread-bhzxoy`. `main` has not been changed. There is no pull request.
+
+**The app is not ready for real notes yet.** It builds and the main parts work in the simulator, but most tests that tap the screens have not been run, speed has not been measured, and nothing has been tried on a real iPad or with a Pencil. Until then, use only test notes. Deleting the app deletes its notes.
+
+## Where it stands
+
+| Check | Result |
+| --- | --- |
+| Core tests (`swift test`) | 125 of 125 pass |
+| Tests inside the app, 13-inch iPad simulator | 32 of 34 pass. Two of those only record an open question (see below) |
+| Tests that tap the screens | 17 of 63 were run, on an 11-inch simulator, before the latest changes: 13 passed, 4 failed. None run on 13 inches |
+| Install file | Was made once with `tools/make-ipa.sh`, before the latest changes. Never installed on an iPad |
+| Speed with 2,000 notes (debug build) | Search 145 to 32 ms, saving the library 200 to 41 ms. Writing and turning pages: not measured |
+
+## How to continue
+
+On the Mac:
+
+```bash
+git checkout claude/ready-for-ipad && git pull
+swift test
+tools/test-app.sh inside
+tools/test-app.sh screens
+```
+
+Then, in this order:
+
+1. **Two failing tests inside the app.** `testAnySequence` and `testAnySequenceWithEraserFilters` in `App/SpeedTests/WritingPatterns.swift`. A few of 40 sequences fail with "The eraser is not the one chosen", when erasing comes right after picking the precise eraser (seeds 9 and 28; 9, 22 and 39). The cause is not known. Either the canvas gets the new tool late, or the test does not wait for it. Start at `applyTool` in `App/Notes/Editor/PageView.swift`.
+2. **Screen tests.** Run all 63. The 4 that failed:
+   - `testDraggingATextBoxMovesItAndDrawsNothing`: the cause is fixed and dragging worked by hand. Not rerun.
+   - `testFoldersStarsTrashAndSearch`: the test's own typing step was fragile and is rewritten. Not rerun.
+   - `testTwoFingerTapUndoes`: a two-finger tap did not undo. Not looked into.
+   - `testZoomAndRotationKeepInkInPlace`: ink had the same reported size after turning the iPad. PencilKit's accessibility positions looked out of date after zooming, so this may be the test. Not confirmed. On 13 inches the page hardly changes size, so also try it on a smaller iPad.
+3. **By hand, on 13 inches, upright and sideways.** So far only the editor and the library's first screen were looked at. Still to try: pictures, handwriting search, opening a PDF from Files, sharing a PDF, backup and restore with a real folder, dark mode, narrow windows, compact mode.
+4. **Speed.** `tools/test-app.sh speed`, then improve writing and page turning. No earlier numbers exist to compare with.
+5. **One more attempt to break it,** by someone who did not write it.
+6. **Install.** `tools/make-ipa.sh`, then the steps in [MAC.md](MAC.md).
+
+Only a real iPad and Pencil can prove the feel of writing, delay, palm rejection, pressure, double tap and real speed.
+
+## Changed last
+
+- **New lasso** (`Lasso.swift`). PencilKit's cannot move ink unless the page is at exactly its own size. Ours picks ink and objects together, and moves, cuts, copies, duplicates and deletes them as one undo step.
+- **Text boxes** can be picked anywhere on them. Before, only the top edge worked.
+- **Menus** open beside what is chosen, so it can still be dragged.
+- **Read Only** stops every edit at once, also undo and redo.
+- **Eraser and scribble** also remove clean shapes. Rubbing only protected ink no longer adds an undo step.
+- **Narrow windows:** the library's sidebar slides over, and buttons that do not fit are in Options. Compiled, not looked at.
+- **Backups:** the first one runs as soon as a folder is chosen, a wrong clock no longer stops them, and the daily check also runs when the app comes back. Compiled, not tried with a real folder.
+- **Files of old saves** are tidied every 40 saves and when a tab closes.
+- One window only, because two windows would share one canvas.
+
+## Decisions for the owner
+
+- **Swiping past the last page** adds a page if the last one has ink. The plan (W39) says it should not. The test is kept and marked as a known conflict.
+- **Dark paper:** black ink is lightened so it can be read, on screen and in PDFs. A plan says ink keeps its color. Also marked as a known conflict.
+- **Two gaps found by the comparison:** no way to open older versions of a note, and no handwritten math. Neither is started. Old versions are saved when a tab closes, but no screen shows them.
+- A blank one-tap note stays if the app is quit while it is open. The suggestion is to leave it, since that loses nothing.
+- Smaller questions are listed at the end of [PLAN-writing.md](testing/PLAN-writing.md) and [PLAN-library.md](testing/PLAN-library.md).
+
+## Good to know
+
+- Test on "iPad Pro 13-inch (M5)": the owner's iPad is a 13-inch. Use one simulator at a time. Two made the Mac too slow to trust the results.
+- Tests use their own library (`NOTES_TEST_LIBRARY`), never the real one. Do not touch the simulator while they run: a stray tap draws ink.
+- Expected results come from the plans in [testing](testing/README.md). If the app disagrees, fix the app or report it. Do not change the plan.
+- The core has its own handoff: [testing/HANDOFF-core.md](testing/HANDOFF-core.md). Its merge step and open items 1, 2 and 4 are done.
+- Some drawing code comes from OpenLeaf (GPL 3.0). Private use is fine. Whoever gets the app must also get its source.
