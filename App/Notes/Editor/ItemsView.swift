@@ -146,11 +146,24 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
 
     // MARK: Choosing and moving
 
-    func item(at p: CGPoint) -> Item? {
-        // The answer counts as part of its line.
-        page.items.last { i in if case .math = i { ItemDrawing.frame(i, results[i.id]).insetBy(dx: -6, dy: -6).contains(p) } else { false } }
-            ?? page.item(at: Point(p), slack: 8 / Double(max(zoom, 0.5)))
+    /// The page with text and math as big as they are drawn. The page itself only knows where text starts and how wide it is.
+    private var drawn: Page {
+        var p = page
+        for n in p.items.indices {
+            let f = Rect(frame(of: p.items[n]))
+            switch p.items[n] {
+            case .text(var t): t.frame = f; p.items[n] = .text(t)
+            case .math(var m): m.frame = f; p.items[n] = .math(m)
+            default: break
+            }
+        }
+        return p
     }
+    func item(at p: CGPoint) -> Item? {
+        guard let id = drawn.item(at: Point(p), slack: 8 / Double(max(zoom, 0.5)))?.id else { return nil }
+        return page.items.first { $0.id == id }
+    }
+    func items(in loop: [Point]) -> [ItemID] { drawn.items(in: loop) }
     func select(_ id: ItemID?) {
         selected = id
         if id == nil { menu.dismissMenu() }

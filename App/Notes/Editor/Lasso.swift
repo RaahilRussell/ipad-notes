@@ -3,8 +3,9 @@ import PencilKit
 import UIKit
 
 /// One finger or the Pencil, from the very place it touched. A second finger ends it, so pinching and scrolling still work.
-final class LassoGesture: UIGestureRecognizer {
-    private(set) var points: [CGPoint] = []
+/// Not final, so that tests can play one.
+class LassoGesture: UIGestureRecognizer {
+    fileprivate(set) var points: [CGPoint] = []
     private var active: UITouch?
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -139,7 +140,7 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
             let q = s.points(every: 4)
             return Double(q.filter { Geometry.contains(path, $0) }.count) >= 0.5 * Double(max(q.count, 1))
         }.map(\.offset))
-        choose(strokes, Set(now.page.items(in: path)))
+        choose(strokes, Set(canvas?.items.items(in: path) ?? []))
     }
     private func choose(_ strokes: Set<Int>, _ items: Set<ItemID>, menu shows: Bool = true) {
         guard let now = read?(), let c = canvas else { return }
@@ -235,18 +236,18 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
         let s = now.drawing.strokes.enumerated().filter { p.strokes.contains($0.offset) }.map(\.element)
         return Clip(ink: s.isEmpty ? nil : PKDrawing(strokes: s).dataRepresentation(), items: now.page.items.filter { p.items.contains($0.id) })
     }
-    private func copyPicked() {
+    func copyPicked() {
         guard let c = clip, let d = try? JSONEncoder().encode(c) else { return }
         UIPasteboard.general.setData(d, forPasteboardType: Clip.type)
     }
-    private func deletePicked() {
+    func deletePicked() {
         guard let p = picked, let now = read?() else { return }
         forget()
         let rest = p.strokes.isEmpty ? nil : PKDrawing(strokes: now.drawing.strokes.enumerated().filter { !p.strokes.contains($0.offset) }.map(\.element))
         write?(rest) { $0.items.removeAll { p.items.contains($0.id) } }
     }
-    private func duplicatePicked() { if let c = clip { add(c, by: CGPoint(x: 20, y: 20)) } }
-    private func paste(at p: CGPoint) {
+    func duplicatePicked() { if let c = clip { add(c, by: CGPoint(x: 20, y: 20)) } }
+    func paste(at p: CGPoint) {
         pastePlace = nil
         guard let d = UIPasteboard.general.data(forPasteboardType: Clip.type), let c = try? JSONDecoder().decode(Clip.self, from: d) else { return }
         var f = c.ink.flatMap { try? PKDrawing(data: $0) }?.bounds ?? .null

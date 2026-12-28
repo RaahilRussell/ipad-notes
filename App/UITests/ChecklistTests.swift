@@ -219,10 +219,8 @@ final class ChecklistTests: XCTestCase {
         menu("Options", "Rename")
         let field = app.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 4))
-        field.typeText("")
-        field.press(forDuration: 0.8)
-        if app.menuItems["Select All"].waitForExistence(timeout: 2) { app.menuItems["Select All"].tap() }
-        field.typeText("Biology")
+        // The alert puts the cursor at the end.
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30) + "Biology")
         app.alerts.buttons["Done"].tap()
         button("Library").tap()
         let card = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Biology'")).firstMatch
