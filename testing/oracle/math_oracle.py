@@ -25,8 +25,8 @@ def big(v): return mp.mpf(v.numerator) / v.denominator if isinstance(v, F) else 
 def snap(v):
     if isinstance(v, F): return v
     if not mp.isfinite(v): raise Refuse
-    if abs(v) < mp.mpf(10) ** -45: return F(0)
     n = mp.nint(v)
+    if n == 0: return v
     return F(int(n)) if abs(v) < 1e30 and abs(v - n) < mp.mpf(10) ** -40 else v
 class Ev:
     def __init__(s, env): s.env, s.hard = env, False
@@ -58,6 +58,7 @@ class Ev:
             exact = isinstance(a, F) and isinstance(b, F)
             if not exact: a, b = big(a), big(b)
             r = a + b if k == "+" else a - b
+            if not exact and abs(r) < max(abs(a), abs(b)) * mp.mpf(10) ** -45: return F(0)
             if big(r) != 0 and max(abs(big(a)), abs(big(b))) > 1000 * abs(big(r)): s.hard = True
             return r
         if k in "*/":
@@ -102,6 +103,7 @@ class Ev:
         if f in ("sin", "cos", "tan"):
             if abs(x) > 1e4: s.hard = True
             r = getattr(mp, f)(x)
+            if abs(x) > 1 and abs(r) < mp.mpf(10) ** -45: return F(0)
             if abs(r) > 1e30: raise Refuse
             if abs(x) > 1 and (abs(r) < 1e-3 and abs(r) > mp.mpf(10) ** -45 or abs(r) > 1e3): s.hard = True
             return r
@@ -112,7 +114,7 @@ class Ev:
 # ---- a separate reader for the plan's grammar, used for good and broken lines
 TOK = re.compile(r"\s*(?:(\d+\.\d*|\.\d+|\d+)|([A-Za-z]+)|(.))")
 def tokens(s):
-    if re.search(r"\d\s+\.?\d", s) or re.search(r"\d+\.\d*\.", s) or "," in s: raise Refuse
+    if re.search(r"[\d.]\s+\.?\d", s) or re.search(r"\d+\.\d*\.", s) or "," in s: raise Refuse
     if re.search(r"\de[+-]?\d", s) or re.search(r"[A-Za-z]\d", s): raise Skip
     out, i = [], 0
     s = s.rstrip()
@@ -215,7 +217,7 @@ def judge(lines):
         hard |= e.hard
         if left: env[left] = v; continue
         last = v
-    return ("refuse", "") if last is None else ("may" if hard else "must", mp.nstr(big(last), 40, min_fixed=-10, max_fixed=30))
+    return ("refuse", "") if last is None else ("may" if hard else "must", mp.nstr(big(last), 30, min_fixed=-10, max_fixed=30))
 def emit(lines):
     try: kind, v = judge(lines)
     except Skip: return False
@@ -242,7 +244,7 @@ if __name__ == "__main__":
         for b, (g, y) in UNITS.items():
             q = F(R.randint(1, 99999), 10 ** R.randint(0, 3)); t = mp.nstr(big(q), 12)
             line = f"{t} {a} to {b} ="
-            if d == g: print("must", mp.nstr(big(q * x / y), 40, min_fixed=-10, max_fixed=30), line, sep="\t")
+            if d == g: print("must", mp.nstr(big(q * x / y), 30, min_fixed=-10, max_fixed=30), line, sep="\t")
             else: print("refuse", "", line, sep="\t")
             p = F(R.randint(1, 999)); s = f"({mp.nstr(big(p), 12)} {a} + {t} {b}) to {a} ="
-            print(*(("must", mp.nstr(big(p + q * y / x), 40, min_fixed=-10, max_fixed=30)) if d == g else ("refuse", "")), s, sep="\t")
+            print(*(("must", mp.nstr(big(p + q * y / x), 30, min_fixed=-10, max_fixed=30)) if d == g else ("refuse", "")), s, sep="\t")

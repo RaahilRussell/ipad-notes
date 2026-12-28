@@ -64,6 +64,7 @@ public enum NotebookMath {
         do {
             if line.hasSuffix("=") {
                 let v = try Expression(String(line.dropLast()), known: Set(env.keys)).value(env, degrees: degrees)
+                guard v.sureText() != nil else { throw MathError.notExact }
                 return .answer(v, exact: v.isPlain ? NumberText.fraction(v.value) : nil)
             }
             let name = line[..<equals].trimmingCharacters(in: .whitespaces)
@@ -75,18 +76,22 @@ public enum NotebookMath {
                 throw MathError.reserved(name)
             }
             // If this line fails, an older value must not be used below it.
-            env[name] = nil
+            // The line itself may still use it, as in x = x + 1.
+            let old = env.removeValue(forKey: name)
+            var above = env
+            above[name] = old
 
             if name == "y", env["x"] == nil {
-                let e = try Expression(source, known: Set(env.keys).union(["x"]))
+                let e = try Expression(source, known: Set(above.keys).union(["x"]))
                 if e.names.contains("x") {
-                    var trial = env
+                    var trial = above
                     trial["x"] = Quantity(0.7391)
                     do { _ = try e.value(trial, degrees: degrees) } catch let error as MathError where error.isGap {}
-                    return .function(GraphFunction(source: source, expression: e, values: env, degrees: degrees))
+                    return .function(GraphFunction(source: source, expression: e, values: above, degrees: degrees))
                 }
             }
-            let v = try Expression(source, known: Set(env.keys)).value(env, degrees: degrees)
+            let v = try Expression(source, known: Set(above.keys)).value(above, degrees: degrees)
+            guard v.sureText() != nil else { throw MathError.notExact }
             env[name] = v
             return .set(name: name, v)
         } catch let error as MathError {

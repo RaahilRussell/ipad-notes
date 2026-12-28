@@ -170,7 +170,7 @@ public struct LibraryStore: Sendable {
             else if let decoded = try? Coding.decode(Library.self, old) {
                 guard decoded.format <= Library.currentFormat else { throw StoreError.readOnly }
                 try disk.swapIn(old, at: Self.spare)
-            }
+            } else { try disk.setAside(old, from: Self.main) }
         }
         let new = try Coding.file(l)
         try disk.swapIn(new, at: Self.main)

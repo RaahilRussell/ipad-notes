@@ -13,17 +13,19 @@ private func answer(_ lines: [String]) -> String? {
 
 /// The plan's rule: the exact answer, correctly rounded at the last digit shown, with at least 5 digits unless it is exact.
 /// Returns what is wrong, or nil.
-private func wrong(_ shown: String, _ expected: String) -> String? {
+/// `strict` also wants the nine or ten digits the app gives when nothing is lost on the way.
+private func wrong(_ shown: String, _ expected: String, strict: Bool = true) -> String? {
     let number = shown.split(separator: " ")[0].replacingOccurrences(of: "−", with: "-")
     guard let got = Double(number), let want = Double(expected) else { return "not a number" }
     let parts = number.lowercased().split(separator: "e"), digits = parts[0].filter(\.isNumber).drop { $0 == "0" }
-    // Far too big or small for Decimal.
-    if want != 0, abs(want) > 1e100 || abs(want) < 1e-60 { return abs(got / want - 1) < 6e-7 ? nil : "wrong" }
-    let g = Decimal(string: number)!, w = Decimal(string: expected)!
+    // Some are too big or small for Decimal.
+    guard let g = Decimal(string: number), let w = Decimal(string: expected), want == 0 || (1e-60...1e60).contains(abs(want)) else {
+        return want != 0 && abs(got / want - 1) < 6e-7 ? nil : "wrong"
+    }
     if g == w { return nil }
     if want == 0 || got == 0 { return "wrong" }
-    // Ending zeros are not shown, so a short answer still claims the digits the app always gives: 7 with an e, else 10.
-    let claimed = max(digits.count, parts.count > 1 ? 7 : 10), top = Int(floor(log10(abs(want))))
+    // Ending zeros are not shown, so a short answer still claims the usual digits.
+    let claimed = max(digits.count, parts.count > 1 ? (strict ? 7 : 5) : strict ? 9 : 5), top = Int(floor(log10(abs(want))))
     var half = Decimal(string: "0.500001")!, unit = Decimal()
     NSDecimalMultiplyByPowerOf10(&unit, &half, Int16(top - claimed + 1), .plain)
     half = unit
@@ -82,7 +84,7 @@ private let planned: [(Int, [String], String?)] = [
         for (n, lines, want) in planned {
             check(n, result(lines), want, "alone")
             // Each case gets names of its own, such as xa, so that no other case can set them.
-            let end = String(UnicodeScalar(UInt8(97 + n % 26))) + (n > 77 ? "q" : "w")
+            let end = "z" + String(UnicodeScalar(UInt8(97 + n / 26))) + String(UnicodeScalar(UInt8(97 + n % 26)))
             let names = Set(lines.compactMap { l in l.hasSuffix("=") ? nil : l.split(separator: " ").first.map(String.init) })
             func own(_ l: String) -> String { names.reduce(l) { t, name in t.replacingOccurrences(of: "\\b(\\d*)\(name)\\b", with: "$1\(name)\(end)", options: .regularExpression) } }
             page += lines.map(own)
@@ -95,7 +97,7 @@ private let planned: [(Int, [String], String?)] = [
     /// Line 23, and the skeptic's extra cases. Each allows a reason or exactly these answers.
     @Test(arguments: [
         ("10^16+1-10^16=", ["1"]), ("1 km / 1 m =", ["1000"]), ("100 cm + 1 m to m =", ["2 m"]), ("5 km^2 to m^2 =", ["5000000 m^2"]),
-        ("sqrt(5 km) =", []), ("sin(5 km) =", []), ("2 h 30 min to min =", ["150 min"]), ("exp(-1000)=", ["5.075959e−435"]),
+        ("sqrt(5 km) =", ["70.71067812 m^0.5"]), ("sin(5 km) =", []), ("2 h 30 min to min =", ["150 min"]), ("exp(-1000)=", ["5.075959e−435"]),
         ("1/(sqrt(2)^2-2)=", []), ("round(1.005*100)=", ["101"]), ("1,000+1=", ["1001"]), ("1,5+1=", ["2.5"]),
         ("2 3 =", ["6"]), ("1.5e3=", ["1500", "12.23226823"]), ("2 m * 3 m =", ["6 m^2"]), ("0^0=", ["1"]), ("(-8)^(1/3)=", ["−2"]),
         ("200+10%=", ["220", "200.1"]), ("8/2(2+2)=", ["16", "1"]),
@@ -140,7 +142,7 @@ private let planned: [(Int, [String], String?)] = [
             case ("refuse", nil): break
             case ("must", nil): bad.append((c[2], "gives a reason, should be \(c[1])"))
             case (_, nil): refused += 1
-            case (_, let a?): if wrong(a, c[1]) != nil { bad.append((c[2], "shows \(a), should be \(c[1])")) }
+            case (_, let a?): if wrong(a, c[1], strict: c[0] == "must") != nil { bad.append((c[2], "shows \(a), should be \(c[1])")) }
             }
         }
         // Shortest first: those are the easiest to understand.

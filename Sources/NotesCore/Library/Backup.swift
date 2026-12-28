@@ -61,8 +61,8 @@ public struct BackupEngine: Sendable {
             }
             for (name, data) in lists { new.files[name] = try keep(data, &here, check: full) }
 
-            var stamp = Int(now.timeIntervalSince1970)
-            while old.all.contains(stamp) { stamp += 1 }
+            // Always after the last one, even if the clock was moved back. Otherwise the newest backup would count as an old one.
+            let stamp = max(Int(now.timeIntervalSince1970), (old.all.last ?? 0) + 1)
             try target.swapIn(try Coding.file(new), at: path(stamp))
             // Old backups go only after a new one that has everything.
             if new.problems.isEmpty { try prune() }
@@ -107,7 +107,17 @@ public struct BackupEngine: Sendable {
         let (good, all) = try snapshots()
         // If one cannot be understood, what it needs is unknown. Remove nothing.
         guard good.count == all.count else { return }
-        let keep = Self.kept(all)
+        // By number and by date, because after the clock was wrong the two differ.
+        let dates = good.map { Int($0.date.timeIntervalSince1970) }, wanted = Self.kept(dates)
+        var newest: [Int: Int] = [:]
+        for (stamp, date) in zip(all, dates) where wanted.contains(date) { newest[date] = stamp }
+        var keep = Self.kept(all).union(newest.values)
+        // The last backup that holds a note stays, or a new, empty library using the same folder would push out all the old notes.
+        var held: Set<DocumentID> = []
+        for (stamp, s) in zip(all, good).reversed() {
+            let ids = Set(s.titles.keys)
+            if keep.contains(stamp) || !ids.isSubset(of: held) { keep.insert(stamp); held.formUnion(ids) }
+        }
         var needed: Set<String> = []
         for (stamp, s) in zip(all, good) {
             if keep.contains(stamp) { needed.formUnion(s.files.values.map(\.hash)) } else { try target.remove(path(stamp)) }
