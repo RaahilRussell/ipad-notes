@@ -286,6 +286,7 @@ extension Item {
         case .math(var m): m.id = ItemID(); return .math(m)
         case .shape(var s): s.id = ItemID(); return .shape(s)
         case .image(var p): p.id = ItemID(); return .image(p)
+        case .graph(var g): g.id = ItemID(); return .graph(g)
         default: return nil
         }
     }

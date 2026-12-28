@@ -58,7 +58,7 @@ final class GraphView: UIView, UIGestureRecognizerDelegate {
         update()
     }
     private var entries: [GraphEntry] { GraphEntry.all(model.graph, model.readings, dark: model.dark) }
-    private var isSolid: Bool { GraphPlot.isSolid(entries) }
+    var isSolid: Bool { GraphPlot.isSolid(entries) }
     private func update() {
         // In 2D the gestures here do everything. In 3D the plot turns itself.
         content.isUserInteractionEnabled = isSolid
@@ -89,9 +89,15 @@ final class GraphView: UIView, UIGestureRecognizerDelegate {
     }
     override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool { g === hold ? touch(at: g.location(in: self)) != nil : true }
 
-    /// The page must not scroll, zoom or turn along with the graph.
+    /// The gestures, for the box around a chosen graph. It covers the graph, so it gets the touches.
+    var gestures: [UIGestureRecognizer] { isSolid ? [] : [hold, pan, pinch] }
+    /// Takes them back.
+    func keepGestures() { for g in [hold, pan, pinch] where g.view !== self { addGestureRecognizer(g) } }
+
+    /// The page must not scroll, zoom or turn along with the graph, and the box must not move.
     private func takeOver() {
         var v = superview
+        for g in hold.view?.gestureRecognizers ?? [] where hold.view !== self && ![hold, pan, pinch].contains(g) && g is UIPanGestureRecognizer { g.isEnabled = false; g.isEnabled = true }
         while let s = v {
             for g in s.gestureRecognizers ?? [] where g.isEnabled && (g is UIPanGestureRecognizer || g is UIPinchGestureRecognizer) { g.isEnabled = false; g.isEnabled = true }
             v = s.superview
@@ -156,6 +162,9 @@ final class GraphView: UIView, UIGestureRecognizerDelegate {
             self?.set(true) { _ in }
         }
     }
+
+    /// SwiftUI draws as sharp as this says, so a graph is not blurred when the page is zoomed.
+    func sharpen(_ scale: CGFloat) { if traitOverrides.displayScale != scale { traitOverrides.displayScale = scale } }
 
     // MARK: Menu
 

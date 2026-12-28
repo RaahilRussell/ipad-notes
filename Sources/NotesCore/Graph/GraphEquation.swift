@@ -27,6 +27,23 @@ public enum GraphReading: Equatable, Sendable {
     }
 }
 
+extension GraphFunction {
+    /// Its equation as it can be kept in a file, for a line that is not typed on the page. Nil if it uses a name with a unit.
+    public var copy: GraphCopy? {
+        let used = values.filter { expression.names.contains($0.key) && $0.key != "x" }
+        return used.values.allSatisfy(\.isPlain) ? GraphCopy(up: "y", source: source, values: used.mapValues(\.value), doubts: used.mapValues(\.doubt), degrees: degrees) : nil
+    }
+}
+extension GraphCopy {
+    public var reading: GraphReading {
+        do throws(MathError) {
+            // With no doubt in the file, nothing is certain.
+            let known = Dictionary(uniqueKeysWithValues: values.map { ($0, Quantity($1, doubt: doubts[$0] ?? .infinity)) })
+            return .graph(try GraphEquation(up: up, source, known: known, degrees: degrees))
+        } catch { return .problem(error) }
+    }
+}
+
 /// `y = f(x)` or `z = f(x, y)`, ready to be worked out for many points.
 public struct GraphEquation: Sendable {
     /// The letter on the left. It goes on the vertical axis.
@@ -38,7 +55,7 @@ public struct GraphEquation: Sendable {
     public let unit: String?
     let degrees: Bool
     private let expression: Expression, values: [String: Quantity]
-    private let dimension: Dimension, size: Double
+    private let dimension: Dimension, form: UnitForm?
 
     public var isSurface: Bool { across.count == 2 }
     public var text: String { "\(up) = \(source)" }
@@ -66,11 +83,10 @@ public struct GraphEquation: Sendable {
         expression = e
         dimension = first?.dimension ?? Dimension()
         if let q = first, !q.isPlain {
-            let shown = q.shown.flatMap { $0.dimension.matches(q.dimension) ? $0 : nil }
-            size = shown?.size ?? 1
-            unit = String(Quantity(size, q.dimension, shown: shown).text().dropFirst(2))      // after "1 "
+            form = q.form.flatMap { $0.dimension.matches(q.dimension) ? $0 : nil }
+            unit = form?.text(isOne: false) ?? String(Quantity(1, q.dimension).text().dropFirst(2))      // after "1 "
         } else {
-            size = 1
+            form = nil
             unit = nil
         }
     }
@@ -107,13 +123,14 @@ public struct GraphEquation: Sendable {
         return q
     }
     /// The height in the unit of the axis, or nil where the graph has a gap.
-    public func value(_ x: Double, _ y: Double = 0) -> Double? { quantity(x, y).map { $0.value / size } }
+    public func value(_ x: Double, _ y: Double = 0) -> Double? { quantity(x, y).map(inUnit) }
+    private func inUnit(_ q: Quantity) -> Double { form.map { q.value / $0.size - ($0.single?.offset ?? 0) } ?? q.value }
     /// The height to draw, for a plot that shows these heights. Not a number in a gap, and where rounding could be seen: the shape would be made up.
     /// Heights far out of view are left as they are. Swift Charts needs them to see where a curve jumps.
     public func drawn(_ x: Double, _ y: Double = 0, in shown: ClosedRange<Double>) -> Double {
         guard let q = quantity(x, y) else { return .nan }
-        let v = q.value / size
-        return q.doubt / size <= max((shown.upperBound - shown.lowerBound) / 800, abs(v) * 1e-3) ? v : .nan
+        let v = inUnit(q)
+        return q.doubt / (form?.size ?? 1) <= max((shown.upperBound - shown.lowerBound) / 800, abs(v) * 1e-3) ? v : .nan
     }
 }
 

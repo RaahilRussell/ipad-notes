@@ -81,6 +81,12 @@ enum GraphHeights {
 }
 
 extension Graph {
+    /// The usual view if the equation can be seen there, or one that shows it.
+    public mutating func fit(_ e: GraphEquation) {
+        let v = view
+        guard !e.isSurface, !(0...200).contains(where: { i in e.value(v.left + v.width * Double(i) / 200).map { $0 > v.bottom && $0 < v.top } ?? false }) else { return }
+        view = v.fitting([e])
+    }
     /// The part in view. A damaged one becomes the usual one.
     public var view: GraphViewport {
         get { let v = GraphViewport(left: left, right: right, bottom: bottom, top: top); return v.isUsable ? v : GraphViewport() }

@@ -28,6 +28,17 @@ import Testing
         #expect(g.lines.count == 2)
     }
 
+    /// A handwritten line has no item on the page, so its equation is kept with the graph.
+    @Test func aHandwrittenLineIsKept() throws {
+        guard case .function(let f) = NotebookMath.solve(["a = 1/3", "y = a x + 2"]).last! else { Issue.record("no function"); return }
+        let g = Graph(frame: Rect(x: 0, y: 0, width: 300, height: 300), copy: try #require(f.copy))
+        guard case .graph(let back) = try Coding.decode(Item.self, Coding.encode(Item.graph(g))) else { Issue.record("not a graph"); return }
+        guard case .graph(let e)? = back.lines[0].copy?.reading else { Issue.record("not read"); return }
+        #expect(back == g && e.text == "y = a x + 2" && e.value(3) == 3)
+        guard case .function(let u) = NotebookMath.solve(["v = 5 km", "y = v x"]).last! else { Issue.record("no function"); return }
+        #expect(u.copy == nil)
+    }
+
     @Test func aDamagedViewportIsReplaced() {
         var g = Graph(frame: Rect(x: 0, y: 0, width: 300, height: 300), line: ItemID())
         for (l, r) in [(3.0, 3.0), (5, -5), (.nan, 1), (0, .infinity)] {

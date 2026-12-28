@@ -22,7 +22,7 @@ struct GraphEntry: Identifiable {
     static func all(_ g: Graph, _ readings: [ItemID: GraphReading], dark: Bool) -> [GraphEntry] {
         g.lines.enumerated().map { n, l in
             var e: GraphEquation?, problem: String?
-            switch readings[l.line] {
+            switch readings[l.line] ?? l.copy?.reading {
             case .graph(let x): e = x
             case .problem(let p): problem = p.message
             case nil: problem = "There is no equation here any more"
@@ -187,20 +187,16 @@ private struct GraphSolid: View {
 
     private func chart(_ v: GraphViewport, _ heights: ClosedRange<Double>) -> some View {
         let first = shown.first?.equation, cube: ClosedRange<CGFloat> = -0.5...0.5
-        let away = GraphTicks(from: v.bottom, to: v.top, about: 4), texts = Dictionary(zip(away.values.map { -$0 }, away.texts), uniquingKeysWith: { a, _ in a })
         return Chart3D(shown) { s in
-            // Charts calls the height y, and its z runs towards the viewer. Ours is z, and y runs away.
+            // Charts calls the height y, and its z runs towards the viewer. That is our y. Its axis numbers cannot be changed, so it is not turned around.
             if let e = s.equation {
-                let plot = SurfacePlot(x: "x", y: "z", z: "y") { x, z in e.drawn(x, -z, in: heights) }
+                let plot = SurfacePlot(x: "x", y: "z", z: "y") { x, y in e.drawn(x, y, in: heights) }
                 if shown.count == 1 { plot.foregroundStyle(.heightBased) } else { plot.foregroundStyle(s.color) }
             }
         }
         .chartXScale(domain: v.left...v.right, range: cube)
         .chartYScale(domain: heights, range: cube)
-        .chartZScale(domain: -v.top ... -v.bottom, range: cube)
-        .chartXAxis { marks(GraphTicks(from: v.left, to: v.right, about: 4)) }
-        .chartYAxis { marks(GraphTicks(from: heights.lowerBound, to: heights.upperBound, about: 4)) }
-        .chartZAxis { AxisMarks(values: texts.keys.sorted()) { m in AxisGridLine(); AxisValueLabel(m.as(Double.self).flatMap { texts[$0] } ?? "") } }
+        .chartZScale(domain: v.bottom...v.top, range: cube)
         .chartXAxisLabel(first?.across.first ?? "")
         .chartYAxisLabel(first?.up ?? "")
         .chartZAxisLabel(first?.across.last ?? "")
@@ -211,10 +207,6 @@ private struct GraphSolid: View {
     private var saved: Chart3DPose {
         guard let a = graph.turn, let b = graph.tilt, a.isFinite, b.isFinite else { return .default }
         return Chart3DPose(azimuth: .degrees(a), inclination: .degrees(b))
-    }
-    private func marks(_ t: GraphTicks) -> some AxisContent {
-        let texts = Dictionary(zip(t.values, t.texts), uniquingKeysWith: { a, _ in a })
-        return AxisMarks(values: t.values) { m in AxisGridLine(); AxisValueLabel(m.as(Double.self).flatMap { texts[$0] } ?? "") }
     }
 }
 

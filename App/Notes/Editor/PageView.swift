@@ -264,6 +264,7 @@ struct PageView: UIViewRepresentable {
             if solved?.page.items != page.items || solved?.page.id != page.id || solved?.degrees != v.tools.degrees {
                 solved = (page, v.tools.degrees, page.solved(degrees: v.tools.degrees))
             }
+            canvas?.items.degrees = v.tools.degrees
             canvas?.items.show(page, results: solved!.results, dark: dark)
             readMath(page)
         }
