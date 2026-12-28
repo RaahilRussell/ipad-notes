@@ -27,7 +27,7 @@ private func wrong(_ shown: String, _ expected: String, strict: Bool = true) -> 
     // Ending zeros are not shown, so a short answer still claims the usual digits.
     let claimed = max(digits.count, parts.count > 1 ? (strict ? 7 : 5) : strict ? 9 : 5), top = Int(floor(log10(abs(want))))
     var half = Decimal(string: "0.500001")!, unit = Decimal()
-    NSDecimalMultiplyByPowerOf10(&unit, &half, Int16(top - claimed + 1), .plain)
+    _ = NSDecimalMultiplyByPowerOf10(&unit, &half, Int16(top - claimed + 1), .plain)
     half = unit
     return abs(g - w) <= half ? nil : "wrong"
 }
