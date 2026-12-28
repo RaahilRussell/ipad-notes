@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import NotesCore
 
-/// Set INK_FULL=1 for the full count and the speed limits, with an optimized build:
-/// `INK_FULL=1 swift test -Xswiftc -O --scratch-path .build/fast --filter Ink`.
+/// Set INK_FULL=1 for the full count and the speed limits. It needs an optimized build, `swift test -Xswiftc -O --filter Ink`.
+/// WritingPatterns.swift does not compile that way, so do it in a copy with only the Ink tests, LatexSourceTests and SeededRandom.
 let isFull = ProcessInfo.processInfo.environment["INK_FULL"] != nil
 private let many = isFull ? 20_000 : 200
 
