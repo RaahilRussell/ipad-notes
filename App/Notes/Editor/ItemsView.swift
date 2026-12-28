@@ -55,6 +55,8 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
     /// Changes the page. The group makes a run of changes one undo step.
     var change: ((_ group: String?, _ body: (inout Page) -> Void) -> Void)?
     var endGroup: (() -> Void)?
+    /// Colors to offer for what is chosen.
+    var colors: (() -> [RGBA])?
     private(set) var page = Page()
     private(set) var selected: ItemID?
     private var results: [ItemID: LineResult] = [:], dark = false, zoom: CGFloat = 1
@@ -172,7 +174,7 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
     private var selectedItem: Item? { page.items.first { $0.id == selected } }
     func frame(of i: Item) -> CGRect { ItemDrawing.frame(i, results[i.id]) }
     /// Shows items elsewhere for now, while they are dragged.
-    func slide(_ ids: Set<ItemID>, _ t: CGAffineTransform) { for i in ids { views[i]?.transform = t } }
+    func slide(_ ids: Set<ItemID>, _ t: CGAffineTransform) { for i in ids { views[i]?.show(by: t) } }
     private func placeBox() {
         guard let i = selectedItem, editing == nil else { box.isHidden = true; return }
         box.isHidden = false
@@ -229,6 +231,11 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         select(nil)
         change?(nil) { $0.items.removeAll { $0.id == id } }
     }
+    private func restyle(_ id: ItemID, _ body: (Item) -> Item) {
+        guard let i = page.items.first(where: { $0.id == id }) else { return }
+        replace(body(i), group: nil)
+        showMenu()
+    }
     private func duplicateSelected() {
         guard let copy = selectedItem?.moved(20, 20).copied else { return }
         change?(nil) { $0.items.append(copy) }
@@ -244,6 +251,9 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         case .text, .math: actions.append(UIAction(title: "Edit") { [weak self] _ in self?.edit(i.id) })
         default: break
         }
+        let isShape = if case .shape = i { true } else { false }, isText = if case .text = i { true } else { false }
+        if isShape || isText { actions.append(StyleMenu.colors(colors?() ?? []) { [weak self] c in self?.restyle(i.id) { $0.colored(c) } }) }
+        if isShape { actions.append(StyleMenu.thickness { [weak self] k in self?.restyle(i.id) { $0.thickened(k) } }) }
         if case .answer(let q, _)? = results[i.id] { actions.append(UIAction(title: "Copy Answer") { _ in UIPasteboard.general.string = q.text() }) }
         actions.append(UIAction(title: "Duplicate") { [weak self] _ in self?.duplicateSelected() })
         actions.append(UIAction(title: "Delete", attributes: .destructive) { [weak self] _ in self?.deleteSelected() })

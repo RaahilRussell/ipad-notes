@@ -190,6 +190,38 @@ import XCTest
         XCTAssertTrue(p.sees("alpha"))
         p.expect(strokes: 0, nil, "Moving never draws.")
     }
+    /// Everything below the line moves down with the drag, as one undo step.
+    func testInsertSpace() {
+        let p = Person()
+        p.newNote()
+        p.write("Text", "alpha", 0.3, 0.3); p.tapPage(0.6, 0.8)
+        p.write("Text", "beta", 0.3, 0.5)
+        p.tap("Lasso")
+        p.wait(1.2)
+        let above = p.words("alpha").frame.minY, below = p.words("beta").frame.minY, step = p.app.frame.height * 0.15
+        p.tap("Insert Space")
+        p.drag(0.6, 0.42, 0.6, 0.57)
+        XCTAssertEqual(p.words("beta").frame.minY, below + step, accuracy: 25)
+        XCTAssertEqual(p.words("alpha").frame.minY, above, accuracy: 3)
+        XCTAssertFalse(p.isOn("Insert Space"), "It is for one drag")
+        p.tap("Undo")
+        XCTAssertEqual(p.words("beta").frame.minY, below, accuracy: 3)
+    }
+    /// A new color is one undo step, and the words stay.
+    func testColorOfWhatIsChosen() {
+        let p = Person()
+        p.newNote()
+        p.write("Text", "alpha", 0.3, 0.4)
+        p.tap("Lasso")
+        p.wait(1.2)
+        p.words("alpha").tap()
+        choose(p, "Color"); choose(p, "Color 2")
+        p.tapPage(0.7, 0.8)
+        p.tap("Undo")
+        XCTAssertTrue(p.sees("alpha"), "Only the color was undone")
+        p.tap("Undo")
+        XCTAssertTrue(p.doesNotSee("alpha"))
+    }
     private func choose(_ p: Person, _ name: String) {
         let m = p.app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", name)).firstMatch
         XCTAssertTrue(m.waitForExistence(timeout: 4), "No “\(name)” in the menu")

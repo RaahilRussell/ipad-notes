@@ -374,8 +374,24 @@ struct ToolMenu: View {
             } else if app.tools.tool == .eraser {
                 ScrollView(.horizontal, showsIndicators: false) { eraser }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: 500).card()
             } else if app.tools.tool == .image { PictureMenu(session: session).card() }
+            else if app.tools.tool == .lasso { insertSpace.card() }
         }
         .frame(height: 48).padding(.horizontal, 12)
+        .onChange(of: app.tools.tool) { app.canvas.addsSpace = false }
+    }
+
+    private var insertSpace: some View {
+        let on = app.canvas.addsSpace
+        return Button {
+            app.canvas.canvas?.lasso.clear()
+            app.canvas.canvas?.items.select(nil)
+            app.canvas.addsSpace = !on
+            if !on { app.tell("Drag down to add space, or up to take it out") }
+        } label: {
+            Label("Insert Space", systemImage: "arrow.up.and.down").font(.footnote.weight(.medium)).foregroundStyle(on ? Theme.tileIcon : Theme.text)
+                .padding(.horizontal, 10).frame(height: 36).background(on ? Theme.tile : .clear, in: RoundedRectangle(cornerRadius: Theme.corner))
+                .padding(.horizontal, 4).frame(height: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private var writing: some View {

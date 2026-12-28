@@ -54,6 +54,10 @@ struct PageView: UIViewRepresentable {
             c.lasso.write = { [weak self] d, items in self?.write(d, items) }
             c.lasso.preview = { [weak self] d in self?.quietly { $0.drawing = d } }
             c.lasso.hasFile = { [weak self] f in self?.view?.session.editor.files.contains { $0.id == f } == true }
+            c.lasso.addsSpace = { [weak self] in self?.view?.app.canvas.addsSpace == true }
+            c.lasso.spaceAdded = { [weak self] in self?.view?.app.canvas.addsSpace = false }
+            c.lasso.tell = { [weak self] in self?.view?.app.tell($0) }
+            c.items.colors = { [weak self] in self?.view?.app.tools.styles[.pen]?.colors ?? [] }
             c.addInteraction(UIPencilInteraction(delegate: self))
             c.onZoom = { [weak self] z in
                 // Not during a SwiftUI update.
@@ -265,6 +269,7 @@ struct PageView: UIViewRepresentable {
                 solved = (page, v.tools.degrees, page.solved(degrees: v.tools.degrees))
             }
             canvas?.items.show(page, results: solved!.results, dark: dark)
+            canvas?.lasso.refresh(last, page)
             readMath(page)
         }
 

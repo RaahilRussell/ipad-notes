@@ -41,7 +41,9 @@ private struct Clip: Codable {
 /// PencilKit has a lasso too, but it cannot move what it picked unless the page is at exactly its own size.
 final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
     private struct Picked { var strokes: Set<Int>, items: Set<ItemID>, frame: CGRect }
-    private struct Lifted { var from: CGPoint, by = CGPoint.zero, before: PKDrawing }
+    private struct Lifted { var from: CGPoint, by = CGAffineTransform.identity, before: PKDrawing, isResizing = false }
+    /// Space being added or taken out at `line`.
+    private struct Space { var line: CGFloat, move: SpaceMove, isFull = false }
 
     weak var canvas: PageCanvas?
     /// The page as it is now. Nil if it cannot be changed.
@@ -51,9 +53,13 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
     /// Shows ink on the canvas without changing the document.
     var preview: ((PKDrawing) -> Void)?
     var hasFile: ((FileID) -> Bool)?
+    /// The next drag adds space instead of drawing a loop.
+    var addsSpace: (() -> Bool)?
+    var spaceAdded: (() -> Void)?
+    var tell: ((String) -> Void)?
 
-    private var picked: Picked?, lifted: Lifted?, loop: [CGPoint] = [], pastePlace: CGPoint?
-    private let line = CAShapeLayer(), floating = UIImageView()
+    private var picked: Picked?, lifted: Lifted?, space: Space?, loop: [CGPoint] = [], pastePlace: CGPoint?
+    private let line = CAShapeLayer(), knob = CAShapeLayer(), floating = UIImageView()
     lazy var menu = UIEditMenuInteraction(delegate: self)
     var zoom: CGFloat = 1 { didSet { if zoom != oldValue { outline() } } }
 
@@ -64,6 +70,8 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
         line.fillColor = nil
         line.strokeColor = Theme.accentUI.cgColor
         layer.addSublayer(line)
+        knob.fillColor = Theme.accentUI.cgColor
+        layer.addSublayer(knob)
         accessibilityLabel = "Selection"
     }
     required init?(coder: NSCoder) { nil }
@@ -75,6 +83,7 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
     }
     /// A little room around it, so thin things can be grabbed.
     func contains(_ p: CGPoint) -> Bool { picked?.frame.insetBy(dx: -12 / zoom, dy: -12 / zoom).contains(p) ?? false }
+    private func isOnKnob(_ p: CGPoint) -> Bool { picked.map { hypot(p.x - $0.frame.maxX, p.y - $0.frame.maxY) < 20 / zoom } ?? false }
     private func outline() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -82,8 +91,12 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
         line.lineWidth = 1.5 / zoom
         line.lineDashPattern = [NSNumber(value: Double(6 / zoom)), NSNumber(value: Double(4 / zoom))]
         let path = UIBezierPath()
-        if let p = picked {
-            let f = p.frame.offsetBy(dx: lifted?.by.x ?? 0, dy: lifted?.by.y ?? 0).insetBy(dx: -4 / zoom, dy: -4 / zoom)
+        knob.path = nil
+        if let s = space {
+            for y in [s.line, s.line + (lifted?.by.ty ?? 0)] { path.move(to: CGPoint(x: 0, y: y)); path.addLine(to: CGPoint(x: bounds.width, y: y)) }
+        } else if let p = picked {
+            let f = p.frame.applying(lifted?.by ?? .identity).insetBy(dx: -4 / zoom, dy: -4 / zoom), n = 7 / zoom
+            knob.path = UIBezierPath(ovalIn: CGRect(x: f.maxX - n, y: f.maxY - n, width: 2 * n, height: 2 * n)).cgPath
             path.append(UIBezierPath(roundedRect: f, cornerRadius: 3 / zoom))
         } else if let a = loop.first {
             path.move(to: a)
@@ -106,9 +119,10 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
     func forget() { drop(); picked = nil; loop = []; menu.dismissMenu(); outline() }
     private func drop() {
         guard lifted != nil else { return }
+        slide(.identity)
         lifted = nil
         floating.image = nil
-        slide(.zero)
+        if space != nil { space = nil; picked = nil; outline() }
     }
 
     // MARK: Drawing the loop, and dragging
@@ -121,11 +135,12 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
             guard let first = p.first, let last = p.last else { return }
             if g.state == .began {
                 menu.dismissMenu()
-                if contains(first) { lift(first) } else { clear(); c.items.select(nil) }
+                if addsSpace?() == true { clear(); c.items.select(nil); liftBelow(first) }
+                else if isOnKnob(first) || contains(first) { lift(first, resizing: isOnKnob(first)) } else { clear(); c.items.select(nil) }
             }
-            if lifted != nil { drag(to: last) } else { loop = p; outline() }
+            if lifted != nil { drag(to: last) } else if addsSpace?() != true { loop = p; outline() }
         case .ended:
-            if lifted != nil { putDown() } else { pick() }
+            if lifted != nil { putDown() } else if addsSpace?() != true { pick() }
         default:
             if lifted != nil { let l = lifted!; drop(); preview?(l.before); outline() } else { loop = []; outline() }
         }
@@ -152,51 +167,94 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
             return
         }
         c.items.select(nil)
-        var f = CGRect.null
-        for (n, s) in now.drawing.strokes.enumerated() where strokes.contains(n) { f = f.union(s.renderBounds) }
-        for i in now.page.items where items.contains(i.id) { f = f.union(c.items.frame(of: i)) }
-        picked = Picked(strokes: strokes, items: items, frame: f)
+        picked = Picked(strokes: strokes, items: items, frame: frame(strokes, items, now.drawing, now.page))
         outline()
         if shows { showMenu() }
     }
-    private func lift(_ from: CGPoint) {
+    private func frame(_ strokes: Set<Int>, _ items: Set<ItemID>, _ d: PKDrawing, _ page: Page) -> CGRect {
+        var f = CGRect.null
+        for (n, s) in d.strokes.enumerated() where strokes.contains(n) { f = f.union(s.renderBounds) }
+        for i in page.items where items.contains(i.id) { f = f.union(canvas?.items.frame(of: i) ?? i.frame.cg) }
+        return f
+    }
+    /// The objects changed, such as by an undo, so the box goes where they are now.
+    func refresh(_ d: PKDrawing, _ page: Page) {
+        guard let p = picked, lifted == nil else { return }
+        let items = p.items.intersection(page.items.map(\.id))
+        guard !p.strokes.isEmpty || !items.isEmpty else { return forget() }
+        picked = Picked(strokes: p.strokes, items: items, frame: frame(p.strokes, items, d, page))
+        outline()
+    }
+    private func liftBelow(_ from: CGPoint) {
+        guard let c = canvas, let now = read?() else { return }
+        let y = Double(from.y), strokes = now.drawing.strokes
+        let items = now.page.items.filter { if case .unknown = $0 { false } else { true } }
+        let parts = strokes.map { s in SpaceMove.Part(frame: s.renderBounds.isNull ? Rect(.zero) : Rect(s.renderBounds), points: s.visiblePoints(every: 4), line: y) }
+            + items.map { SpaceMove.Part(frame: Rect(c.items.frame(of: $0)), line: y) }
+        let move = SpaceMove(parts, pageHeight: c.pageSize.height)
+        guard !move.moving.isEmpty else { tell?("Nothing below here to move"); return }
+        let ink = move.moving.filter { $0 < strokes.count }, ids = Set(move.moving.subtracting(ink).map { items[$0 - strokes.count].id })
+        picked = Picked(strokes: ink, items: ids, frame: frame(ink, ids, now.drawing, now.page))
+        lift(from, resizing: false)
+        if lifted == nil { picked = nil } else { space = Space(line: from.y, move: move) }
+    }
+    private func lift(_ from: CGPoint, resizing: Bool) {
         guard let p = picked, let now = read?() else { return }
-        lifted = Lifted(from: from, before: now.drawing)
+        lifted = Lifted(from: from, before: now.drawing, isResizing: resizing)
         guard !p.strokes.isEmpty else { return }
         // The rest stays on the canvas. What moves is a picture until it is put down, so even a full page moves smoothly.
         let mine = PKDrawing(strokes: now.drawing.strokes.enumerated().filter { p.strokes.contains($0.offset) }.map(\.element)), area = mine.bounds.insetBy(dx: -2, dy: -2)
-        let scale = min(max(traitCollection.displayScale, 1) * max(zoom, 1), 8000 / max(area.width, area.height, 1))
+        let scale = min(max(traitCollection.displayScale, 1) * max(zoom, 1), 8000 / max(area.width, area.height, 1), (24_000_000 / max(area.width * area.height, 1)).squareRoot())
         traitCollection.performAsCurrent { floating.image = mine.image(from: area, scale: scale) }
         floating.frame = area
         preview?(PKDrawing(strokes: now.drawing.strokes.enumerated().filter { !p.strokes.contains($0.offset) }.map(\.element)))
     }
     private func drag(to q: CGPoint) {
-        guard let l = lifted, let p = picked, let size = canvas?.pageSize.cg else { return }
+        guard let l = lifted, let p = picked, let page = canvas?.pageSize else { return }
+        let size = page.cg, d = CGPoint(x: q.x - l.from.x, y: q.y - l.from.y)
+        if let s = space {
+            let y = s.move.distance(Double(d.y)), isFull = Double(d.y) > s.move.down
+            if isFull, !s.isFull { tell?("No more room on this page") }
+            space!.isFull = isFull
+            return show(CGAffineTransform(translationX: 0, y: y))
+        }
+        if l.isResizing {
+            let k = Geometry.scale(Rect(p.frame), corner: Double(d.x), Double(d.y), page: page), a = p.frame.origin
+            return show(CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: a.x * (1 - k), ty: a.y * (1 - k)))
+        }
         // Part of it always stays on the page, or it could not be picked again.
         let keepX = min(20, p.frame.width), keepY = min(20, p.frame.height)
-        lifted!.by = CGPoint(x: min(max(q.x - l.from.x, keepX - p.frame.maxX), size.width - keepX - p.frame.minX),
-                             y: min(max(q.y - l.from.y, keepY - p.frame.maxY), size.height - keepY - p.frame.minY))
-        slide(lifted!.by)
+        show(CGAffineTransform(translationX: min(max(d.x, keepX - p.frame.maxX), size.width - keepX - p.frame.minX),
+                               y: min(max(d.y, keepY - p.frame.maxY), size.height - keepY - p.frame.minY)))
+    }
+    private func show(_ t: CGAffineTransform) {
+        lifted?.by = t
+        slide(t)
         outline()
     }
-    private func slide(_ d: CGPoint) {
-        let t = CGAffineTransform(translationX: d.x, y: d.y)
-        floating.transform = t
+    private func slide(_ t: CGAffineTransform) {
+        floating.show(by: t)
         guard let p = picked, let c = canvas else { return }
         c.items.slide(p.items, t)
-        for i in p.items { c.pictures.views[i]?.transform = t }
+        for i in p.items { c.pictures.views[i]?.show(by: t) }
     }
     private func putDown() {
         guard let l = lifted, let p = picked else { return }
-        let d = l.by
+        let t = l.by, addedSpace = space != nil, a = Point(p.frame.origin)
         drop()
-        guard d != .zero else { preview?(l.before); outline(); return }
-        picked!.frame = p.frame.offsetBy(dx: d.x, dy: d.y)
-        let new = p.strokes.isEmpty ? nil : PKDrawing(strokes: l.before.strokes.enumerated().map { p.strokes.contains($0.offset) ? $0.element.moved(d) : $0.element })
-        let keep = picked
-        write?(new) { page in for n in page.items.indices where p.items.contains(page.items[n].id) { page.items[n] = page.items[n].moved(Double(d.x), Double(d.y)) } }
-        picked = keep
+        guard t != .identity else { preview?(l.before); outline(); return }
+        change(p, in: l.before) { $0.transformed(t) } item: { l.isResizing ? $0.scaled(Double(t.a), around: a) : $0.moved(Double(t.tx), Double(t.ty)) }
+        if addedSpace { spaceAdded?() } else { showMenu() }
+    }
+    /// Changes what was picked in one step. It stays picked, unless space was added.
+    private func change(_ p: Picked, in d: PKDrawing, ink: (PKStroke) -> PKStroke, item: @escaping (Item) -> Item) {
+        let new = p.strokes.isEmpty ? nil : PKDrawing(strokes: d.strokes.enumerated().map { p.strokes.contains($0.offset) ? ink($0.element) : $0.element })
+        write?(new) { page in for n in page.items.indices where p.items.contains(page.items[n].id) { page.items[n] = item(page.items[n]) } }
         outline()
+    }
+    private func restyle(ink: (PKStroke) -> PKStroke, item: @escaping (Item) -> Item) {
+        guard let p = picked, let now = read?() else { return }
+        change(p, in: now.drawing, ink: ink, item: item)
         showMenu()
     }
 
@@ -217,8 +275,14 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
     }
     func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor _: UIEditMenuConfiguration, suggestedActions: [UIMenuElement]) -> UIMenu? {
         if let p = pastePlace { return UIMenu(children: [UIAction(title: "Paste") { [weak self] _ in self?.paste(at: p) }]) }
-        guard picked != nil else { return nil }
-        return UIMenu(children: [
+        guard let p = picked, let now = read?() else { return nil }
+        let items = now.page.items.filter { p.items.contains($0.id) }
+        let hasLines = !p.strokes.isEmpty || items.contains { if case .shape = $0 { true } else { false } }
+        let hasColor = hasLines || items.contains { if case .text = $0 { true } else { false } }
+        var styles: [UIMenuElement] = []
+        if hasColor { styles.append(StyleMenu.colors(canvas?.items.colors?() ?? []) { [weak self] c in self?.restyle { $0.colored(c) } item: { $0.colored(c) } }) }
+        if hasLines { styles.append(StyleMenu.thickness { [weak self] k in self?.restyle { $0.thickened(k) } item: { $0.thickened(k) } }) }
+        return UIMenu(children: styles + [
             UIAction(title: "Cut") { [weak self] _ in self?.copyPicked(); self?.deletePicked() },
             UIAction(title: "Copy") { [weak self] _ in self?.copyPicked() },
             UIAction(title: "Duplicate") { [weak self] _ in self?.duplicatePicked() },
