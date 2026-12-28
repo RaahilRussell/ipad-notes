@@ -147,7 +147,7 @@ public struct LineFinder: Sendable {
         let sorted = level.sorted { $0.box.y < $1.box.y }
         for (i, a) in sorted.enumerated() {
             for b in sorted[(i + 1)...] {
-                if b.box.y - a.box.y > a.box.width * 1.2 { break }
+                if b.box.y - a.box.y > a.box.width * 2.4 { break }
                 guard isPair(a, b) else { continue }
                 // A third line above or below makes it something else, and so does ink across it, as in ≠.
                 let both = a.box.union(b.box), gap = b.box.center.y - a.box.center.y
@@ -167,7 +167,7 @@ public struct LineFinder: Sendable {
         let wide = max(a.box.width, b.box.width), narrow = min(a.box.width, b.box.width)
         let gap = b.box.center.y - a.box.center.y
         let shared = min(a.box.maxX, b.box.maxX) - max(a.box.x, b.box.x)
-        return narrow > wide * 0.5 && shared > narrow * 0.55 && gap > wide * 0.08 && gap < wide * 0.95
+        return narrow > wide * 0.5 && shared > narrow * 0.55 && gap > wide * 0.08 && gap < wide * 1.15
     }
 
     // MARK: A line with an equals sign
@@ -202,7 +202,9 @@ public struct LineFinder: Sendable {
 
         // Ink further along the row, after a wide space: the sum may have started there.
         let start = all.map(\.box.x).min()!
-        let before = near.filter { $0.box.maxX < start && $0.box.maxX > start - h * 2.4 && $0.box.y < middle + h * 0.2 && $0.box.maxY > middle - h * 0.2 && $0.box.height < h * 2.6 }
+        // More so if what was taken starts with a minus.
+        let reach = h * (all.min { $0.box.x < $1.box.x }!.isLevel ? 5 : 3)
+        let before = near.filter { $0.box.maxX < start + h * 0.3 && $0.box.maxX > start - reach && $0.box.y < middle + h * 0.4 && $0.box.maxY > middle - h * 0.4 && !all.map(\.id).contains($0.id) && !($0.isUpright && $0.box.height > h * 2.6) }
         // An underline is not part of the sum, unless something hangs from it.
         let taken = Set(all.map(\.id)), whole = all.reduce(box) { $0.union($1.box) }
         let others = near.filter { !taken.contains($0.id) && !signs.contains($0.id) }
@@ -235,7 +237,7 @@ public struct LineFinder: Sendable {
         guard let i = sorted.firstIndex(where: { dot in
             max(dot.box.width, dot.box.height) < h * 0.25 && abs(dot.box.center.y - baseline) < h * 0.3
                 // Not the dot of ! or ÷, which has ink above it.
-                && !marks.contains { $0.id != dot.id && $0.box.center.y < dot.box.y && $0.box.gaps(dot.box).across < h * 0.12 && $0.box.width < h * 0.9 && ($0.isLevel || $0.box.width < h * 0.3) && $0.box.maxY < dot.box.y }
+                && !marks.contains { $0.id != dot.id && $0.box.center.y < dot.box.y && $0.box.gaps(dot.box).across < h * 0.12 && $0.box.width < h * 0.9 && ($0.isLevel || $0.box.width < h * 0.3) && $0.box.maxY < dot.box.y - h * 0.1 }
         }),
               i > 0, i < 6, i + 1 < sorted.count else { return ([], false) }
         let front = sorted[...i], rest = sorted[(i + 1)...]

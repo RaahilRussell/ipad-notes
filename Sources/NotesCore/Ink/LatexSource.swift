@@ -47,6 +47,12 @@ public enum LatexSource {
     public static func columnRow(_ tokens: [String], known: Set<String> = []) throws -> (sign: Character?, value: String) {
         var tokens = Array(tokens.enumerated()).filter { !spaces.contains($0.element) }, sign: Character?
         if let f = tokens.first, let op = operators[f.element] { sign = op; tokens.removeFirst() }
+        // The model takes the times sign of "× 3" for an x. Nobody writes x times 3 as x3.
+        else if tokens.count > 1, tokens[0].element == "x", tokens.dropFirst().allSatisfy({ isDigit($0.element) || $0.element == "." }) {
+            if known.contains(tokens.map(\.element).joined()) { throw InkProblem.ambiguous(at: 0) }
+            sign = "*"
+            tokens.removeFirst()
+        }
         guard let first = tokens.first else { throw InkProblem.notUnderstood(at: 0) }
         // Only a value. A sum in a row is not a column.
         if let odd = tokens.first(where: { !isDigit($0.element) && !isLetter($0.element) && !["_", "{", "}", ".", ","].contains($0.element) && greek[$0.element] == nil }) {

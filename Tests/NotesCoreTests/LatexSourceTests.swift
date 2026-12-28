@@ -90,7 +90,7 @@ private func solve(_ latex: String, _ above: String..., degrees: Bool = false) -
 
     @Test func columnRows() throws {
         func row(_ l: String) -> String { (try? LatexSource.columnRow(LatexTokens.split(l), known: ["x"])).map { String($0.sign ?? " ") + $0.value } ?? "-" }
-        #expect(["12", "+34", "\\times5", "-1.5", "x", "3cm"].map(row) == [" 12", "+34", "*5", "-1.5", " x", " 3cm"])
+        #expect(["12", "+34", "\\times5", "-1.5", "x", "3cm", "x3"].map(row) == [" 12", "+34", "*5", "-1.5", " x", " 3cm", "*3"])
         #expect(["", "+", "1+2", "cat", "?", "\\frac{1}{2}", "5="].map(row) == Array(repeating: "-", count: 7))
     }
 

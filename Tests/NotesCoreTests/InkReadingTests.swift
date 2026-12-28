@@ -113,6 +113,48 @@ private let cases: [Case] = [
         #expect(Double(count("wrong")) <= Double(all.count) * 0.005)
     }
 
+    /// N4, C1 and C2 with the real model.
+    @Test func wordsAndColumnsThroughTheModel() async throws {
+        let reader = try await Real.reader.value, words = "cat dog force mass time total light milk eggs plan trip to do list area cost note work is so".split(separator: " ").map(String.init)
+        var silent = 0, asked = 0, certain: [String] = [], n = 0
+        for seed in 0..<(isFull ? 400 : 30) {
+            var hand = Hand(seed: UInt64(seed) + 40_000, shapes: seed % 2 == 0 ? HandShapes.a : HandShapes.b), r = SeededRandom(seed: UInt64(seed))
+            func word() -> String { words.randomElement(using: &r)! }
+            let line = [word() + " = " + word(), word() + " " + word() + " =", word() + " = " + word() + " " + word()][seed % 3]
+            hand.write([.text(line)], x: 60, baseline: 100)
+            var p = InkPage()
+            try p.update(hand.strokes, with: reader)
+            n += 1
+            switch p.lines.first?.result.verdict {
+            case nil, .silent?: silent += 1
+            case .answer?, .set?, .graph?: certain.append(line + " as " + (p.lines[0].result.source ?? ""))
+            default: asked += 1
+            }
+        }
+        print("\(n) lines of words with an =, through the model: \(silent) silent, \(asked) unclear or not solved, \(certain.count) certain", certain)
+        #expect(Double(certain.count) <= Double(n) * 0.005)
+
+        var right = 0, doubted = 0, wrong: [String] = [], all = 0
+        for seed in 0..<(isFull ? 60 : 4) {
+            for (rows, expected) in [(["12", "34"], "46"), (["50", "-20"], "30"), (["24", "×3"], "72"), (["1.5", "2.5", "+6"], "10")] {
+                var hand = Hand(seed: UInt64(seed) + 50_000), y = 120.0, left = 300.0
+                for row in rows {
+                    var trial = hand
+                    let w = trial.write([.text(row)], x: 0, baseline: y).right
+                    hand.write([.text(row)], x: 300 - w, baseline: y)
+                    left = min(left, 300 - w); y += hand.size * 1.4
+                }
+                hand.draw([Point(left - 5, y - hand.size * 1.1), Point(305, y - hand.size * 1.1)])
+                var p = InkPage()
+                try p.update(hand.strokes, with: reader)
+                all += 1
+                if case .answer(let q, _)? = p.lines.first?.result.verdict { if q.text() == expected { right += 1 } else { wrong.append("\(rows) as \(p.lines[0].result.source ?? "")") } } else { doubted += 1 }
+            }
+        }
+        print("\(all) columns through the model: \(right) right, \(doubted) unclear or silent, \(wrong.count) wrong", wrong)
+        #expect(Double(wrong.count) <= Double(all) * 0.01)
+    }
+
     @Test(.enabled(if: isFull)) func oneLineAtATime() async throws {
         let folder = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../App/Notes/MathReader").standardizedFileURL
         let e = try await MLModel.compileModel(at: folder.appending(path: "MathEncoder.mlpackage")), d = try await MLModel.compileModel(at: folder.appending(path: "MathDecoder.mlpackage"))
