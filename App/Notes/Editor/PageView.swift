@@ -305,29 +305,32 @@ struct PageView: UIViewRepresentable {
             guard let c = canvas, let v = view, let p = shown else { return }
             changed = false
             erasedShapes = []
-            var d = c.drawing
+            // Comparing and listing ink takes longer the more there is, so each is done once.
+            var d = c.drawing, isNew = d != last
             let t = strokeTool ?? tool ?? v.tools
             if !penDown { strokeTool = nil }
             var gone = shapes.intersection(v.session.editor.page(p)?.items.map(\.id) ?? [])
-            if d != last, t.tool == .eraser, InkRules.isSame(last, d, t.erases) {
+            if isNew, t.tool == .eraser, InkRules.isSame(last, d, t.erases) {
                 // Only protected ink was rubbed, so nothing happened.
                 d = last
+                isNew = false
                 quietly { $0.drawing = d }
             }
-            guard d != last || !gone.isEmpty else { return }
+            guard isNew || !gone.isEmpty else { return }
             var fixed: PKDrawing?
-            if d == last {} else if t.tool == .eraser, t.erases.count < WritingKind.allCases.count {
+            if !isNew {} else if t.tool == .eraser, t.erases.count < WritingKind.allCases.count {
                 fixed = InkRules.protect(last, d, erases: t.erases)
-            } else if t.tool == .writing, t.kind != .highlighter, t.scribbleErases, d.strokes.count == last.strokes.count + 1 {
+            } else if t.tool == .writing, t.kind != .highlighter, t.scribbleErases, case let all = d.strokes, InkRules.scribbleArea(all.last) != nil, all.count == last.strokes.count + 1 {
                 fixed = InkRules.scribble(d)
                 gone = InkRules.scribbled(d, v.session.editor.page(p)?.items ?? [])
                 if fixed == nil, !gone.isEmpty { fixed = PKDrawing(strokes: d.strokes.dropLast()) }
             }
             if let fixed {
                 d = fixed
+                isNew = d != last
                 quietly { $0.drawing = d }
             }
-            if d == last { v.session.change { $0.edit(p) { $0.items.removeAll { gone.contains($0.id) } } } } else {
+            if !isNew { v.session.change { $0.edit(p) { $0.items.removeAll { gone.contains($0.id) } } } } else {
                 last = d
                 v.session.setDrawing(d.strokes.isEmpty ? nil : d, on: p, items: gone.isEmpty ? nil : { $0.items.removeAll { gone.contains($0.id) } })
                 shownInk = v.session.editor.ink(p)
