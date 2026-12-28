@@ -50,6 +50,10 @@ public final class DocumentSession<Drawing> {
     @ObservationIgnored private var clock = SaveClock()
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var saving: Task<Bool, Never>?
+    /// A PDF being added. Closing waits for it.
+    private var adding: Task<PageID?, Never>?
+    /// The PDF page behind each page, once known. It never changes.
+    private var backgrounds: [PageID: PDFBackground?] = [:]
 
     public init(_ opened: OpenedDocument, store: DocumentStore, worker: DiskWorker, codec: InkCodec<Drawing>) {
         editor = DocumentEditor(opened.manifest)
@@ -82,12 +86,13 @@ public final class DocumentSession<Drawing> {
         // A running save may not be on disk yet, so wait for "saved" before freeing anything.
         guard saveState == .saved, !editor.hasUnsaved else { return }
         // On a copy, so that the screens hear of it once, and only if something went.
-        var e = editor, gone: [PageID] = []
-        for (far, state) in states where !near.contains(far) && far != current && state.canEdit {
+        let far = Set(states.keys.filter { !near.contains($0) && $0 != current && states[$0]?.canEdit == true })
+        if !far.isEmpty {
+            var e = editor
             e.unload(far)
-            if e.page(far) == nil { gone.append(far) }
+            let gone = far.filter { e.page($0) == nil }
+            if !gone.isEmpty { editor = e; gone.forEach { states[$0] = nil } }
         }
-        if !gone.isEmpty { editor = e; gone.forEach { states[$0] = nil } }
         dropUnusedInk()
     }
     public func retry(_ p: PageID) async {
@@ -169,6 +174,57 @@ public final class DocumentSession<Drawing> {
         change { $0.addFile(f) }
         return f
     }
+
+    // MARK: PDFs
+
+    public var isAddingPDF: Bool { adding != nil }
+    /// Adds a PDF's pages after a page, or at the end, as one undo step. Returns the first new page.
+    /// The file is written first, so a page never points to a file that is not there.
+    /// Undo leaves the file in the document's list, so cleaning up never takes what redo needs.
+    public func addPDF(_ data: Data, name: String, sizes: [PageSize], after p: PageID?) async -> PageID? {
+        guard !isReadOnly, adding == nil, !sizes.isEmpty else { return nil }
+        let store = store
+        let t = Task { () -> PageID? in
+            defer { adding = nil }
+            // What was just written should not have to wait for a long PDF.
+            _ = await save()
+            guard let f = try? await worker.run({ try store.addFile(data, type: "pdf", name: name) }) else { return nil }
+            let new = sizes.enumerated().map { i, s in
+                Page(size: s, paper: Paper(style: .blank, color: .white), background: PDFBackground(file: f.id, page: i))
+            }
+            for n in new { backgrounds.updateValue(n.background, forKey: n.id) }
+            change { e in
+                e.addFile(f)
+                e.insert(new, at: p.flatMap { e.order.firstIndex(of: $0) }.map { $0 + 1 } ?? e.order.count)
+            }
+            return new[0].id
+        }
+        adding = t
+        return await t.value
+    }
+
+    /// Finds out which PDF page is behind each page. A few at a time, so that saving can go on in between.
+    public func readBackgrounds() async {
+        for p in editor.order + editor.trashed where backgrounds[p] == nil {
+            if let page = editor.page(p) { backgrounds.updateValue(page.background, forKey: p) }
+        }
+        let left = (editor.order + editor.trashed).filter { backgrounds[$0] == nil }.compactMap { editor.ref($0) }, store = store
+        for i in stride(from: 0, to: left.count, by: 50) {
+            let some = Array(left[i..<min(i + 50, left.count)])
+            let found = try? await worker.run { some.map { r in (r.id, Result { try store.background(r) }) } }
+            for case (let p, .success(let b)) in found ?? [] { backgrounds.updateValue(b, forKey: p) }
+        }
+    }
+    /// Where each PDF page is in the document now. Call `readBackgrounds` first. Of two copies, the first counts.
+    public var pdfPlaces: [PDFBackground: PageID] {
+        Dictionary(editor.order.compactMap { p in (backgrounds[p] ?? nil).map { ($0, p) } }, uniquingKeysWith: { a, _ in a })
+    }
+    /// PDFs with a page in the document or its trash. An undone one has none.
+    public var pdfsInUse: [FileRef] {
+        let used = Set((editor.order + editor.trashed).compactMap { (backgrounds[$0] ?? nil)?.file })
+        return editor.files.filter { used.contains($0.id) }
+    }
+
     public func undo() { step { $0.undo() } }
     public func redo() { step { $0.redo() } }
     private func step(_ body: (inout DocumentEditor) -> PageID?) {
@@ -270,6 +326,7 @@ public final class DocumentSession<Drawing> {
 
     /// Saves everything before closing. False means something is still unsaved: keep the document open.
     public func finish() async -> Bool {
+        while let adding { _ = await adding.value }
         editor.endGroup()
         // More than once, because changes can arrive during a save. After a failure, the timer tries again.
         for _ in 0..<3 where editor.hasUnsaved || saving != nil {

@@ -153,17 +153,72 @@ final class AppState {
         let allowed = url.startAccessingSecurityScopedResource()
         defer { if allowed { url.stopAccessingSecurityScopedResource() } }
         let name = url.deletingPathExtension().lastPathComponent
-        let made = await Task.detached { () -> (Data, FileRef, [Page])? in
+        guard let (data, sizes) = await readPDF(url) else { return }
+        let file = FileRef(type: "pdf", name: name)
+        let pages = sizes.enumerated().map { i, s in Page(size: s, paper: Paper(style: .blank, color: .white), background: PDFBackground(file: file.id, page: i)) }
+        await model.create(title: name, paper: Paper(style: .blank, color: .white), size: pages[0].size, folder: folder, pages: pages, files: [(file, data)])
+    }
+    /// Reads a PDF away from the screen. Says so if it cannot.
+    private func readPDF(_ url: URL) async -> (Data, [PageSize])? {
+        let made = await Task.detached { () -> (Data, [PageSize])? in
             guard let data = try? Data(contentsOf: url), let sizes = PDFRender.pageSizes(data) else { return nil }
-            let file = FileRef(type: "pdf", name: name)
-            let pages = sizes.enumerated().map { i, s in Page(size: s, paper: Paper(style: .blank, color: .white), background: PDFBackground(file: file.id, page: i)) }
-            return (data, file, pages)
+            return (data, sizes)
         }.value
-        guard let (data, file, pages) = made else {
-            model.notice = "“\(name)” could not be read. It may be damaged or locked with a password."
+        if made == nil { model.notice = "“\(url.deletingPathExtension().lastPathComponent)” could not be read. It may be damaged or locked with a password." }
+        return made
+    }
+    /// Adds a PDF to an open note, after a page or at the end.
+    func addPDF(_ url: URL, to s: Session, after p: PageID?) async {
+        let allowed = url.startAccessingSecurityScopedResource()
+        defer { if allowed { url.stopAccessingSecurityScopedResource() } }
+        guard !s.isReadOnly, let (data, sizes) = await readPDF(url) else { return }
+        // The note may have been closed meanwhile.
+        guard model.sessions[s.id] === s else { return }
+        if model.session === s { canvas.canvas?.finishEditing() }
+        let was = s.current
+        guard let first = await s.addPDF(data, name: url.deletingPathExtension().lastPathComponent, sizes: sizes, after: p) else {
+            model.notice = "The PDF could not be added. Your note is as it was."
             return
         }
-        await model.create(title: name, paper: Paper(style: .blank, color: .white), size: pages[0].size, folder: folder, pages: pages, files: [(file, data)])
+        if model.session === s, s.current == was { canvas.canvas?.finishEditing(); await s.show(first) }
+    }
+
+    // MARK: Links
+
+    /// A web address in a PDF, waiting for a yes.
+    var askedLink: URL?
+    /// The page a link or the contents list was followed from.
+    private(set) var wayBack: (document: DocumentID, page: PageID)?
+    @ObservationIgnored private var forgetting: Task<Void, Never>?
+
+    /// Goes to a page, and offers the way back for a while.
+    func jump(to p: PageID, in s: Session) {
+        guard p != s.current else { return }
+        canvas.canvas?.finishEditing()
+        wayBack = (s.id, s.current)
+        forgetting?.cancel()
+        forgetting = Task { try? await Task.sleep(for: .seconds(15)); if !Task.isCancelled { wayBack = nil } }
+        Task { await s.show(p) }
+    }
+    func goBack(in s: Session) {
+        guard let b = wayBack, b.document == s.id else { return }
+        forgetting?.cancel()
+        wayBack = nil
+        canvas.canvas?.finishEditing()
+        Task { await s.show(b.page) }
+    }
+    func follow(_ l: PDFContents.Link, file: FileID, in s: Session) {
+        switch l {
+        case .web(let u): askedLink = u
+        case .page(let n):
+            let from = s.current
+            Task {
+                await s.readBackgrounds()
+                // The person may have moved on while the pages were looked through.
+                guard model.session === s, s.current == from else { return }
+                if let p = s.pdfPlaces[PDFBackground(file: file, page: n)] { jump(to: p, in: s) } else { tell("That page is not in this note") }
+            }
+        }
     }
 }
 

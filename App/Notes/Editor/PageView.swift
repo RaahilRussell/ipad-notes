@@ -34,6 +34,8 @@ struct PageView: UIViewRepresentable {
         /// The tool of the stroke being drawn, even if another is chosen before it ends.
         private var toldMissing: Set<PageID> = [], asked: Asked?, reading: Task<Void, Never>?
         private let fingers = FingerWatch()
+        /// For links: only a finger follows one, and not the hand that has just written.
+        private var tapIsFinger = false, penLifted = 0.0
         private var strokeTool: ToolState?, watchedTool: ToolState?, erasedShapes: Set<ItemID> = []
         private var track: [Point] = [], hold: Timer?
         private var oneFinger: [UISwipeGestureRecognizer] = []
@@ -343,6 +345,7 @@ struct PageView: UIViewRepresentable {
         }
         func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
             penDown = false
+            penLifted = CACurrentMediaTime()
             view?.session.isDrawing = false
             // The finished stroke can arrive just after this call.
             commitSoon()
@@ -457,10 +460,12 @@ struct PageView: UIViewRepresentable {
         // MARK: Other touches
 
         @objc private func tapped(_ g: UITapGestureRecognizer) {
-            guard let c = canvas, let v = view, canEdit else { return }
+            guard let c = canvas, let v = view else { return }
             let p = c.pagePoint(g), hit = c.items.item(at: p)
+            guard canEdit else { if hit == nil { followLink(at: p) }; return }
             // With the pen, only a finger can ask about an answer, because the Pencil writes there.
             if hit == nil, !c.items.isEditing, !v.tools.draws || c.drawingPolicy == .pencilOnly && !penDown, let l = c.math.line(at: p) { return c.math.showMenu(l) }
+            if hit == nil, c.drawingPolicy == .pencilOnly, followLink(at: p) { return }
             switch v.tools.tool {
             case .text, .math:
                 let math = v.tools.tool == .math
@@ -481,6 +486,15 @@ struct PageView: UIViewRepresentable {
                 if hit != nil { c.items.showMenu() } else if !had, v.tools.tool == .lasso { c.lasso.offerPaste(at: p) }
             default: break
             }
+        }
+        /// True if there is a link in the PDF here.
+        @discardableResult private func followLink(at p: CGPoint) -> Bool {
+            guard tapIsFinger, !penDown, CACurrentMediaTime() - penLifted > 0.6, let c = canvas, let v = view, shown == v.pageID,
+                  !c.items.isEditing, c.items.selected == nil, !c.lasso.isPicking,
+                  let b = v.page?.background, let pdf = v.app.pdfs.page(b, in: v.session),
+                  let l = PDFContents.link(at: p, on: pdf, size: c.pageSize.cg, reach: 6 / c.zoomScale) else { return false }
+            v.app.follow(l, file: b.file, in: v.session)
+            return true
         }
         @objc private func manyTapped(_ g: UITapGestureRecognizer) {
             // A quick pinch can look like a tap.
@@ -511,6 +525,7 @@ struct PageView: UIViewRepresentable {
             if g is UISwipeGestureRecognizer { return touch.type == .direct }
             if let t = g as? UITapGestureRecognizer, t.numberOfTouchesRequired > 1 { return touch.type == .direct }
             if g is FingerWatch { return true }
+            if g is UITapGestureRecognizer { tapIsFinger = touch.type != .pencil }
             if g is UILongPressGestureRecognizer || g is LassoGesture { return c.drawingPolicy == .anyInput || touch.type == .pencil }
             return true
         }

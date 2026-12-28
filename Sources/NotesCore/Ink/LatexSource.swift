@@ -98,7 +98,7 @@ public enum LatexSource {
     }()
     /// The names people write, and the engine's.
     static let functions: [String: String] = {
-        var out = Dictionary(uniqueKeysWithValues: MathFunction.allCases.map { ($0.rawValue, $0.rawValue) })
+        var out = Dictionary(uniqueKeysWithValues: MathFunction.allCases.filter { !unsupported.contains($0.rawValue) }.map { ($0.rawValue, $0.rawValue) })
         for f in ["sin", "cos", "tan"] { out["arc" + f] = "a" + f }
         return out
     }()

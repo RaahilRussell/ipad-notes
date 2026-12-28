@@ -56,6 +56,16 @@ enum PDFRender {
         }
         return open[path]?.page(at: b.page)
     }
+
+    private var contents: [String: [PDFContents.Entry]] = [:]
+    /// The contents list of a PDF, read away from the screen from a copy of its own.
+    func contents(of f: FileRef, in s: Session) async -> [PDFContents.Entry] {
+        let path = s.store.filePath(f), url = root.appendingPathComponent(path)
+        if let c = contents[path] { return c }
+        let c = await Task.detached { PDFContents.entries(PDFDocument(url: url), file: f.id) }.value
+        contents[path] = c
+        return c
+    }
 }
 
 /// Reads PDF text for search, away from the screen. Uses its own copy of the PDF.
