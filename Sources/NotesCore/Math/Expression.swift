@@ -159,7 +159,7 @@ indirect enum Node: Hashable, Sendable {
         }
     }
 
-    private static func call(_ f: MathFunction, _ a: Quantity, _ degrees: Bool) throws -> Quantity {
+    static func call(_ f: MathFunction, _ a: Quantity, _ degrees: Bool) throws -> Quantity {
         let v = a.value, d = a.doubt, turn = degrees ? Double.pi / 180 : 1
         switch f {
         case .abs: return Quantity(Swift.abs(v), a.dimension, shown: a.shown, doubt: d)
