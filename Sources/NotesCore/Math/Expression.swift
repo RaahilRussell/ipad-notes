@@ -63,7 +63,7 @@ public struct Expression: Sendable {
 
     /// `known` holds the names that have values. Anything else is an error, never a guess.
     public init(_ source: String, known: Set<String> = []) throws {
-        var parser = Parser(tokens: try Tokenizer.read(source, known: known))
+        var parser = Parser(tokens: try Tokenizer.read(source, known: known), known: known)
         root = try parser.whole()
         names = parser.names
     }
@@ -83,6 +83,16 @@ indirect enum Node: Hashable, Sendable {
     case multiply(Node, Node), divide(Node, Node), power(Node, Node)
     case factorial(Node), percent(Node), withUnit(Node, UnitName), convert(Node, UnitForm)
     case call(MathFunction, Node), root(Node, Node), logarithm(base: Double, Node)
+
+    /// The h in 50 km/h or 50 mph.
+    private var unitBelow: UnitName? {
+        switch self {
+        case .divide(_, .unit(let u)): u
+        case .withUnit(_, .mph): .h
+        case .negative(let n): n.unitBelow
+        default: nil
+        }
+    }
 
     /// Every step is checked, so that a value too big to hold cannot turn into an ordinary answer further on.
     func value(_ env: [String: Quantity], _ degrees: Bool) throws -> Quantity {
@@ -154,6 +164,8 @@ indirect enum Node: Hashable, Sendable {
             var q = Quantity(v, a.dimension.adding(b.dimension, times: -1), form: b.isPlain ? a.form : nil,
                              doubt: l == r ? 0 : (a.doubt + Swift.abs(v) * b.doubt) / (Swift.abs(b.value) - b.doubt) + Node.rounding(v, a.value, b.value))
             q.isChange = a.isChange || b.isChange
+            // 100 km / 50 km/h is 2 h, not 7200 s.
+            if q.form == nil, let u = r.unitBelow, u.dimension.matches(q.dimension) { q.form = UnitForm(u) }
             return q
         case .power(let l, let r):
             let a = try l.amount(env, degrees), b = try r.amount(env, degrees)
@@ -533,7 +545,7 @@ enum Tokenizer {
         }
     }
     /// True after "9.8 m" and after "9.8 m^2".
-    private static func endsInUnit(_ out: ArraySlice<Token>) -> Bool {
+    static func endsInUnit(_ out: ArraySlice<Token>) -> Bool {
         var t = out
         if case .number? = t.last {
             t.removeLast()
@@ -581,7 +593,9 @@ struct Parser {
     private var inPower = false
     var names: Set<String> = []
 
-    init(tokens: [Token]) { self.tokens = tokens }
+    private let known: Set<String>
+
+    init(tokens: [Token], known: Set<String>) { self.tokens = tokens; self.known = known }
     private var next: Token? { i < tokens.count ? tokens[i] : nil }
     private mutating func take(_ t: Token) -> Bool {
         if next == t { i += 1; return true }
@@ -629,10 +643,10 @@ struct Parser {
     }
 
     private mutating func product() throws -> Node {
-        var a = try signed()
+        var a = try factor()
         while true {
-            if take(.times) { a = .multiply(a, try signed()) }
-            else if take(.over) { a = .divide(a, try signed()) }
+            if take(.times) { a = .multiply(a, try factor()) }
+            else if take(.over) { a = .divide(a, try divisor()) }
             else {
                 switch next {
                 case .number:
@@ -640,7 +654,7 @@ struct Parser {
                     switch tokens[i - 1] {
                     case .unit, .percent: throw MathError.extra
                     case .number where i < 2 || tokens[i - 2] != .power: throw MathError.extra
-                    default: a = .multiply(a, try signed())
+                    default: a = .multiply(a, try factor())
                     }
                 case .name, .function, .root, .open, .anyRoot, .nthRoot, .logBase: a = .multiply(a, try signed())
                 default: return a
@@ -648,6 +662,42 @@ struct Parser {
             }
         }
     }
+
+    /// 1/4 cup is a quarter of a cup. 1/(4 cup) has to be written with brackets.
+    private mutating func factor() throws -> Node {
+        guard let (top, bottom) = amount() else { return try signed() }
+        var a = Node.divide(top, bottom)
+        i += next == .minus ? 4 : 3
+        while case .unit(let u)? = next { a = try with(u, a) }
+        return a
+    }
+    /// The two numbers, if a fraction with a unit after it comes next.
+    private func amount() -> (Node, Node)? {
+        let isMinus = next == .minus, k = i + (isMinus ? 1 : 0)
+        guard k + 3 < tokens.count, case .number(let a) = tokens[k], tokens[k + 1] == .over,
+              case .number(let b) = tokens[k + 2], case .unit = tokens[k + 3] else { return nil }
+        return (isMinus ? .negative(.number(a)) : .number(a), .number(b))
+    }
+
+    /// In 100 km / 50 km/h, all of 50 km/h is below the line. In 4 J/kg/K, each unit stands alone.
+    private mutating func divisor() throws -> Node {
+        // 100 km / 1/2 h could be divided by half an hour, or by 1 and then by 2 h.
+        if amount() != nil { throw MathError.twoWays("This fraction") }
+        let start = next == .minus ? i + 1 : i
+        var a = try signed()
+        guard start < tokens.count, case .number = tokens[start], endsInUnit else { return a }
+        while next == .over || next == .times, i + 1 < tokens.count, case .unit(let u) = tokens[i + 1] {
+            // Their h, or hours?
+            if known.contains(u.rawValue) { throw MathError.nameAndUnit(u.rawValue) }
+            let isOver = next == .over
+            i += 2
+            let b = take(.power) ? Node.power(.unit(u), try exponent()) : .unit(u)
+            a = isOver ? .divide(a, b) : .multiply(a, b)
+        }
+        return a
+    }
+    /// True just after 50 km or 50 km^2.
+    private var endsInUnit: Bool { Tokenizer.endsInUnit(tokens[..<i]) }
 
     private mutating func signed() throws -> Node {
         depth += 1

@@ -1,10 +1,10 @@
 # Handwritten math: what Apple's Math Notes does, and what this app will do
 
-28 December 2026. Raahil asked to match everything Apple documents for Math Notes, then make it better, with our own code and artwork. Nothing here is built yet.
+28 December 2026. Raahil asked to match everything Apple documents for Math Notes, then make it better, with our own code and artwork. The "Here now" column says what is built.
 Read through a page reader that summarizes, so exact wording is not quoted. Sources: [math], [formulas], [graphs], [calculator], [units].
 
 ## Apple's documented list
-| # | Math Notes | Here now (typed math) | Plan |
+| # | Math Notes | Here now (typed math only) | Plan |
 | --- | --- | --- | --- |
 | 1 | An expression and `=`, typed or handwritten, gets its answer [math] | Typed only | Match |
 | 2 | Insert Results, Suggest Results or Off [math] | Always on | Match |
@@ -12,11 +12,11 @@ Read through a page reader that summarizes, so exact wording is not quoted. Sour
 | 4 | Dotted red line: cannot be read or solved. Tap for the reason [math] | Reason shown | Match |
 | 5 | Dotted blue line: unclear character. Tap to say which [math] | - | Match |
 | 6 | Names set with a letter or word, used after that [math] | Yes | Match |
-| 7 | Tap a number and slide to change it, or hover with the Pencil. Answers and graphs follow [math] | - | Match |
-| 8 | A column with a line under it is added up. A sign left of a number changes the operation [math] | - | Match |
-| 9 | The scientific calculator's functions: powers, roots, factorial, 1/x, EE, ln, log, sin to tanh and inverses, pi, e, degrees or radians [calculator] | Most. Missing: sinh, cosh, tanh, any root, EE | Match |
+| 7 | Tap a number and slide to change it, or hover with the Pencil. Answers and graphs follow [math] | Engine only, no screen yet | Match |
+| 8 | A column with a line under it is added up. A sign left of a number changes the operation [math] | Engine only, also with names and units | Match |
+| 9 | The scientific calculator's functions: powers, roots, factorial, 1/x, EE, ln, log, sin to tanh and inverses, pi, e, degrees or radians [calculator] | Yes | Match |
 | 10 | Random number and calculator memory [calculator] | - | Leave out: they make no sense in a note that must give the same answer tomorrow |
-| 11 | Units in one line, also mixed systems (42 m + 143 ft) [math, units] | 15 units | Match the everyday kinds: add speed, area, volume, temperature, data, energy, power, pressure, angle |
+| 11 | Units in one line, also mixed systems (42 m + 143 ft) [math, units] | Yes, 48 units of all the everyday kinds, and powers | Match the everyday kinds: add speed, area, volume, temperature, data, energy, power, pressure, angle |
 | 12 | Currency [math, units] | - | Open: rates need the internet, and this app uses none |
 | 13 | 2D graph from an equation with two unknowns; pan, pinch, touch the line for values, colors, several lines, axis settings [graphs] | - | Match |
 | 14 | 3D graph `z = ...`, turned by dragging [graphs] | - | Match, last |
