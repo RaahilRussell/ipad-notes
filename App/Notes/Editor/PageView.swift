@@ -252,11 +252,13 @@ struct PageView: UIViewRepresentable {
         }
         private func showItems() {
             guard let v = view, let p = shown, let page = v.session.editor.page(p) else { return }
-            canvas?.pictures.show(page.items)
-            // Most changes are ink, and then the answers are the same as before.
-            if solved?.page.items != page.items || solved?.page.id != page.id || solved?.degrees != v.tools.degrees {
+            // Most changes are ink, and then the items and answers are the same as before.
+            if solved?.page.items == page.items, solved?.page.id == page.id, solved?.degrees == v.tools.degrees {
+                if canvas?.items.isShowing(page, dark: dark) == true { return }
+            } else {
                 solved = (page, v.tools.degrees, page.solved(degrees: v.tools.degrees))
             }
+            canvas?.pictures.show(page.items)
             canvas?.items.show(page, results: solved!.results, dark: dark)
         }
 

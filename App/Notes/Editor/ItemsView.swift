@@ -85,6 +85,7 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         return v === self ? nil : v
     }
 
+    func isShowing(_ p: Page, dark d: Bool) -> Bool { p == page && d == dark }
     func show(_ p: Page, results r: [ItemID: LineResult], dark d: Bool) {
         if p.id != page.id { finishEditing(); select(nil) }
         page = p
