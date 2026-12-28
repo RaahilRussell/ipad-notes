@@ -78,7 +78,7 @@ struct SettingsScreen: View {
             }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { r in if case .success(let u) = r { app.backup.choose(u); Task { await load() } } }
+            .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { r in if case .success(let u) = r { app.backup.choose(u); Task { await app.firstBackup(); await load() } } }
             .confirmationDialog("Restore this backup?", isPresented: Binding { restoring != nil } set: { if !$0 { restoring = nil } }, titleVisibility: .visible) {
                 Button("Add Missing Documents") { if let b = restoring { Task { await app.backup.use { await app.model.restore(b, from: $0) }; dismiss() } } }
             } message: { Text("Documents that are missing here will be added. Nothing you have now is replaced.") }

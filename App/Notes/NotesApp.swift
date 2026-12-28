@@ -67,11 +67,18 @@ final class AppState {
     }
     /// At start, and whenever the app comes back, because it can stay open for days.
     func dailyBackup() async {
-        guard model.isReady, model.lastBackup.map({ Date().timeIntervalSince($0) > 20 * 3600 }) ?? true else { return }
+        guard model.isReady, isBackupDue else { return }
         await backup.use { target in
             _ = await self.model.readBackups(in: target)
-            if self.model.lastBackup.map({ Date().timeIntervalSince($0) > 20 * 3600 }) ?? true { await self.model.backUp(to: target) }
+            if self.isBackupDue { await self.model.backUp(to: target) }
         }
+    }
+
+    /// A date in the future means that the clock was wrong, then or now.
+    private var isBackupDue: Bool { model.lastBackup.map { let s = Date().timeIntervalSince($0); return s > 20 * 3600 || s < -60 } ?? true }
+    /// Nobody should have to wait a day to be safe. A folder that already has backups is left for the daily one, or for restoring.
+    func firstBackup() async {
+        await backup.use { if await self.model.readBackups(in: $0).isEmpty { await self.model.backUp(to: $0) } }
     }
 
     /// Asks the system for time to finish saving.

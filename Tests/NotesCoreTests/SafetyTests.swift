@@ -27,6 +27,26 @@ private let day = 86400.0
     let t = try #require(await model(d).open(s.id))
     #expect(t.states[p] == .older && t.drawing(p) == ["old good"])
   }
+  @Test func aNoteLeftOpenDoesNotFillTheDisk() async throws {
+    let d = MemoryDisk(), m = await model(d)
+    let s = try #require(await m.create(title: "long evening")), p = s.current, picture = try #require(await s.addFile(Data("photo".utf8), type: "png", name: "p"))
+    let extra = Page()
+    s.change { $0.insert([extra], at: 1) }; await s.save()
+    s.undo(); await s.save()          // redo can still bring this page back
+    s.redo(); await s.save()
+    for i in 0..<130 { s.setDrawing(["ink \(i)"], on: p); await s.save() }
+    // The clean-up runs after a save, so let it finish.
+    for _ in 0..<200 where d.files.keys.filter({ $0.hasSuffix(".ink") }).count > 60 { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(d.files.keys.filter { $0.hasSuffix(".ink") }.count <= 60)
+    #expect(d.files.keys.contains { $0.contains(picture.id.description) }, "a picture that undo can bring back stays")
+    for _ in 0..<3 { s.undo() }
+    await s.save()
+    let t = try #require(await model(d).open(s.id))
+    #expect(t.states[p] == .ready && t.drawing(p) == ["ink 126"])
+    #expect(t.editor.order.contains(extra.id))
+    _ = await m.close(s.id)
+    #expect(d.files.keys.filter { $0.hasSuffix(".ink") }.count <= 4)
+  }
   @Test func aBackupAfterARestoreHoldsTheNewInk() async throws {
     let t0 = Date(timeIntervalSince1970: 1_800_000_000)
     let d = MemoryDisk(), box = MemoryDisk(), e = BackupEngine(library: d, backup: box)

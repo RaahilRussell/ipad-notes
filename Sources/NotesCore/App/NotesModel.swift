@@ -32,6 +32,7 @@ public final class NotesModel<Drawing> {
     @ObservationIgnored private var lastLibrary: Data?
     private struct Left { weak var session: Session? }
     @ObservationIgnored private var closed: [DocumentID: Left] = [:]
+    @ObservationIgnored private var saves: [DocumentID: Int] = [:]
     /// Counts changes made to documents that were not open.
     @ObservationIgnored private var edits: [DocumentID: Int] = [:]
     @ObservationIgnored private var index = SearchIndex()
@@ -200,6 +201,9 @@ public final class NotesModel<Drawing> {
             guard let self else { return }
             self.changeLibrary { $0.update(m) }
             self.queueIndex(id)
+            // Every save writes the whole page again, so a long evening of notes would leave hundreds of old copies.
+            self.saves[id, default: 0] += 1
+            if self.saves[id]! % 40 == 0, self.backupState != .running { Task { [worker] in _ = try? await worker.run { try store.cleanUp(whileOpen: true) } } }
         }
         sessions[id] = s
         if !tabs.contains(id) { tabs.append(id) }
@@ -229,8 +233,11 @@ public final class NotesModel<Drawing> {
             return false
         }
         if !s.isReadOnly {
-            let store = s.store
-            try? await worker.run { try store.keepVersion() }
+            let store = s.store, mayClean = backupState != .running
+            try? await worker.run {
+                try store.keepVersion()
+                if mayClean { try store.cleanUp() }
+            }
         }
         // Something may have been written while the version was kept.
         if s.editor.hasUnsaved || s.saveState != .saved { return await close(id) }

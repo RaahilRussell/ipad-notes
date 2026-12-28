@@ -1,0 +1,24 @@
+#!/bin/bash
+# Runs the app's own tests in one simulator.
+#   tools/test-app.sh inside [-only-testing:SpeedTests/LassoPatterns ...]    tests inside the app, about 5 minutes
+#   tools/test-app.sh screens [-only-testing:UITests/ChecklistTests ...]     tests that tap the screens, 20 minutes or more
+#   tools/test-app.sh speed                                                  speed measurements
+# DEVICE picks another simulator. The full log is in build/.
+set -o pipefail
+cd "$(dirname "$0")/.."
+kind=$1; shift
+to="platform=iOS Simulator,name=${DEVICE:-iPad Pro 13-inch (M5)}"
+case "$kind" in
+  inside) scheme=Speed; set -- "$@"; [ $# = 0 ] && set -- -skip-testing:SpeedTests/SpeedTests ;;
+  speed) scheme=Speed; set -- -only-testing:SpeedTests/SpeedTests "$@" ;;
+  screens) scheme=Notes ;;
+  *) sed -n 2,6p "$0"; exit 1 ;;
+esac
+extra=(); [ $scheme = Speed ] && extra=(ENABLE_TESTABILITY=YES)      # the Speed scheme builds for release
+mkdir -p build
+log="build/test-$kind.log"
+xcodebuild test -project App/Notes.xcodeproj -scheme $scheme -destination "$to" -derivedDataPath "build/$scheme" \
+  -parallel-testing-enabled NO "$@" ${extra[@]+"${extra[@]}"} > "$log" 2>&1
+result=$?
+grep -E "Test Case.*(passed|failed)|error:|^SPEED|^PATTERN.*fail|BUILD FAILED" "$log" | cut -c1-400
+exit $result

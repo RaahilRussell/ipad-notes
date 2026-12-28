@@ -286,7 +286,7 @@ import XCTest
                 await pause(20)
             case .moveInk, .copyInk, .deleteInk:
                 guard tool == .lasso, !inCell.isEmpty else { return nil }
-                guard c.isDrawingEnabled, c.tool is PKLassoTool else { return "The lasso is not chosen" }
+                guard c.lassoGesture.isEnabled else { return "The lasso is not chosen" }
                 // By whole cells, and never off the page.
                 let to = x.b % 48, by = CGAffineTransform(translationX: Double(to % 6 - x.a % 6) * 120, y: Double(to / 6 - x.a / 6) * 120)
                 if x.kind == .moveInk, to == x.a { return nil }
@@ -369,10 +369,10 @@ import XCTest
             return wrongTool()
         }
         private func wrongTool() -> String? {
-            let t = app.tools, draws = tool == .writing || tool == .eraser || tool == .lasso
+            let t = app.tools, draws = tool == .writing || tool == .eraser
             if t.tool != tool { return "X7: the tool is \(t.tool), should be \(tool)" }
             if c.isDrawingEnabled != (draws && !app.isReading) { return app.isReading ? "X8: the page takes ink in Read Only" : "The page does \(draws ? "not " : "")take ink with \(tool)" }
-            if tool == .lasso, !(c.tool is PKLassoTool) { return "X7: the canvas has no lasso" }
+            if c.lassoGesture.isEnabled != (tool == .lasso && !app.isReading) { return "X7: the lasso is \(c.lassoGesture.isEnabled ? "on" : "off") with \(tool)" }
             if tool == .eraser, ((c.tool as? PKEraserTool)?.eraserType == .vector) != whole { return "X7: the canvas has another eraser" }
             guard tool == .writing else { return nil }
             guard let k = c.tool as? PKInkingTool else { return "X7: the canvas has no pen" }

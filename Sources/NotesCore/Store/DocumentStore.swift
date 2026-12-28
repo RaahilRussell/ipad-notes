@@ -235,7 +235,8 @@ public struct DocumentStore: Sendable {
 
     /// Removes files nothing uses. Does nothing at all if any list cannot be read. Returns what went.
     @discardableResult
-    public func cleanUp() throws -> [String] {
+    /// While the document is open, pages and pictures that were taken out stay, because redo can bring them back.
+    public func cleanUp(whileOpen: Bool = false) throws -> [String] {
         guard case .good(let current) = try look(main) else { return [] }
         var lists = [current]
         switch try look(previous) {
@@ -252,6 +253,7 @@ public struct DocumentStore: Sendable {
         for p in try disk.listIfPresent(folder + "/pages") {
             let all = try disk.listIfPresent("\(folder)/pages/\(p)")
             var spare: Set<String> = []
+            if whileOpen, !(current.pages + current.trashed.map(\.page)).contains(where: { $0.id.description == p }) { continue }
             // Also keep the copy before the current one, in case the current one is damaged.
             if let r = (current.pages + current.trashed.map(\.page)).first(where: { $0.id.description == p }) {
                 for (end, n) in [(".json", r.revision), (".ink", r.ink ?? Int.max)] {
@@ -260,7 +262,7 @@ public struct DocumentStore: Sendable {
             }
             for f in all where !spare.contains(f) { extra.append("\(folder)/pages/\(p)/\(f)") }
         }
-        for f in try disk.listIfPresent(folder + "/files") { extra.append("\(folder)/files/\(f)") }
+        if !whileOpen { for f in try disk.listIfPresent(folder + "/files") { extra.append("\(folder)/files/\(f)") } }
         extra.removeAll { needed.contains($0) }
         for f in extra { try disk.remove(f) }
         return extra
