@@ -46,7 +46,8 @@ public struct GraphEquation: Sendable {
     init(up: String, _ source: String, known: [String: Quantity], degrees: Bool) throws(MathError) {
         let (e, unknown) = try Self.read(source, known: Set(known.keys))
         guard !unknown.contains(up) else { throw .unknownName(up) }
-        guard unknown.count < 3 else { throw .unknownName(unknown[2]) }
+        // Of too many letters, x, y and t are most likely meant to be unknown.
+        guard unknown.count < 3 else { throw .unknownName(unknown.last { !["x", "y", "t"].contains($0) } ?? unknown[2]) }
         guard !unknown.isEmpty else { throw .noAnswer }
         let across = unknown.sorted(), values = known.filter { e.names.contains($0.key) }
         // A mistake such as adding kg to a plain number is the same everywhere, but a gap can hide it. So try a few places.
@@ -107,10 +108,12 @@ public struct GraphEquation: Sendable {
     }
     /// The height in the unit of the axis, or nil where the graph has a gap.
     public func value(_ x: Double, _ y: Double = 0) -> Double? { quantity(x, y).map { $0.value / size } }
-    /// The height to draw. Not a number in a gap, and where rounding is bigger than `step`: the shape would be made up.
-    public func drawn(_ x: Double, _ y: Double = 0, step: Double) -> Double {
+    /// The height to draw, for a plot that shows these heights. Not a number in a gap, and where rounding could be seen: the shape would be made up.
+    /// Heights far out of view are left as they are. Swift Charts needs them to see where a curve jumps.
+    public func drawn(_ x: Double, _ y: Double = 0, in shown: ClosedRange<Double>) -> Double {
         guard let q = quantity(x, y) else { return .nan }
-        return q.doubt / size > max(step, abs(q.value / size) * 1e-3) ? .nan : q.value / size
+        let v = q.value / size
+        return q.doubt / size <= max((shown.upperBound - shown.lowerBound) / 800, abs(v) * 1e-3) ? v : .nan
     }
 }
 

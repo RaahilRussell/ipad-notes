@@ -52,12 +52,13 @@ private func eq(_ s: String...) -> GraphEquation {
     }
 
     @Test func gapsAndNoiseAreNotDrawn() {
-        #expect(eq("y = 1/x").drawn(0, step: 0.01).isNaN)
-        #expect(eq("y = √(x)").drawn(-1, step: 0.01).isNaN)
-        #expect(eq("y = x^2").drawn(3, step: 0.01) == 9)
-        #expect(eq("y = 1/x").drawn(0.5, step: 0.01) == 2)
+        #expect(eq("y = 1/x").drawn(0, in: -5...5).isNaN)
+        #expect(eq("y = √(x)").drawn(-1, in: -5...5).isNaN)
+        #expect(eq("y = x^2").drawn(3, in: -5...5) == 9)
+        #expect(eq("y = 1/x").drawn(0.5, in: -5...5) == 2)
+        #expect(eq("y = 10^9 x").drawn(3, in: -5...5) == 3e9)
         // At this size a step of the arithmetic is 2, so the shape would be made up.
-        #expect(eq("y = (x + 10^16) - 10^16").drawn(1.5, step: 0.01).isNaN)
+        #expect(eq("y = (x + 10^16) - 10^16").drawn(1.5, in: -5...5).isNaN)
     }
 
     @Test func factorialsAreDots() {
@@ -80,5 +81,8 @@ private func eq(_ s: String...) -> GraphEquation {
         #expect(flat.range.lowerBound < 3 && flat.range.upperBound > 3 && !flat.hasGaps)
         #expect(eq("z = √(-1 - x^2 - y^2)").heights(in: v) == nil)
         #expect(eq("y = x").heights(in: v) == nil)
+        #expect(eq("z = x y").drawn(3, 4, in: 0...20) == 12)
+        #expect(eq("z = 1/(x y)").drawn(0, 4, in: 0...20).isNaN)
+        #expect(eq("z = (x y + 10^16) - 10^16").drawn(3, 4.5, in: 0...20).isNaN)
     }
 }

@@ -53,6 +53,7 @@ private func problem(_ r: GraphReading?) -> String {
         #expect(read("") == nil)
         #expect(read("y = 4") == nil)
         #expect(problem(read("y = a + b + c")) == "c has no value yet")
+        #expect(problem(read("y = b + c + x")) == "c has no value yet")
         #expect(problem(read("total = prise × 3")) == "prise has no value yet")
         #expect(problem(read("y = x + y")) == "y has no value yet")
         #expect(problem(read("sin = x")) == "sin already has a meaning")
