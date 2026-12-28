@@ -423,6 +423,80 @@ private struct Shelf0: Equatable { var name: String, parent: FolderID? }
         for b in await fresh.readBackups(in: box).reversed() { await fresh.restore(b, from: box) }
         #expect(read(new, s.id)?.pages[0].ink == ["good"], "got \(String(describing: read(new, s.id)))")
     }
+    /// A library with one note, backed up day after day, using the app's rule for the weekly full check.
+    private func days(_ n: Int, from start: Int = 1, _ e: BackupEngine, _ each: (Int) throws -> Void = { _ in }) throws -> [Snapshot] {
+        try (start..<start + n).map { i in
+            try each(i)
+            return try e.run(now: Date(timeIntervalSince1970: 1_800_000_000 + Double(i) * 86_400), full: i % 7 == 0)
+        }
+    }
+    private func write(_ d: MemoryDisk, _ m: Manifest, _ ink: String, _ page: Page) throws -> Manifest {
+        try DocumentStore(disk: d, id: m.id).save(m, changed: [page.id: PageContent(page: page, ink: Data("ink:\(ink)".utf8))], inkChanged: [page.id], now: Date())
+    }
+    private func fresh(_ page: Page) -> Manifest { var m = Manifest(title: "N", date: Date()); m.pages = [PageRef(id: page.id)]; return m }
+
+    @Test(arguments: [true, false]) func rotOrLossNeverPushesTheGoodCopyOut(isLost: Bool) throws {
+        let d = MemoryDisk(), box = MemoryDisk(), e = BackupEngine(library: d, backup: box), p = Page()
+        let m = try write(d, fresh(p), "good", p)
+        _ = try days(2, e)
+        for k in d.files.keys where k.contains("/pages/") { d.files[k] = isLost ? nil : Data("rot".utf8) }
+        let after = try days(60, from: 3, e)
+        #expect(after.contains { !$0.problems.isEmpty }, "the damage was never reported")
+        let count = try e.list().count
+        #expect(count <= 12, "\(count) backups are kept")
+        let new = MemoryDisk()
+        _ = try BackupEngine(library: new, backup: box).restore(try #require(try e.list().last))
+        #expect(read(new, m.id)?.pages[0].ink == ["good"])
+    }
+    @Test func deletedNotesDoNotKeepBackupsForever() throws {
+        let d = MemoryDisk(), box = MemoryDisk(), e = BackupEngine(library: d, backup: box), store = LibraryStore(disk: d)
+        var l = Library(), last: DocumentID?
+        _ = try days(60, e) { _ in
+            if let last { try store.delete(last); l.forget(last) }
+            let p = Page(), m = try write(d, fresh(p), "x", p)
+            l.update(m); last = m.id; try store.save(l)
+        }
+        let count = try e.list().count
+        #expect(count <= 12, "\(count) backups are kept")
+    }
+    @Test func theNewestBackupOfEachDayAndWeekIsKept() throws {
+        let d = MemoryDisk(), box = MemoryDisk(), e = BackupEngine(library: d, backup: box), p = Page(), day0 = 1_800_000_000 / 86_400 * 86_400
+        _ = try write(d, fresh(p), "x", p)
+        for i in 0..<20 { for hour in [1, 12, 23] { _ = try e.run(now: Date(timeIntervalSince1970: Double(day0 + i * 86_400 + hour * 3600))) } }
+        let kept = try e.list().map { Int($0.date.timeIntervalSince1970) - day0 }
+        let want: [Int] = (13..<20).map { (i: Int) -> Int in i * 86_400 + 82_800 }
+        #expect(Array(kept.suffix(7)) == want, "kept \(kept)")
+        #expect(kept.allSatisfy { $0 % 86_400 == 82_800 })
+    }
+    @Test func aFlippedBitInABackupIsNoticed() throws {
+        let d = MemoryDisk(), box = MemoryDisk(), p = Page(), m = try write(d, fresh(p), "good", p)
+        let s = try BackupEngine(library: d, backup: box).run(now: Date())
+        for f in s.files.values {
+            let k = try #require(box.files.keys.first { $0.hasSuffix(f.hash) }), good = box.files[k]!
+            var bad = good; bad[bad.count - 1] ^= 1; box.files[k] = bad
+            let new = MemoryDisk(), r = try BackupEngine(library: new, backup: box).restore(s)
+            #expect(r.added.isEmpty && !r.damaged.isEmpty && read(new, m.id) == nil)
+            box.files[k] = good
+        }
+    }
+    @Test func aNoteDamagedBeyondReadingCanBeRestored() async throws {
+        let d = MemoryDisk(), box = MemoryDisk(), p = Page(), m = try write(d, fresh(p), "good", p), e = BackupEngine(library: d, backup: box)
+        let s = try e.run(now: Date())
+        for k in d.files.keys { d.files[k] = Data("rot".utf8) }
+        #expect(try e.restore(s).added == [m.id])
+        #expect(read(d, m.id)?.pages[0].ink == ["good"] && d.files.values.contains(Data("rot".utf8)))
+    }
+    @Test func inkWrittenAfterARestoreIsInTheNextBackup() throws {
+        let d = MemoryDisk(), box = MemoryDisk(), p = Page(), e = BackupEngine(library: d, backup: box), t = Date(timeIntervalSince1970: 1_800_000_000)
+        var m = try write(d, fresh(p), "one", p)
+        let first = try e.run(now: t)
+        m = try write(d, m, "two", p); _ = try e.run(now: t + 86_400)
+        try LibraryStore(disk: d).delete(m.id); _ = try e.restore(first)
+        _ = try write(d, try DocumentStore(disk: d, id: m.id).open().manifest, "three", p)
+        let last = try e.run(now: t + 2 * 86_400), new = MemoryDisk()
+        _ = try BackupEngine(library: new, backup: box).restore(last)
+        #expect(read(new, m.id)?.pages[0].ink == ["three"])
+    }
     /// The skeptic's 12: everything about the library comes back, not only the notes.
     @Test func aWholeLibraryComesBack() async throws {
         let d = MemoryDisk(), app = await launch(d), box = MemoryDisk()

@@ -12,7 +12,8 @@ private typealias Ink = [String]
     return false
 }
 private let day = 86400.0
-@MainActor @Suite struct SafetyTests {
+/// One at a time: a held disk blocks a thread, and several at once can block them all on a small machine.
+@MainActor @Suite(.serialized) struct SafetyTests {
   // cleanUp at open removes the only good older copy
   @Test func openingNeverDeletesTheLastGoodInk() async throws {
     let d = MemoryDisk(), m = await model(d)
@@ -134,7 +135,7 @@ private let day = 86400.0
     let k = d.files.keys.first { $0.contains("/pages/") }!
     d.files[k] = Data(String(decoding: d.files[k]!, as: UTF8.self).replacingOccurrences(of: "dose 5", with: "dose 7").utf8)
     #expect(s.load(m.pages[0]) == .damaged)
-    // Known problem: numbers from a newer version go through Double, so whole numbers past 2^53 change.
+    // A whole number past 2^53, from a newer version, comes through unchanged.
     let raw = #"{"type":"hologram","value":{"seed":9007199254740993}}"#
     let kept = String(decoding: try Coding.encode(try Coding.decode(Item.self, Data(raw.utf8))), as: UTF8.self)
     #expect(kept == raw)

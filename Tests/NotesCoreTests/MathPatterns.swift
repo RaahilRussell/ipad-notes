@@ -105,6 +105,20 @@ private let planned: [(Int, [String], String?)] = [
     func rightOrRefused(line: String, allowed: [String]) {
         if let a = answer([line]) { #expect(allowed.contains(a), "\(line) shows \(a)") }
     }
+    /// Found by a skeptic. An answer lost in rounding must not come back as a certain one further on.
+    @Test(arguments: [
+        ("c = 299792458 ; v = 3 ; m = 1 ; (1/sqrt(1-v^2/c^2)-1)*m*c^2 =", []), ("h = 1e-8 ; (1-cos(h))/h^2 =", ["0.5"]), ("(1+1e-16-1)*1e16 =", ["1"]),
+        ("1/(1.0000001-1)=", ["10000000"]), ("10^((1000000.1-1000000)*100)=", ["10000000000", "1e10"]), ("100000000000.1-100000000000=", ["0.1"]),
+        ("round(2.4999999999999996)=", ["2"]), ("sin(100000*pi)=", ["0"]),
+    ] as [(String, [String])]) func lostDigitsStayLost(line: String, allowed: [String]) {
+        if let a = answer(line.components(separatedBy: " ; ")) { #expect(allowed.contains(a), "\(line) shows \(a)") }
+    }
+    @Test func ordinaryLinesAreNotRefused() {
+        for (l, a) in [("acos((1*2+2*4)/(sqrt(5)*sqrt(20)))=", "0"), ("acos(0.1*10)=", "0"), ("acos(cos(0))=", "0"), ("100000000000.1-100000000000.1=", "0"), ("sqrt(0.3-0.1-0.2)=", "0")] { #expect(answer([l]) == a, "\(l)") }
+        for l in ["4.35*100=", "0.07*100=", "sqrt(2)*sqrt(8)="] { if case .answer(_, let exact) = result([l]) { #expect(exact == nil, "\(l) also shows \(exact!)") } }
+        guard case .function(let f) = result(["y = 500000-83333.7x^2"]) else { Issue.record("not a graph"); return }
+        #expect(f.zeros(from: -5, to: 5).count == 2)
+    }
     @Test func aFailedLineTakesTheOldValueAway() {
         for broken in ["1/0", "2+*3", "y+1", "5 km + 3"] { #expect(answer(["x = 5", "x = \(broken)", "x ="]) == nil, "\(broken)") }
         #expect(answer(["x = 4", "8/2x ="]) == answer(["8/2(4) ="]))

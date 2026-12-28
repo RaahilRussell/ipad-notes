@@ -99,7 +99,7 @@ public enum NumberText {
     static func sure(_ v: Double, doubt: Double, places: Int? = nil) -> String? {
         if doubt == 0 { return format(v, places: places) }
         let a = abs(v)
-        guard a > 0 else { return doubt < 1e-10 ? "0" : nil }
+        guard a > 0 else { return doubt < 1e-7 ? "0" : nil }
         guard a.isFinite, doubt < a * 1e-4 else { return nil }
         let low = v - doubt, high = v + doubt, whole = format(v, places: places)
         if format(low, places: places) == whole, format(high, places: places) == whole { return whole }
@@ -144,7 +144,8 @@ public enum NumberText {
         guard v.isFinite, s < 1e4, s != s.rounded() else { return nil }
         for d in 2...999 {
             let n = (s * Double(d)).rounded()
-            if n > 0, abs(n / Double(d) - s) <= 4 * s.ulp { return (v < 0 ? "−" : "") + "\(Int(n))/\(d)" }
+            // 435 held as 434.99999999999994 is a whole number, not 870/2.
+            if n > 0, abs(n / Double(d) - s) <= 4 * s.ulp { return Int(n) % d == 0 ? nil : (v < 0 ? "−" : "") + "\(Int(n))/\(d)" }
         }
         return nil
     }

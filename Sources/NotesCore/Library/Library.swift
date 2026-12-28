@@ -23,17 +23,22 @@ public struct Library: Hashable, Codable, Sendable {
     public var format = Library.currentFormat
     public private(set) var folders: [Folder] = []
     public private(set) var entries: [DocumentID: Entry] = [:]
+    /// Notes deleted for good, on purpose. Backups may let go of these, but not of notes that are merely not here.
+    public private(set) var deleted: [DocumentID: Date] = [:]
     public init() {}
 
-    private enum Key: String, CodingKey { case format, folders, entries }
+    private enum Key: String, CodingKey { case format, folders, entries, deleted }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
         format = try c.decode(Int.self, forKey: .format)
         folders = try c.decode([Folder].self, forKey: .folders)
         entries = Dictionary(try c.decode([Entry].self, forKey: .entries).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        deleted = Dictionary((try c.decodeIfPresent([Gone].self, forKey: .deleted) ?? []).map { ($0.id, $0.date) }, uniquingKeysWith: { a, _ in a })
     }
+    private struct Gone: Codable { var id: DocumentID, date: Date }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: Key.self)
+        if !deleted.isEmpty { try c.encode(deleted.map { Gone(id: $0.key, date: $0.value) }.sorted { $0.id.description < $1.id.description }, forKey: .deleted) }
         try c.encode(format, forKey: .format)
         try c.encode(folders, forKey: .folders)
         try c.encode(entries.values.sorted { $0.id.description < $1.id.description }, forKey: .entries)
@@ -83,7 +88,9 @@ public struct Library: Hashable, Codable, Sendable {
         entries[d] = e
     }
     /// Only forgets the document. The caller removes its files.
-    public mutating func forget(_ d: DocumentID) { entries[d] = nil }
+    public mutating func forget(_ d: DocumentID) { entries[d] = nil; deleted[d] = Date() }
+    /// Its files are not there, and nobody asked for that.
+    mutating func drop(_ d: DocumentID) { entries[d] = nil }
 
     public mutating func add(_ f: Folder) {
         guard folder(f.id) == nil else { return }
@@ -129,6 +136,7 @@ public struct Library: Hashable, Codable, Sendable {
             if let f = e.folder, folder(f) == nil { e.folder = nil }
             entries[e.id] = e
         }
+        for d in documents { deleted[d] = nil }
     }
 }
 
@@ -157,7 +165,7 @@ public struct LibraryStore: Sendable {
                 catch StoreError.notFound { continue }
                 catch { problems.append(Problem(document: d, reason: "\(error)")) }
             }
-            for d in library.entries.keys where !here.contains(d) { library.forget(d) }
+            for d in library.entries.keys where !here.contains(d) { library.drop(d) }
             return (library, problems)
         } catch let e as DiskError { throw StoreError.unreadable("\(e)") }
     }

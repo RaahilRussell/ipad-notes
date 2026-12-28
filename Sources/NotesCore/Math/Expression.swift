@@ -62,7 +62,7 @@ public struct Expression: Sendable {
     static let constants: [String: Double] = ["pi": .pi, "π": .pi, "e": 2.718281828459045]
 }
 
-indirect enum Node: Sendable {
+indirect enum Node: Hashable, Sendable {
     case number(Double), unit(UnitName), name(String)
     case negative(Node), add(Node, Node), subtract(Node, Node)
     case multiply(Node, Node), divide(Node, Node), power(Node, Node)
@@ -77,14 +77,10 @@ indirect enum Node: Sendable {
     }
 
     /// Adds, treating what is only rounding as zero: 0.1 + 0.2 − 0.3 is 0, not 5.6e−17.
-    private static func sum(_ a: Quantity, _ b: Double, _ d: Double) throws -> (Double, doubt: Double) {
-        let r = a.value + b, size = max(Swift.abs(a.value), Swift.abs(b)), doubt = a.doubt + d + rounding(r, a.value, b)
-        // The same number taken from itself.
-        if r == 0, size < 9_007_199_254_740_992, a.doubt + d <= size * 2.3e-16 { return (0, 0) }
-        guard Swift.abs(r) <= doubt else { return (r, doubt) }
-        // Too much was lost to tell zero from a small answer.
-        guard doubt < 1e-10 else { throw MathError.notExact }
-        return (0, 0)
+    private static func sum(_ a: Quantity, _ b: Double, _ d: Double) -> (Double, doubt: Double) {
+        let r = a.value + b, doubt = a.doubt + d + rounding(r, a.value, b)
+        // Too small to tell from zero. The doubt stays, so that 0 × 10^16 is not shown as a certain 0 later on.
+        return (Swift.abs(r) <= doubt ? 0 : r, doubt)
     }
     /// Whole numbers are exact up to 2^53. Anything else may be off by half a step.
     private static func rounding(_ r: Double, _ parts: Double...) -> Double {
@@ -114,7 +110,9 @@ indirect enum Node: Sendable {
             guard a.dimension.matches(b.dimension) else { throw MathError.unitsDiffer }
             var minus = false
             if case .subtract = self { minus = true }
-            let r = try Node.sum(a, minus ? -b.value : b.value, b.doubt)
+            // The same thing taken from itself is exactly 0.
+            if minus, l == r { return Quantity(0, a.dimension, shown: a.shown) }
+            let r = Node.sum(a, minus ? -b.value : b.value, b.doubt)
             return Quantity(r.0, a.dimension, shown: a.shown ?? b.shown, doubt: r.doubt)
         case .multiply(let l, let r):
             let a = try l.value(env, degrees), b = try r.value(env, degrees)
@@ -124,11 +122,9 @@ indirect enum Node: Sendable {
         case .divide(let l, let r):
             let a = try l.value(env, degrees), b = try r.value(env, degrees)
             guard Swift.abs(b.value) > b.doubt else { throw MathError.divideByZero }
-            // The same number divided by itself is exactly 1.
-            let isSame = a.value == b.value && a.doubt + b.doubt <= Swift.abs(a.value) * 2.3e-16
             let v = try Node.small(a.value / b.value, a.value, b.value)
             return Quantity(v, a.dimension.adding(b.dimension, times: -1), shown: b.isPlain ? a.shown : nil,
-                            doubt: isSame ? 0 : (a.doubt + Swift.abs(v) * b.doubt) / (Swift.abs(b.value) - b.doubt) + Node.rounding(v, a.value, b.value))
+                            doubt: l == r ? 0 : (a.doubt + Swift.abs(v) * b.doubt) / (Swift.abs(b.value) - b.doubt) + Node.rounding(v, a.value, b.value))
         case .power(let l, let r):
             let a = try l.value(env, degrees), b = try r.value(env, degrees)
             guard b.isPlain else { throw MathError.unitInPower }
@@ -157,6 +153,7 @@ indirect enum Node: Sendable {
             guard a.dimension.matches(u.dimension) else { throw MathError.unitsDiffer }
             a.shown = u
             return a
+        case .call(.round, .number(let v)): return Quantity(v.rounded())
         case .call(let f, let n):
             return try Node.call(f, n.value(env, degrees), degrees)
         }
@@ -204,9 +201,14 @@ indirect enum Node: Sendable {
             let r = work(v), slope = f == .tan ? 1 + r * r : 1, doubt = 2 * far * slope + Swift.abs(r) * 2 * NumberText.step
             guard r.isFinite else { throw MathError.noAnswer }
             // sin(pi) is 0. The tiny value left over comes from rounding pi.
-            if Swift.abs(v) > 1, Swift.abs(r) <= doubt { if doubt < 1e-10 { return Quantity(0) }; throw MathError.notExact }
+            if Swift.abs(v) > 1, Swift.abs(r) <= doubt { return Quantity(0, doubt: doubt) }
             return Quantity(r, doubt: doubt)
         default: break
+        }
+        // The angle between two parallel lines: 0.9999999999999999 is 1 here.
+        if f == .acos || f == .asin, Swift.abs(Swift.abs(v) - 1) <= d {
+            let r = work(v < 0 ? -1 : 1)
+            return Quantity(r, doubt: Swift.abs(r) * NumberText.step)
         }
         var r = work(v)
         if f == .exp { r = try small(r, 1, 1) }

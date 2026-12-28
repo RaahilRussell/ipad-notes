@@ -40,7 +40,7 @@ extension Disk {
     func setAside(_ data: Data, from path: String) throws {
         guard !data.isEmpty else { return }
         let copy = path.replacingOccurrences(of: ".json", with: ".damaged-\(SHA256.text(data).prefix(8)).json")
-        if try readIfPresent(copy) == nil { try writeChecked(data, to: copy) }
+        if try readIfPresent(copy) != data { try swapIn(data, at: copy) }
     }
     /// Swaps in new contents. A stop at any moment leaves the old file or the new one.
     func swapIn(_ data: Data, at path: String) throws {
