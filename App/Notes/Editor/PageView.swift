@@ -28,6 +28,7 @@ struct PageView: UIViewRepresentable {
         private var view: PageView?
         /// The page and ink the canvas holds now. Changes are always saved to this page.
         private var shown: PageID?, shownInk: InkID?, last = PKDrawing()
+        private var solved: (page: Page, degrees: Bool, results: [ItemID: LineResult])?
         private var isSetting = false, changed = false, commitWaiting = false, penDown = false
         private var tool: ToolState?, dark = false
         private var track: [Point] = [], hold: Timer?
@@ -46,6 +47,11 @@ struct PageView: UIViewRepresentable {
                 guard let self, let v = self.view, let p = self.shown else { return }
                 v.session.change { $0.edit(p, group: group, body) }
                 self.showItems()
+            }
+            c.pictures.load = { [weak self] file, done in
+                guard let v = self?.view else { return }
+                if let i = v.app.pictures.ready(file) { return done(i) }
+                Task { done(await v.app.pictures.image(file, in: v.session)) }
             }
             c.items.endGroup = { [weak self] in self?.view?.session.change { $0.endGroup() } }
 
@@ -122,6 +128,7 @@ struct PageView: UIViewRepresentable {
             shownInk = nil
             changed = false
             c.paper.setPDF(nil, neighbors: [])
+            c.pictures.show([])
             c.items.show(Page(), results: [:], dark: dark)
         }
         private func turn(_ c: PageCanvas, animated: Bool) {
@@ -169,7 +176,12 @@ struct PageView: UIViewRepresentable {
         }
         private func showItems() {
             guard let v = view, let p = shown, let page = v.session.editor.page(p) else { return }
-            canvas?.items.show(page, results: page.solved(degrees: v.tools.degrees), dark: dark)
+            canvas?.pictures.show(page.items)
+            // Most changes are ink, and then the answers are the same as before.
+            if solved?.page.items != page.items || solved?.page.id != page.id || solved?.degrees != v.tools.degrees {
+                solved = (page, v.tools.degrees, page.solved(degrees: v.tools.degrees))
+            }
+            canvas?.items.show(page, results: solved!.results, dark: dark)
         }
 
         // MARK: Ink
@@ -290,7 +302,7 @@ struct PageView: UIViewRepresentable {
                     if c.items.isEditing { c.items.finishEditing() }
                     else if CGRect(origin: .zero, size: c.pageSize.cg).contains(p) { c.items.add(math: math, at: p) }
                 }
-            case .lasso:
+            case .lasso, .image:
                 c.items.select(hit?.id)
                 if hit != nil { c.items.showMenu() }
             default: break
@@ -301,7 +313,13 @@ struct PageView: UIViewRepresentable {
             if g.numberOfTouchesRequired == 2 { s.undo() } else { s.redo() }
         }
         @objc private func swiped(_ g: UISwipeGestureRecognizer) {
-            guard let s = view?.session, let next = s.neighbor(g.direction == .left ? 1 : -1) else { return }
+            guard let v = view else { return }
+            let s = v.session
+            guard let next = s.neighbor(g.direction == .left ? 1 : -1) else {
+                // Past the last page: a new one, unless the last is still empty.
+                if g.direction == .left, canEdit, let page = v.page, !page.items.isEmpty || page.background != nil || s.drawing(page.id) != nil { v.app.addPage(to: s, at: s.editor.order.count) }
+                return
+            }
             Task { await s.show(next) }
         }
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {

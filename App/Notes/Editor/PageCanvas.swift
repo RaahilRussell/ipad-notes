@@ -5,7 +5,7 @@ import UIKit
 /// The writing surface. The drawing is always in page units, and zoom scales it to the screen.
 /// Turning the iPad therefore never changes the ink. The layering follows OpenLeaf's canvas (GPL-3.0).
 final class PageCanvas: PKCanvasView {
-    let paper = PaperView(), items = ItemsView()
+    let paper = PaperView(), pictures = PicturesView(), items = ItemsView()
     var pageSize = PageSize.letter { didSet { if pageSize != oldValue { fitted = .zero; setNeedsLayout() } } }
     /// Room kept clear for the floating tool menu.
     var topRoom: CGFloat = 64 {
@@ -29,6 +29,8 @@ final class PageCanvas: PKCanvasView {
         alwaysBounceVertical = true
         bouncesZoom = true
         addSubview(paper)
+        addSubview(pictures)
+        pictures.isUserInteractionEnabled = false
         addSubview(items)
         items.layer.zPosition = 1
         // A drag on the chosen item moves it, and does not draw or scroll.
@@ -40,6 +42,12 @@ final class PageCanvas: PKCanvasView {
     /// The document has one undo list for everything, so PencilKit must not keep another.
     override var undoManager: UndoManager? { nil }
     override var editingInteractionConfiguration: UIEditingInteractionConfiguration { .none }
+
+    /// PencilKit describes only the ink, so VoiceOver would never find typed text and math.
+    override var accessibilityElements: [Any]? {
+        get { (super.accessibilityElements ?? []) + pictures.subviews + items.spoken }
+        set { super.accessibilityElements = newValue }
+    }
 
     /// How big the page looks: 1 means it fills the width.
     var relativeZoom: CGFloat { zoomScale / fit }
@@ -77,10 +85,10 @@ final class PageCanvas: PKCanvasView {
 
     private func place() {
         let z = zoomScale, page = pageSize.cg
-        if subviews.first !== paper { sendSubviewToBack(paper) }
+        if subviews.first !== paper || subviews[1] !== pictures { sendSubviewToBack(pictures); sendSubviewToBack(paper) }
         guard z != placed else { return }
         placed = z
-        for v in [paper, items] as [UIView] {
+        for v in [paper, pictures, items] as [UIView] {
             v.transform = .identity
             v.bounds = CGRect(origin: .zero, size: page)
             v.center = CGPoint(x: page.width * z / 2, y: page.height * z / 2)
@@ -105,6 +113,8 @@ final class PageCanvas: PKCanvasView {
                                 y: min(max(y, -contentInset.top), max(-contentInset.top, contentSize.height + contentInset.bottom - bounds.height)))
         zoomEnded()
     }
+    /// The middle of what is on screen, in page units.
+    var middle: CGPoint { CGPoint(x: (contentOffset.x + bounds.width / 2) / zoomScale, y: (contentOffset.y + bounds.height / 2) / zoomScale) }
     func showTop() { contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top) }
 
     /// Page units for a touch in this view.

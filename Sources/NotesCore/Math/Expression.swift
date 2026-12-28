@@ -1,7 +1,7 @@
 import Foundation
 
 public enum MathError: Error, Hashable, Sendable {
-    case unknownName(String), unreadable(String), reserved(String)
+    case unknownName(String), unreadable(String), reserved(String), unitOrName(String)
     case incomplete, extra, bracket, tooDeep
     case unitsDiffer, unitInPower, needsPlainNumber(String), whichUnit, addBrackets(String)
     case divideByZero, noRealRoot, badFactorial, noAnswer
@@ -11,6 +11,7 @@ public enum MathError: Error, Hashable, Sendable {
         case .unknownName(let n): "\(n) has no value yet"
         case .unreadable(let c): "I can't read “\(c)”"
         case .reserved(let n): "\(n) already has a meaning"
+        case .unitOrName(let n): "\(n) is also a unit. Write × \(n), or a space for the unit"
         case .incomplete: "Something is missing"
         case .extra: "Something is extra"
         case .bracket: "A bracket is not closed"
@@ -67,7 +68,28 @@ indirect enum Node: Sendable {
     case factorial(Node), percent(Node), withUnit(Node, UnitName), convert(Node, UnitName)
     case call(MathFunction, Node)
 
+    /// Every step is checked, so that a value too big to hold cannot turn into an ordinary answer further on.
     func value(_ env: [String: Quantity], _ degrees: Bool) throws -> Quantity {
+        let q = try work(env, degrees)
+        guard q.value.isFinite else { throw MathError.noAnswer }
+        return q
+    }
+
+    /// Adds, treating what is only rounding as zero: 0.1 + 0.2 − 0.3 is 0, not 5.6e−17.
+    private static func sum(_ a: Double, _ b: Double) throws -> Double {
+        let r = a + b, size = max(Swift.abs(a), Swift.abs(b))
+        guard Swift.abs(r) <= size * 1e-15 else { return r }
+        // Past this size whole numbers are rounded too, so the difference is not known.
+        guard size < 9_007_199_254_740_992 else { throw MathError.noAnswer }
+        return 0
+    }
+    /// A product or quotient too small to hold is not zero.
+    private static func small(_ r: Double, _ a: Double, _ b: Double) throws -> Double {
+        if r == 0, a != 0, b != 0 { throw MathError.noAnswer }
+        return r
+    }
+
+    private func work(_ env: [String: Quantity], _ degrees: Bool) throws -> Quantity {
         switch self {
         case .number(let v): return Quantity(v)
         case .unit(let u): return Quantity(u.size, u.dimension, shown: u)
@@ -84,21 +106,21 @@ indirect enum Node: Sendable {
             guard a.dimension.matches(b.dimension) else { throw MathError.unitsDiffer }
             var minus = false
             if case .subtract = self { minus = true }
-            return Quantity(minus ? a.value - b.value : a.value + b.value, a.dimension, shown: a.shown ?? b.shown)
+            return Quantity(try Node.sum(a.value, minus ? -b.value : b.value), a.dimension, shown: a.shown ?? b.shown)
         case .multiply(let l, let r):
             let a = try l.value(env, degrees), b = try r.value(env, degrees)
-            return Quantity(a.value * b.value, a.dimension.adding(b.dimension, times: 1),
+            return Quantity(try Node.small(a.value * b.value, a.value, b.value), a.dimension.adding(b.dimension, times: 1),
                             shown: b.isPlain ? a.shown : a.isPlain ? b.shown : nil)
         case .divide(let l, let r):
             let a = try l.value(env, degrees), b = try r.value(env, degrees)
             guard b.value != 0 else { throw MathError.divideByZero }
-            return Quantity(a.value / b.value, a.dimension.adding(b.dimension, times: -1),
+            return Quantity(try Node.small(a.value / b.value, a.value, b.value), a.dimension.adding(b.dimension, times: -1),
                             shown: b.isPlain ? a.shown : nil)
         case .power(let l, let r):
             let a = try l.value(env, degrees), b = try r.value(env, degrees)
             guard b.isPlain else { throw MathError.unitInPower }
             if a.value == 0, b.value < 0 { throw MathError.divideByZero }
-            return Quantity(pow(a.value, b.value), a.dimension.scaled(b.value))
+            return Quantity(try Node.small(pow(a.value, b.value), a.value, 1), a.dimension.scaled(b.value))
         case .factorial(let n):
             let a = try n.value(env, degrees)
             guard a.isPlain, a.value >= 0, a.value <= 170, a.value == a.value.rounded() else { throw MathError.badFactorial }
@@ -123,6 +145,8 @@ indirect enum Node: Sendable {
 
     private static func call(_ f: MathFunction, _ a: Quantity, _ degrees: Bool) throws -> Quantity {
         let v = a.value, turn = degrees ? Double.pi / 180 : 1
+        // sin(pi) is 0. The tiny value left over comes from rounding pi.
+        func clean(_ r: Double) -> Double { Swift.abs(v * turn) > 1 && Swift.abs(r) <= 1e-15 * Swift.abs(v * turn) ? 0 : r }
         switch f {
         case .abs: return Quantity(Swift.abs(v), a.dimension, shown: a.shown)
         case .round:
@@ -136,15 +160,15 @@ indirect enum Node: Sendable {
         guard a.isPlain else { throw MathError.needsPlainNumber(f.rawValue) }
         let r: Double
         switch f {
-        case .sin: r = Foundation.sin(v * turn)
-        case .cos: r = Foundation.cos(v * turn)
-        case .tan: r = Swift.abs(Foundation.cos(v * turn)) < 1e-12 ? .nan : Foundation.tan(v * turn)
+        case .sin: r = clean(Foundation.sin(v * turn))
+        case .cos: r = clean(Foundation.cos(v * turn))
+        case .tan: r = Swift.abs(Foundation.cos(v * turn)) < 1e-12 ? .nan : clean(Foundation.tan(v * turn))
         case .asin: r = Foundation.asin(v) / turn
         case .acos: r = Foundation.acos(v) / turn
         case .atan: r = Foundation.atan(v) / turn
         case .ln: r = Foundation.log(v)
         case .log: r = Foundation.log10(v)
-        case .exp: r = Foundation.exp(v)
+        case .exp: r = try small(Foundation.exp(v), 1, 1)
         case .abs, .round, .sqrt: r = v
         }
         guard r.isFinite else { throw MathError.noAnswer }
@@ -179,11 +203,12 @@ enum Tokenizer {
             if c.isWhitespace { i += 1; continue }
 
             if digit(i) || (c == "." && digit(i + 1)) {
-                var text = ""
+                var text = "", group = 0
                 while digit(i) {
-                    text.append(s[i]); i += 1
-                    // 1,200 is one number.
-                    if i < s.count, s[i] == ",", digit(i + 1), digit(i + 2), digit(i + 3), !digit(i + 4) { i += 1 }
+                    text.append(s[i]); i += 1; group += 1
+                    // 1,200 is one number. 0,125 and 1200,300 are not written this way, so the comma is refused.
+                    if i < s.count, s[i] == ",", text.first != "0", text.count == group ? group <= 3 : group == 3,
+                       digit(i + 1), digit(i + 2), digit(i + 3), !digit(i + 4) { i += 1; group = 0 }
                 }
                 if i < s.count, s[i] == "." {
                     text.append("."); i += 1
@@ -216,6 +241,20 @@ enum Tokenizer {
             if isLetter(c) {
                 var word = ""
                 while i < s.count, isLetter(s[i]) { word.append(s[i]); i += 1 }
+                let start = i - word.count, spaced = start > 0 && s[start - 1].isWhitespace
+                // v2 is a name of its own, never v times 2.
+                if digit(i), MathFunction(rawValue: word) == nil {
+                    var full = word
+                    while digit(i) { full.append(s[i]); i += 1 }
+                    guard known.contains(full) else { throw MathError.unknownName(full) }
+                    // 5 m2 may be meant as square metres.
+                    if case .number? = out.last, UnitName(rawValue: word) != nil { throw MathError.unitOrName(full) }
+                    out.append(.name(full))
+                    continue
+                }
+                if let u = UnitName(rawValue: word), known.contains(word), let meant = try unitMeant(u, after: out, spaced: spaced, before: s[i...].first { !$0.isWhitespace }) { out.append(meant); continue }
+                // The second unit in 5 kg*m.
+                if let u = UnitName(rawValue: word), !spaced, !known.contains(word), out.last == .times, endsInUnit(out.dropLast()) { out.append(.unit(u)); continue }
                 out += try read(word: word, after: out.last, known: known)
                 continue
             }
@@ -225,6 +264,36 @@ enum Tokenizer {
             i += 1
         }
         return out
+    }
+
+    /// For a name such as m that the person has set and that is also a unit. Nil means their value.
+    /// "9.8 m/s" is the unit, "3 × m" is their m, and "3m" could be either, so it is refused.
+    private static func unitMeant(_ u: UnitName, after out: [Token], spaced: Bool, before next: Character?) throws -> Token? {
+        switch out.last {
+        case .to: return .unit(u)
+        case .number:
+            // x² m: the number is a power, so a unit cannot follow it.
+            if out.count > 1, out[out.count - 2] == .power { if spaced { throw MathError.unitOrName(u.rawValue) }; return nil }
+            if spaced, next.map({ isLetter($0) || $0 == "(" }) != true { return .unit(u) }
+            throw MathError.unitOrName(u.rawValue)
+        case .over: return !spaced && endsInUnit(out.dropLast()) ? .unit(u) : nil
+        case .times:
+            if !spaced, endsInUnit(out.dropLast()) { throw MathError.unitOrName(u.rawValue) }
+            return nil
+        default: return nil
+        }
+    }
+    /// True after "9.8 m" and after "9.8 m^2".
+    private static func endsInUnit(_ out: ArraySlice<Token>) -> Bool {
+        var t = out
+        if case .number? = t.last {
+            t.removeLast()
+            if t.last == .minus { t.removeLast() }
+            guard t.last == .power else { return false }
+            t.removeLast()
+        }
+        if case .unit? = t.last { return true }
+        return false
     }
 
     private static func read(word: String, after last: Token?, known: Set<String>) throws -> [Token] {
@@ -251,6 +320,8 @@ enum Tokenizer {
 struct Parser {
     private let tokens: [Token]
     private var i = 0, depth = 0
+    /// Reading an exponent. A unit after it belongs to the whole power: 10^8 m is 10^8 metres.
+    private var inPower = false
     var names: Set<String> = []
 
     init(tokens: [Token]) { self.tokens = tokens }
@@ -290,7 +361,14 @@ struct Parser {
             else if take(.over) { a = .divide(a, try signed()) }
             else {
                 switch next {
-                case .number, .name, .function, .root, .open: a = .multiply(a, try signed())
+                case .number:
+                    // 3 1/2, 10 000 and 5 ft 6 in are not products. 3²4² is.
+                    switch tokens[i - 1] {
+                    case .unit, .percent: throw MathError.extra
+                    case .number where i < 2 || tokens[i - 2] != .power: throw MathError.extra
+                    default: a = .multiply(a, try signed())
+                    }
+                case .name, .function, .root, .open: a = .multiply(a, try signed())
                 default: return a
                 }
             }
@@ -308,7 +386,21 @@ struct Parser {
 
     private mutating func raised() throws -> Node {
         let a = try finished()
-        return take(.power) ? .power(a, try signed()) : a
+        guard take(.power) else { return a }
+        var b = Node.power(a, try exponent())
+        while !inPower, case .unit(let u)? = next { b = try with(u, b) }
+        return b
+    }
+    private mutating func exponent() throws -> Node {
+        let before = inPower
+        inPower = true
+        defer { inPower = before }
+        return try signed()
+    }
+    /// 5 m^2 is five square metres: the power belongs to the unit.
+    private mutating func with(_ u: UnitName, _ a: Node) throws -> Node {
+        i += 1
+        return take(.power) ? .multiply(a, .power(.unit(u), try exponent())) : .withUnit(a, u)
     }
 
     private mutating func finished() throws -> Node {
@@ -316,7 +408,7 @@ struct Parser {
         while true {
             if take(.factorial) { a = .factorial(a) }
             else if take(.percent) { a = .percent(a) }
-            else if case .unit(let u)? = next { i += 1; a = .withUnit(a, u) }
+            else if !inPower, case .unit(let u)? = next { a = try with(u, a) }
             else { return a }
         }
     }
@@ -334,6 +426,9 @@ struct Parser {
             names.insert(n)
             return .name(n)
         case .open:
+            let before = inPower
+            inPower = false
+            defer { inPower = before }
             let a = try sum()
             guard take(.close) else { throw MathError.bracket }
             return a

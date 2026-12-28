@@ -11,6 +11,8 @@ struct EditorScreen: View {
     @State private var showsSettings = false
     @State private var asksName = false
     @State private var name = ""
+    @State private var asksPage = false
+    @State private var number = ""
 
     var body: some View {
         GeometryReader { g in
@@ -22,6 +24,16 @@ struct EditorScreen: View {
             TextField("Name", text: $name)
             Button("Cancel", role: .cancel) {}
             Button("Done") { let n = name.trimmingCharacters(in: .whitespaces); if !n.isEmpty { session.change { $0.rename(n) } } }
+        }
+        .alert("Go to Page", isPresented: $asksPage) {
+            TextField("1 to \(session.editor.order.count)", text: $number).keyboardType(.numberPad)
+            Button("Cancel", role: .cancel) {}
+            Button("Go") {
+                guard let n = Int(number) else { return }
+                app.canvas.canvas?.finishEditing()
+                let p = session.editor.order[min(max(n, 1), session.editor.order.count) - 1]
+                Task { await session.show(p) }
+            }
         }
         .background { shortcuts }
         .task { await session.show(session.current) }
@@ -43,7 +55,7 @@ struct EditorScreen: View {
             .padding(.horizontal, BarLayout.margin)
             .frame(height: 48)
             .background(Theme.bar)
-            page(topRoom: app.tools.draws && !app.isReading ? 72 : 20)
+            page(topRoom: app.isReading ? 20 : 72)      // the same for every tool, so the page never jumps
         }
         .background(Theme.strip.ignoresSafeArea(edges: .top))
     }
@@ -164,7 +176,9 @@ struct EditorScreen: View {
         HStack(spacing: 0) {
             SaveLabel(state: session.saveState).padding(.leading, 12)
             IconButton(name: "Previous Page", symbol: "chevron.left", tint: Theme.text) { turn(-1) }.disabled(session.neighbor(-1) == nil)
-            Text("\(session.pageNumber) of \(session.editor.order.count)").font(.footnote.monospacedDigit()).foregroundStyle(Theme.text)
+            Button { number = ""; asksPage = true } label: {
+                Text("\(session.pageNumber) of \(session.editor.order.count)").font(.footnote.monospacedDigit()).foregroundStyle(Theme.text).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityHint("Goes to a page number")
             IconButton(name: "Next Page", symbol: "chevron.right", tint: Theme.text) { turn(1) }.disabled(session.neighbor(1) == nil)
         }.card()
     }
@@ -175,12 +189,7 @@ struct EditorScreen: View {
     }
     private func showCurrent() { Task { await session.show(session.current) } }
     private func addPage(at i: Int) {
-        app.canvas.canvas?.finishEditing()
-        let now = session.editor.page(session.current)
-        // The same paper as this page. After a PDF page, a blank one of the same size.
-        let new = Page(size: now?.size ?? .letter, paper: now?.paper ?? Paper())
-        session.change { $0.insert([new], at: i) }
-        Task { await session.show(new.id) }
+        app.addPage(to: session, at: i)
     }
     private func share(_ pages: [PageID]) {
         Task {
@@ -307,7 +316,7 @@ struct ToolMenu: View {
             }.card()
             if app.tools.tool == .writing {
                 ScrollView(.horizontal, showsIndicators: false) { writing }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: 760).card()
-            } else if app.tools.tool == .eraser { eraser.card() }
+            } else if app.tools.tool == .eraser { eraser.card() } else if app.tools.tool == .image { PictureMenu(session: session).card() }
         }
         .frame(height: 48).padding(.horizontal, 12)
     }
@@ -322,14 +331,14 @@ struct ToolMenu: View {
             ForEach(s.widths.indices, id: \.self) { i in
                 Button { app.tools.style.pickWidth(i) } label: {
                     Capsule().fill(Theme.text).frame(width: 18, height: [2, 4, 7][min(i, 2)])
-                        .frame(width: 34, height: 34).background(i == s.widthIndex ? Theme.tile.opacity(0.6) : .clear, in: RoundedRectangle(cornerRadius: 8)).frame(width: 40, height: 44)
+                        .frame(width: 34, height: 34).background(i == s.widthIndex ? Theme.tile.opacity(0.6) : .clear, in: RoundedRectangle(cornerRadius: 8)).frame(width: 40, height: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel(["Thin", "Medium", "Thick"][min(i, 2)]).accessibilityAddTraits(i == s.widthIndex ? .isSelected : [])
             }
             line
             ForEach(s.colors.indices, id: \.self) { i in
                 Button { app.tools.style.pickColor(i) } label: {
                     Circle().fill(s.colors[i].color).frame(width: 22, height: 22).overlay { Circle().stroke(Theme.small.opacity(0.4), lineWidth: 0.5) }
-                        .padding(3).overlay { Circle().stroke(i == s.colorIndex ? Theme.accent : .clear, lineWidth: 2) }.frame(width: 38, height: 44)
+                        .padding(3).overlay { Circle().stroke(i == s.colorIndex ? Theme.accent : .clear, lineWidth: 2) }.frame(width: 38, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).accessibilityLabel("Color \(i + 1)").accessibilityAddTraits(i == s.colorIndex ? .isSelected : [])
                 .contextMenu { if s.colors.count > 1 { Button("Remove Color", role: .destructive) { app.tools.style.removeColor(i) } } }
@@ -456,7 +465,7 @@ struct FindPanel: View {
     @State private var query = ""
     var body: some View {
         VStack(spacing: 0) {
-            TextField("Search typed text, math and PDFs", text: $query).textFieldStyle(.roundedBorder).padding(14)
+            TextField("Search notes, handwriting and PDFs", text: $query).textFieldStyle(.roundedBorder).padding(14)
             SearchResults(query: query, first: app.model.current, done: done)
         }.background(Theme.panel)
     }
@@ -472,7 +481,7 @@ struct SearchResults: View {
         if query.trimmingCharacters(in: .whitespaces).isEmpty {
             Spacer()
         } else if sorted.isEmpty {
-            Text("Nothing found. Handwriting is not searched yet.").font(.callout).foregroundStyle(Theme.small).padding().frame(maxHeight: .infinity, alignment: .top)
+            Text("Nothing found. New writing can be searched a few seconds after you stop.").font(.callout).foregroundStyle(Theme.small).padding().frame(maxHeight: .infinity, alignment: .top)
         } else {
             List(sorted, id: \.self) { h in
                 Button {

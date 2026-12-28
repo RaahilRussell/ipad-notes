@@ -68,8 +68,10 @@ public enum NotebookMath {
             }
             let name = line[..<equals].trimmingCharacters(in: .whitespaces)
             let source = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)
-            guard !name.isEmpty, name.allSatisfy({ $0.isASCII && $0.isLetter }) else { return .text }
-            if name == "to" || MathFunction(rawValue: name) != nil || Expression.constants[name] != nil {
+            // Letters, then maybe a number, as in v2.
+            let letters = String(name.prefix { $0.isASCII && $0.isLetter })
+            guard !letters.isEmpty, name.dropFirst(letters.count).allSatisfy({ $0.isASCII && $0.isNumber }) else { return .text }
+            if letters == "to" || MathFunction(rawValue: letters) != nil || Expression.constants[letters] != nil {
                 throw MathError.reserved(name)
             }
             // If this line fails, an older value must not be used below it.

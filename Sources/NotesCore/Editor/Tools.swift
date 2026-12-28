@@ -16,7 +16,7 @@ public enum Tool: String, Codable, Sendable, CaseIterable {
         }
     }
     /// What the app can do today. Unfinished tools stay out of the bar.
-    public static let finished: [Tool] = [.lasso, .writing, .eraser, .text, .math]
+    public static let finished: [Tool] = [.lasso, .writing, .eraser, .text, .math, .image]
 }
 public enum WritingKind: String, Codable, Sendable, CaseIterable { case pen, pencil, highlighter }
 public enum PenType: String, Codable, Sendable, CaseIterable { case ball, fountain, brush, crayon, monoline }

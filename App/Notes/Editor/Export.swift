@@ -7,11 +7,15 @@ import UIKit
 /// Everything needed to draw a page away from the screen.
 struct PagePicture: @unchecked Sendable {
     var page: Page, drawing: PKDrawing?, pdf: PDFPage?, dark = false
+    var pictures: [FileID: UIImage] = [:]
 
     func draw(in ctx: CGContext, inkScale: CGFloat) {
         let area = CGRect(origin: .zero, size: page.size.cg)
         PaperDrawing.draw(page.paper, size: page.size, dark: dark, isPDF: page.background != nil, in: ctx)
         if let pdf { PDFRender.draw(pdf, in: area, ctx) }
+        UIGraphicsPushContext(ctx)
+        for case .image(let p) in page.items { pictures[p.file]?.draw(in: p.frame.cg) }
+        UIGraphicsPopContext()
         if let drawing {
             UITraitCollection(userInterfaceStyle: dark ? .dark : .light).performAsCurrent {
                 let image = drawing.image(from: area, scale: inkScale)
@@ -39,7 +43,8 @@ extension AppState {
     /// A page from memory, or from disk if it is not loaded. Nil if it cannot be read.
     func picture(_ p: PageID, in s: Session, dark: Bool = false) async -> PagePicture? {
         if let page = s.editor.page(p) {
-            return PagePicture(page: page, drawing: s.drawing(p), pdf: pdfs.page(page.background, in: s), dark: page.isDark(app: dark), degrees: tools.degrees)
+            let ink = s.drawing(p)      // now, before anything waits
+            return PagePicture(page: page, drawing: ink, pdf: pdfs.page(page.background, in: s), dark: page.isDark(app: dark), pictures: await pictures(of: page, in: s), degrees: tools.degrees)
         }
         guard let ref = s.editor.ref(p) else { return nil }
         let store = s.store
@@ -51,9 +56,15 @@ extension AppState {
                 d = try? PKDrawing(data: data)
                 if d == nil { return nil }
             }
-            return PagePicture(page: c.page, drawing: d, pdf: pdfs.page(c.page.background, in: s), dark: c.page.isDark(app: dark), degrees: tools.degrees)
+            return PagePicture(page: c.page, drawing: d, pdf: pdfs.page(c.page.background, in: s), dark: c.page.isDark(app: dark), pictures: await pictures(of: c.page, in: s), degrees: tools.degrees)
         case .damaged, .unreadable: return nil
         }
+    }
+
+    private func pictures(of page: Page, in s: Session) async -> [FileID: UIImage] {
+        var out: [FileID: UIImage] = [:]
+        for case .image(let p) in page.items where out[p.file] == nil { out[p.file] = await pictures.image(p.file, in: s) }
+        return out
     }
 
     /// Makes a PDF of some pages. Says so if any page could not be included.

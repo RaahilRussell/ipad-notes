@@ -4,8 +4,6 @@ public enum BackupError: Error, Hashable, Sendable {
     /// Something could not be read. The backup stopped, and older backups were not touched.
     case unreadable(String)
     case failed(String)
-    /// Files in the backup are missing or damaged.
-    case damaged([String])
 }
 
 /// One finished backup: which files, and the checksum of each. Contents are shared between backups.
@@ -48,11 +46,11 @@ public struct BackupEngine: Sendable {
                 new.titles[id] = opened.manifest.title
                 if opened.source != .current { new.problems.append(store.manifestPath) }
                 // The list is taken once. Page files never change after that, so writing can go on.
-                lists.append((store.manifestPath, try Coding.encode(opened.manifest)))
+                lists.append((store.manifestPath, try Coding.file(opened.manifest)))
                 var needed = Set(store.files(of: opened.manifest))
                 for v in try store.versions() {
                     guard let m = try store.version(v) else { new.problems.append("\(store.folder)/history/\(v).json"); continue }
-                    lists.append(("\(store.folder)/history/\(v).json", try Coding.encode(m)))
+                    lists.append(("\(store.folder)/history/\(v).json", try Coding.file(m)))
                     needed.formUnion(store.files(of: m))
                 }
                 for f in needed.sorted() {
@@ -65,7 +63,7 @@ public struct BackupEngine: Sendable {
 
             var stamp = Int(now.timeIntervalSince1970)
             while old.all.contains(stamp) { stamp += 1 }
-            try target.swapIn(try Coding.encode(new), at: path(stamp))
+            try target.swapIn(try Coding.file(new), at: path(stamp))
             // Old backups go only after a new one that has everything.
             if new.problems.isEmpty { try prune() }
             return new
@@ -130,6 +128,8 @@ public struct BackupEngine: Sendable {
 
     public struct Restored: Hashable, Sendable {
         public var added: Set<DocumentID> = [], alreadyHere: Set<DocumentID> = []
+        /// Damaged files. Their documents were not added.
+        public var damaged: [String] = []
         /// Folders and stars, to add with `Library.addMissing`.
         public var library = Library()
     }
@@ -139,6 +139,7 @@ public struct BackupEngine: Sendable {
     public func restore(_ s: Snapshot, only: Set<DocumentID>? = nil) throws -> Restored {
         do {
             var out = Restored()
+            let every = try snapshots().good
             if let f = s.files[LibraryStore.main], let d = try contents(f), let l = try? Coding.decode(Library.self, d) { out.library = l }
             let here = Set(try source.listIfPresent("Documents").compactMap { DocumentID($0) })
             for id in s.titles.keys.sorted(by: { $0.description < $1.description }) where only?.contains(id) ?? true {
@@ -153,7 +154,15 @@ public struct BackupEngine: Sendable {
                 }
                 guard bad.isEmpty else {
                     try source.remove(waiting)
-                    throw BackupError.damaged(bad.sorted())
+                    out.damaged += bad.sorted()
+                    continue
+                }
+                // New saves must not reuse a file name that any backup already holds with other contents.
+                let list = "\(waiting)/manifest.json"
+                if var m = try source.readIfPresent(list).flatMap({ try? Coding.decode(Manifest.self, $0) }) {
+                    let used = every.flatMap(\.files.keys).filter { $0.hasPrefix(folder + "pages/") }
+                        .compactMap { $0.split(separator: "/").last?.split(separator: ".").first.flatMap { Int($0) } }.max() ?? 0
+                    if used > m.revision { m.revision = used; try source.writeChecked(try Coding.file(m), to: list) }
                 }
                 try source.move(waiting, to: String(folder.dropLast()))
                 out.added.insert(id)

@@ -105,7 +105,15 @@ enum Coding {
         e.nonConformingFloatEncodingStrategy = .convertToString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
         return try e.encode(value)
     }
+    /// For a file: with its checksum in front, so a changed letter or number is noticed.
+    static func file<T: Encodable>(_ value: T) throws -> Data { Sealed.close(try encode(value)) }
+    /// Reads both kinds. Files from before checksums have none.
     static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
+        var data = data
+        if Sealed.isSealed(data) {
+            guard let whole = Sealed.open(data) else { throw DiskError.failed("damaged") }
+            data = whole
+        }
         let d = JSONDecoder()
         d.dateDecodingStrategy = .secondsSince1970
         d.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")

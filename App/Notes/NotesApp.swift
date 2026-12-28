@@ -16,6 +16,7 @@ struct NotesApp: App {
                 .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
                 .tint(Theme.accent)
                 .task { await app.start() }
+                .onOpenURL { u in Task { await app.openFromOutside(u) } }
         }
         .onChange(of: phase) { _, new in if new != .active { app.saveBeforeLeaving() } }
     }
@@ -26,24 +27,36 @@ struct NotesApp: App {
 final class AppState {
     let model: Model
     let pdfs: PDFStore
+    let pictures: PictureStore
     let thumbnails = Thumbnails()
     let backup = BackupFolder()
     let canvas = CanvasLink()
     var tools: ToolState { didSet { if tools != oldValue { store(tools) } } }
     var isReading = false
+    private let isTest: Bool
 
     init() {
-        let root = URL.applicationSupportDirectory.appendingPathComponent("Library", isDirectory: true)
+        // Tests use a library of their own, so they never touch real notes.
+        let test = ProcessInfo.processInfo.environment["NOTES_TEST_LIBRARY"]
+        let root = URL.applicationSupportDirectory.appendingPathComponent(test.map { "Tests/\($0)" } ?? "Library", isDirectory: true)
         // On this iPad's own storage, a folder that is not there means a first launch.
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         pdfs = PDFStore(root: root)
+        pictures = PictureStore(root: root)
         let reader = PDFTextReader(root: root)
-        model = Model(disk: FolderDisk(root: root), codec: .pencilKit, pdfText: { reader.text(path: $0, page: $1) })
-        tools = UserDefaults.standard.data(forKey: "tools").flatMap { try? JSONDecoder().decode(ToolState.self, from: $0) } ?? ToolState()
+        model = Model(disk: FolderDisk(root: root), codec: .pencilKit, pdfText: { reader.text(path: $0, page: $1) }, inkText: { HandwritingReader.text($0, $1) })
+isTest = test != nil
+        if test != nil {
+            // The simulator has no Pencil. Tests start from the same settings every time and do not keep them.
+            tools = ToolState()
+            tools.fingerDraws = ProcessInfo.processInfo.environment["NOTES_TEST_PENCIL"] != "1"
+            return
+        }
+                tools = UserDefaults.standard.data(forKey: "tools").flatMap { try? JSONDecoder().decode(ToolState.self, from: $0) } ?? ToolState()
     }
 
     private func store(_ t: ToolState) {
-        if let d = try? JSONEncoder().encode(t) { UserDefaults.standard.set(d, forKey: "tools") }
+        if !isTest, let d = try? JSONEncoder().encode(t) { UserDefaults.standard.set(d, forKey: "tools") }
     }
 
     func start() async {
@@ -77,6 +90,25 @@ final class AppState {
     func quickNote(in folder: FolderID?) async {
         let name = "Note " + Date().formatted(.dateTime.month(.abbreviated).day())
         await model.create(title: name, folder: folder, quick: true)
+    }
+
+    /// A PDF sent from Files or another app. The system gives us our own copy.
+    func openFromOutside(_ url: URL) async {
+        guard url.isFileURL else { return }
+        for _ in 0..<100 where !model.isReady { try? await Task.sleep(for: .seconds(0.1)) }
+        guard model.isReady else { return }
+        canvas.canvas?.finishEditing()
+        await importPDF(url, into: nil)
+        if url.path.contains("/Inbox/") { try? FileManager.default.removeItem(at: url) }
+    }
+
+    /// A page with the same paper as the one on screen. After a PDF page, a blank one of the same size.
+    func addPage(to s: Session, at i: Int) {
+        guard !s.isReadOnly else { return }
+        canvas.canvas?.finishEditing()
+        let now = s.editor.page(s.current), new = Page(size: now?.size ?? .letter, paper: now?.paper ?? Paper())
+        s.change { $0.insert([new], at: i) }
+        Task { await s.show(new.id) }
     }
 
     func importPDF(_ url: URL, into folder: FolderID?) async {

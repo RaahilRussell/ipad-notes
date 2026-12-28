@@ -173,7 +173,7 @@ public struct DocumentStore: Sendable {
         func updated(_ old: PageRef) throws -> PageRef {
             guard let c = changed[old.id] else { return old }
             var ref = old
-            try disk.writeChecked(try Coding.encode(c.page), to: pageFile(ref.id, revision))
+            try disk.writeChecked(try Coding.file(c.page), to: pageFile(ref.id, revision))
             ref.revision = revision
             if inkChanged.contains(ref.id) {
                 if let ink = c.ink {
@@ -191,7 +191,7 @@ public struct DocumentStore: Sendable {
             guard decoded.format <= Manifest.currentFormat else { throw StoreError.readOnly }
             try disk.swapIn(old, at: previous)
         }
-        try disk.swapIn(try Coding.encode(m), at: main)
+        try disk.swapIn(try Coding.file(m), at: main)
         return m
     }
 
@@ -217,7 +217,7 @@ public struct DocumentStore: Sendable {
         guard case .good(let m) = try look(main) else { return }
         var all = try versions()
         guard all.last != m.revision else { return }
-        try disk.swapIn(try Coding.encode(m), at: "\(history)/\(m.revision).json")
+        try disk.swapIn(try Coding.file(m), at: "\(history)/\(m.revision).json")
         all.append(m.revision)
         for n in all.dropLast(limit) { try removeVersion(n) }
     }
@@ -248,7 +248,15 @@ public struct DocumentStore: Sendable {
         let needed = Set(lists.flatMap(files))
         var extra: [String] = []
         for p in try disk.listIfPresent(folder + "/pages") {
-            for f in try disk.listIfPresent("\(folder)/pages/\(p)") { extra.append("\(folder)/pages/\(p)/\(f)") }
+            let all = try disk.listIfPresent("\(folder)/pages/\(p)")
+            var spare: Set<String> = []
+            // Also keep the copy before the current one, in case the current one is damaged.
+            if let r = (current.pages + current.trashed.map(\.page)).first(where: { $0.id.description == p }) {
+                for (end, n) in [(".json", r.revision), (".ink", r.ink ?? Int.max)] {
+                    if let k = all.filter({ $0.hasSuffix(end) }).compactMap(number).filter({ $0 < n }).max() { spare.insert("\(k)\(end)") }
+                }
+            }
+            for f in all where !spare.contains(f) { extra.append("\(folder)/pages/\(p)/\(f)") }
         }
         for f in try disk.listIfPresent(folder + "/files") { extra.append("\(folder)/files/\(f)") }
         extra.removeAll { needed.contains($0) }

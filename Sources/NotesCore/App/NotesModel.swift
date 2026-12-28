@@ -25,18 +25,30 @@ public final class NotesModel<Drawing> {
     @ObservationIgnored private let codec: InkCodec<Drawing>
     @ObservationIgnored private let worker = DiskWorker()
     @ObservationIgnored private let indexer = DiskWorker()
+    @ObservationIgnored private var libraryChanged = false
+    @ObservationIgnored private var librarySaving: Task<Void, Never>?
+    @ObservationIgnored private var libraryRetry: Task<Void, Never>?
+    @ObservationIgnored private var libraryWait = 2.0
+    @ObservationIgnored private var lastLibrary: Data?
+    /// Counts changes made to documents that were not open.
+    @ObservationIgnored private var edits: [DocumentID: Int] = [:]
     @ObservationIgnored private var index = SearchIndex()
     @ObservationIgnored private var indexing: Task<Void, Never>?
     @ObservationIgnored private var waiting: Set<DocumentID> = []
     /// Text of one PDF page, given the file's path in the library.
     @ObservationIgnored private let pdfText: @Sendable (_ path: String, _ page: Int) -> String?
+    /// Reads handwriting, given a page's ink as bytes.
+    @ObservationIgnored private let inkText: @Sendable (_ ink: Data, _ page: Page) -> String?
     @ObservationIgnored public var indexDelay = 4.0
-    private static var indexPath: String { "search.json" }
+    /// A new name when the index learns to read more, so that every page is read again.
+    private static var indexPath: String { "search-2.json" }
 
-    public init(disk: any Disk, codec: InkCodec<Drawing>, pdfText: @escaping @Sendable (String, Int) -> String? = { _, _ in nil }) {
+    public init(disk: any Disk, codec: InkCodec<Drawing>, pdfText: @escaping @Sendable (String, Int) -> String? = { _, _ in nil },
+                inkText: @escaping @Sendable (Data, Page) -> String? = { _, _ in nil }) {
         self.disk = disk
         self.codec = codec
         self.pdfText = pdfText
+        self.inkText = inkText
         libraryStore = LibraryStore(disk: disk)
     }
 
@@ -65,10 +77,41 @@ public final class NotesModel<Drawing> {
 
     private func saveLibrary() {
         guard isReady else { return }
-        let l = library, store = libraryStore
-        Task {
-            do { try await worker.run { try store.save(l) } }
-            catch { notice = "Folders and stars could not be saved. Your notes are not affected." }
+        libraryChanged = true
+        Task { await writeLibrary() }
+    }
+    /// One save at a time, always of the newest library, so an older one can never land last.
+    private func writeLibrary() async {
+        while let running = librarySaving { await running.value }
+        guard libraryChanged else { return }
+        let t = Task {
+            defer { librarySaving = nil }
+            while libraryChanged {
+                libraryChanged = false
+                let l = library, store = libraryStore, last = lastLibrary
+                do {
+                    lastLibrary = try await worker.run { try store.save(l, last: last) }
+                    libraryWait = 2
+                    if notice == Self.libraryNotice { notice = nil }
+                } catch {
+                    libraryChanged = true
+                    if libraryWait == 2 { notice = Self.libraryNotice }
+                    tryLibraryAgain()
+                    return
+                }
+            }
+        }
+        librarySaving = t
+        await t.value
+    }
+    private static var libraryNotice: String { "Folders and stars are not saved yet. Your notes are not affected. Trying again." }
+    private func tryLibraryAgain() {
+        let wait = libraryWait
+        libraryWait = min(wait * 2, 60)
+        libraryRetry?.cancel()
+        libraryRetry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+            await self?.writeLibrary()
         }
     }
     public func changeLibrary(_ body: (inout Library) -> Void) {
@@ -117,12 +160,17 @@ public final class NotesModel<Drawing> {
         if sessions[id] == nil {
             let store = DocumentStore(disk: disk, id: id), mayClean = backupState != .running
             do {
-                let o = try await worker.run {
-                    let o = try store.open()
-                    // Leftovers of old saves go now, when no undo step can need them.
-                    if mayClean, o.source == .current, !o.isReadOnly { _ = try? store.cleanUp() }
-                    return o
-                }
+                var o: OpenedDocument, before: Int?
+                repeat {
+                    // Read again if it was renamed meanwhile.
+                    before = edits[id]
+                    o = try await worker.run {
+                        let o = try store.open()
+                        // Leftovers of old saves go now, when no undo step can need them.
+                        if mayClean, o.source == .current, !o.isReadOnly { _ = try? store.cleanUp() }
+                        return o
+                    }
+                } while edits[id] != before
                 if sessions[id] == nil { _ = add(o, store) }
                 switch o.source {
                 case .current: break
@@ -181,7 +229,7 @@ public final class NotesModel<Drawing> {
             try? await worker.run { try store.keepVersion() }
         }
         // Something may have been written while the version was kept.
-        if s.editor.hasUnsaved { return await close(id) }
+        if s.editor.hasUnsaved || s.saveState != .saved { return await close(id) }
         remove(tab: id)
         return true
     }
@@ -194,22 +242,26 @@ public final class NotesModel<Drawing> {
     /// Call when the app leaves the screen.
     public func saveAll() async {
         for s in sessions.values { _ = await s.finish() }
+        await writeLibrary()
     }
 
     public func rename(_ id: DocumentID, _ title: String) async { await edit(id) { $0.rename(title) } }
     public func setCover(_ id: DocumentID, _ cover: Cover) async { await edit(id) { $0.setCover(cover) } }
-    private func edit(_ id: DocumentID, _ body: (inout DocumentEditor) -> Void) async {
+    private func edit(_ id: DocumentID, _ body: @escaping @Sendable (inout DocumentEditor) -> Void) async {
         if let s = sessions[id] { s.change(body); _ = await s.save(); return }
         let store = DocumentStore(disk: disk, id: id)
         do {
-            let opened = try await worker.run { try store.open() }
-            // It may have been opened while this waited.
+            // In one step, so that nothing else can come between reading and saving.
+            let m = try await worker.run {
+                let opened = try store.open()
+                guard !opened.isReadOnly else { throw StoreError.readOnly }
+                var e = DocumentEditor(opened.manifest)
+                body(&e)
+                return try store.save(e.currentManifest, changed: [:], inkChanged: [], now: Date())
+            }
+            edits[id, default: 0] += 1
+            // It may have been opened just before that, and still have the old list.
             if let s = sessions[id] { s.change(body); _ = await s.save(); return }
-            guard !opened.isReadOnly else { throw StoreError.readOnly }
-            var e = DocumentEditor(opened.manifest)
-            body(&e)
-            let changed = e.currentManifest
-            let m = try await worker.run { try store.save(changed, changed: [:], inkChanged: [], now: Date()) }
             changeLibrary { $0.update(m) }
             queueIndex(id)
         } catch { notice = "That change could not be saved. \(error)" }
@@ -260,19 +312,32 @@ public final class NotesModel<Drawing> {
     private func indexOne(_ id: DocumentID) async {
         waiting.remove(id)
         guard library.entries[id] != nil else { index.remove(id); return }
-        let store = DocumentStore(disk: disk, id: id), pdfText = pdfText, before = index
-        let after = try? await indexer.run {
-            var i = before
-            let m = try store.open().manifest
-            for r in i.update(m) {
-                guard case .ready(let c) = store.load(r) else { continue }
-                let b = c.page.background, file = b.flatMap { b in m.files.first { $0.id == b.file } }
-                let pdf = file.flatMap { pdfText(store.filePath($0), b!.page) }
-                i.add(c.page, ref: r, extra: pdf.map { [.pdf: $0] } ?? [:], in: id)
+        let store = DocumentStore(disk: disk, id: id), pdfText = pdfText, inkText = inkText
+        // A few pages at a time, so that writing can go on and a long document is not started over.
+        while !Task.isCancelled {
+            while session?.isDrawing == true { do { try await Task.sleep(for: .seconds(0.5)) } catch { break } }
+            let before = index.only(id)
+            let step = try? await indexer.run { () -> (index: SearchIndex, isDone: Bool, list: Manifest) in
+                var i = before
+                let m = try store.open().manifest, stale = i.update(m)
+                for r in stale.prefix(6) {
+                    guard case .ready(let c) = store.load(r) else { i.skip(r, in: id); continue }
+                    let b = c.page.background, file = b.flatMap { b in m.files.first { $0.id == b.file } }
+                    var extra: [SearchSource: String] = [:]
+                    extra[.pdf] = file.flatMap { pdfText(store.filePath($0), b!.page) }
+                    extra[.handwriting] = c.ink.flatMap { inkText($0, c.page) }
+                    i.add(c.page, ref: r, extra: extra, in: id)
+                }
+                return (i, stale.count <= 6, m)
             }
-            return i
+            guard let step, library.entries[id] != nil else { return }
+            index.take(id, from: step.index)
+            // If the app was stopped between saving a document and the library, the library is behind.
+            if let e = library.entries[id], e.modified < step.list.modified { changeLibrary { $0.update(step.list) } }
+            if step.isDone { return }
         }
-        if let after, library.entries[id] != nil { index = after }
+        // Stopped half way: go on next time.
+        waiting.insert(id)
     }
     private func saveIndex() async {
         let i = index, disk = disk, path = Self.indexPath
@@ -319,9 +384,8 @@ public final class NotesModel<Drawing> {
             changeLibrary { $0.addMissing(from: found, documents: r.added) }
             waiting.formUnion(r.added)
             startIndexing(after: 1)
-            notice = r.added.isEmpty ? "Everything in this backup is already here." : "Added \(r.added.count) document\(r.added.count == 1 ? "" : "s"). Nothing was replaced."
-        } catch BackupError.damaged(let files) {
-            notice = "This backup has \(files.count) damaged file\(files.count == 1 ? "" : "s"), so that document was not added. Try an earlier backup."
+            let bad = r.damaged.isEmpty ? "" : " This backup has \(r.damaged.count) damaged file\(r.damaged.count == 1 ? "" : "s"), so some documents were left out. Try an earlier backup for those."
+            notice = r.added.isEmpty && bad.isEmpty ? "Everything in this backup is already here." : "Added \(r.added.count) document\(r.added.count == 1 ? "" : "s"). Nothing was replaced." + bad
         } catch { notice = "The backup could not be restored. \(error)" }
     }
 }

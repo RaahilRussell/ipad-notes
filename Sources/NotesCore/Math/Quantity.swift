@@ -83,7 +83,7 @@ public struct Quantity: Hashable, Codable, Sendable {
 }
 
 public enum NumberText {
-    /// Ten significant digits, no trailing zeros, a real minus sign.
+    /// Ten significant digits, or every digit of a whole number, no trailing zeros, a real minus sign.
     public static func format(_ v: Double, places: Int? = nil) -> String {
         guard v.isFinite else { return "?" }
         let a = abs(v)
@@ -91,21 +91,22 @@ public enum NumberText {
         if a >= 1e12 || a < 1e-6 {
             let parts = String(format: "%.6e", v).split(separator: "e")
             let power = Int(parts[1]) ?? 0
-            return signed(trimmed(String(parts[0])) + "e\(power)")
+            let short = trimmed(String(parts[0])) + "e\(power)"
+            // A whole number that would lose digits is written out, as long as every digit is certain.
+            if a >= 1e12, a < 9_007_199_254_740_992, v == v.rounded(), Double(short) != v { return signed(String(format: "%.0f", v)) }
+            return signed(short)
         }
+        // Whole numbers keep every digit. Otherwise noise past ten digits goes, so 0.1 + 0.2 shows as 0.3.
         let digits = max(0, 9 - Int(floor(log10(a))))
-        // Drop noise past ten digits first, so 0.1 + 0.2 shows as 0.3.
-        let scale = pow(10, Double(max(0, Int(floor(log10(a))) - 9)))
-        let clean = scale > 1 ? (v / scale).rounded() * scale : v
         let wanted = min(digits, max(0, min(places ?? digits, 15)))
-        let out = trimmed(String(format: "%.\(wanted)f", clean))
+        let out = trimmed(String(format: "%.\(wanted)f", v))
         return out == "-0" ? "0" : signed(out)
     }
 
     /// A simple fraction equal to `v`, or nil. Whole numbers return nil.
     public static func fraction(_ v: Double) -> String? {
         let s = abs(v)
-        guard v.isFinite, s < 1e6, s != s.rounded() else { return nil }
+        guard v.isFinite, s < 1e4, s != s.rounded() else { return nil }
         for d in 2...999 {
             let n = (s * Double(d)).rounded()
             if n > 0, abs(n / Double(d) - s) <= 4 * s.ulp { return (v < 0 ? "−" : "") + "\(Int(n))/\(d)" }

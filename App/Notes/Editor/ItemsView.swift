@@ -1,9 +1,12 @@
 import NotesCore
 import UIKit
 
+/// Everything that changes how an item looks.
+private struct Look: Equatable { var item: Item, result: String, dark: Bool, typing: Bool }
+
 /// Draws one item, and stays sharp when zoomed.
 private final class ItemView: UIView {
-    var item: Item, result: LineResult?, dark: Bool, hidesSource = false
+    var item: Item, result: LineResult?, dark: Bool, hidesSource = false, look: Look?
     init(_ i: Item) {
         item = i
         dark = false
@@ -88,9 +91,16 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         let ids = Set(p.items.map(\.id))
         for (id, v) in views where !ids.contains(id) { v.removeFromSuperview(); views[id] = nil }
         for (n, i) in p.items.enumerated() {
-            if case .unknown = i { continue }
-            let v = views[i.id] ?? ItemView(i)
+            switch i {
+            case .unknown, .image: continue      // pictures have a view of their own, under the ink
+            default: break
+            }
+            let v = views[i.id] ?? ItemView(i), look = Look(item: i, result: ItemDrawing.shown(r[i.id]), dark: d, typing: i.id == editing)
+            if n >= subviews.count || subviews[n] !== v { insertSubview(v, at: min(n, subviews.count)) }
+            // Drawing is the slow part, so only what changed is drawn again.
+            guard views[i.id] == nil || v.look != look else { continue }
             views[i.id] = v
+            v.look = look
             v.item = i
             v.result = r[i.id]
             v.dark = d
@@ -99,7 +109,6 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
             v.contentScaleFactor = sharpness(for: v.bounds.size)
             v.isAccessibilityElement = true
             v.accessibilityLabel = Self.spoken(i, r[i.id])
-            insertSubview(v, at: n)
             v.setNeedsDisplay()
         }
         if let s = selected, !ids.contains(s) { select(nil) }
@@ -182,6 +191,12 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
             t.frame.width = max(40, t.frame.width + Double(d.x))
             t.frame.height = 0       // as tall as its text
             return .text(t)
+        case .image(var p):
+            // Keeps its shape.
+            let k = max(40 / max(p.frame.width, 1), 1 + max(Double(d.x) / max(p.frame.width, 1), Double(d.y) / max(p.frame.height, 1)))
+            p.frame.width *= k
+            p.frame.height *= k
+            return .image(p)
         case .shape(var s):
             s.end = Point(s.end.x + Double(d.x), s.end.y + Double(d.y))
             return .shape(s)
@@ -203,6 +218,7 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         case .text(var t): t.id = ItemID(); copy = .text(t)
         case .math(var m): m.id = ItemID(); copy = .math(m)
         case .shape(var s): s.id = ItemID(); copy = .shape(s)
+        case .image(var p): p.id = ItemID(); copy = .image(p)
         default: return
         }
         change?(nil) { $0.items.append(copy) }
@@ -331,6 +347,10 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         v?.removeFromSuperview()
         if let id { views[id]?.hidesSource = false; views[id]?.setNeedsDisplay() }
         placeBox()
+    }
+    /// What VoiceOver can reach, in page order, with the box being typed in.
+    var spoken: [UIView] {
+        page.items.compactMap { i in i.id == editing ? editor : views[i.id] } + (box.isHidden || box.handle.isHidden ? [] : [box.handle])
     }
     var isEditing: Bool { editing != nil }
 }

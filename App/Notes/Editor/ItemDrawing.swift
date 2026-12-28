@@ -25,6 +25,14 @@ enum ItemDrawing {
         }
         return out
     }
+    /// The answer or problem as text, to see whether it changed.
+    static func shown(_ r: LineResult?) -> String {
+        switch r {
+        case .answer(let q, let exact): q.text() + (exact ?? "")
+        case .error(let e): "!" + e.message
+        default: ""
+        }
+    }
     static func measure(_ s: NSAttributedString, width: CGFloat = .greatestFiniteMagnitude) -> CGSize {
         let b = s.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
         return CGSize(width: ceil(b.width), height: ceil(b.height))
@@ -51,7 +59,8 @@ enum ItemDrawing {
             if let f = s.fill { f.ui(dark: dark).setFill(); p.fill() }
             s.color.ui(dark: dark).setStroke()
             p.stroke()
-        case .graph, .image, .sticky, .tape, .unknown: break     // not made by this version
+        case .image: break      // drawn under the ink
+        case .graph, .sticky, .tape, .unknown: break     // not made by this version
         }
     }
     private static func path(_ s: PageShape) -> UIBezierPath {

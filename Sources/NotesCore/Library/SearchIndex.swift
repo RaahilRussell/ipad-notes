@@ -50,6 +50,15 @@ public struct SearchIndex: Hashable, Codable, Sendable {
         docs[d]!.pages[page.id] = found.mapValues { $0.joined(separator: "\n") }.merging(extra) { a, _ in a }.filter { !$0.value.isEmpty }
         docs[d]!.read[page.id] = ref
     }
+    /// One document's part, to work on away from the screen.
+    func only(_ d: DocumentID) -> SearchIndex {
+        var i = SearchIndex()
+        i.docs[d] = docs[d]
+        return i
+    }
+    mutating func take(_ d: DocumentID, from other: SearchIndex) { docs[d] = other.docs[d] }
+    /// A page that cannot be read is not tried again until it changes.
+    mutating func skip(_ r: PageRef, in d: DocumentID) { docs[d]?.read[r.id] = r }
     public mutating func remove(_ d: DocumentID) { docs[d] = nil }
 
     /// Every word must be on the page. Titles come first, then the newest documents.

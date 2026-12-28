@@ -241,7 +241,7 @@ struct NewNotebookSheet: View {
                     LabeledContent("Cover") {
                         HStack(spacing: 4) {
                             ForEach(Theme.covers.indices, id: \.self) { i in
-                                Button { cover = i } label: { Circle().fill(RGBA(hex: Theme.covers[i]).color).frame(width: 24, height: 24).padding(3).overlay { Circle().stroke(i == cover ? Theme.accent : .clear, lineWidth: 2) }.frame(minHeight: 44) }
+                                Button { cover = i } label: { Circle().fill(RGBA(hex: Theme.covers[i]).color).frame(width: 24, height: 24).padding(3).overlay { Circle().stroke(i == cover ? Theme.accent : .clear, lineWidth: 2) }.frame(minHeight: 44).contentShape(Rectangle()) }
                                     .buttonStyle(.plain).accessibilityLabel(CoverView.names[i]).accessibilityAddTraits(i == cover ? .isSelected : [])
                             }
                         }

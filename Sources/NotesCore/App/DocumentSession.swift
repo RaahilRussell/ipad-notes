@@ -7,6 +7,9 @@ public actor DiskWorker {
     public func run<T: Sendable>(_ work: @Sendable () throws -> T) throws -> T { try work() }
 }
 
+/// Carries a value to the disk worker. Only for values that nothing changes afterwards.
+struct Carried<T>: @unchecked Sendable { let value: T }
+
 /// Turns the drawing app's own ink type into bytes and back.
 public struct InkCodec<Drawing> {
     public var decode: (Data) -> Drawing?
@@ -94,19 +97,27 @@ public final class DocumentSession<Drawing> {
         guard let ref = editor.ref(p) else { return }
         states[p] = .loading
         let store = store
-        let result = (try? await worker.run { store.load(ref) }) ?? .unreadable("")
+        let decode = Carried(value: codec.decode)
+        // Ink is unpacked away from the screen too, because a full page takes a while.
+        let (result, drawing) = (try? await worker.run { () -> (PageLoad, Carried<Drawing?>) in
+            let r = store.load(ref)
+            switch r {
+            case .ready(let c), .older(let c): return (r, Carried(value: c.ink.flatMap(decode.value)))
+            case .damaged, .unreadable: return (r, Carried(value: nil))
+            }
+        }) ?? (.unreadable(""), Carried(value: nil))
         guard editor.page(p) == nil else { states[p] = .ready; return }
         switch result {
-        case .ready(let c): accept(c, as: .ready)
-        case .older(let c): accept(c, as: .older)
+        case .ready(let c): accept(c, drawing.value, as: .ready)
+        case .older(let c): accept(c, drawing.value, as: .older)
         case .damaged: states[p] = .damaged
         case .unreadable(let why): states[p] = .unreadable(why)
         }
     }
-    private func accept(_ c: PageContent, as state: PageState) {
+    private func accept(_ c: PageContent, _ drawing: Drawing?, as state: PageState) {
         var id: InkID?
-        if let data = c.ink {
-            guard let d = codec.decode(data) else { states[c.page.id] = .damaged; return }
+        if c.ink != nil {
+            guard let d = drawing else { states[c.page.id] = .damaged; return }
             id = InkID()
             inks[id!] = d
         }
@@ -145,6 +156,14 @@ public final class DocumentSession<Drawing> {
         if let d { id = InkID(); inks[id!] = d }
         change { if let items { $0.editWithInk(p, ink: id, items) } else { $0.setInk(p, to: id) } }
         if inks.count > 150 { dropUnusedInk() }
+    }
+    /// Keeps a picture with the document. Put it on a page afterwards.
+    public func addFile(_ data: Data, type: String, name: String) async -> FileRef? {
+        guard !isReadOnly else { return nil }
+        let store = store
+        guard let f = try? await worker.run({ try store.addFile(data, type: type, name: name) }) else { return nil }
+        change { $0.addFile(f) }
+        return f
     }
     public func undo() { step { $0.undo() } }
     public func redo() { step { $0.redo() } }
@@ -207,18 +226,21 @@ public final class DocumentSession<Drawing> {
         saveState = clock.state
         guard let p = editor.takeUnsaved() else { clock.succeeded(); saveState = clock.state; return true }
         do {
-            var changed: [PageID: PageContent] = [:]
-            for (id, page) in p.pages {
-                var data: Data?
+            var drawings: [PageID: Drawing] = [:]
+            for id in p.pages.keys {
                 if p.inkChanged.contains(id), let ink = p.ink[id] ?? nil {
                     // Saving "no ink" by mistake would lose it, so stop instead.
                     guard let d = inks[ink] else { throw DiskError.failed("The ink for a page is missing") }
-                    data = codec.encode(d)
+                    drawings[id] = d
                 }
-                changed[id] = PageContent(page: page, ink: data)
             }
-            let store = store, pages = changed, inkChanged = p.inkChanged, list = p.manifest
-            let m = try await worker.run { try store.save(list, changed: pages, inkChanged: inkChanged, now: Date()) }
+            let store = store, pages = p.pages, inkChanged = p.inkChanged, list = p.manifest
+            let ink = Carried(value: drawings), encode = Carried(value: codec.encode)
+            let m = try await worker.run {
+                var changed: [PageID: PageContent] = [:]
+                for (id, page) in pages { changed[id] = PageContent(page: page, ink: ink.value[id].map(encode.value)) }
+                return try store.save(list, changed: changed, inkChanged: inkChanged, now: Date())
+            }
             editor.saved(m)
             clock.succeeded()
             saveState = clock.state
@@ -249,7 +271,7 @@ public final class DocumentSession<Drawing> {
             _ = await save()
             if case .failed = saveState { return false }
         }
-        if editor.hasUnsaved { return false }
+        if editor.hasUnsaved || saving != nil { return false }
         timer?.cancel()
         return true
     }

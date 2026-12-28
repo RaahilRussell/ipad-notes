@@ -162,12 +162,19 @@ public struct LibraryStore: Sendable {
         } catch let e as DiskError { throw StoreError.unreadable("\(e)") }
     }
 
-    public func save(_ l: Library) throws {
-        if let old = try disk.readIfPresent(Self.main), let decoded = try? Coding.decode(Library.self, old) {
-            guard decoded.format <= Library.currentFormat else { throw StoreError.readOnly }
-            try disk.swapIn(old, at: Self.spare)
+    /// Returns what it wrote. Given back as `last`, that need not be checked again, which takes a while for a big library.
+    @discardableResult
+    public func save(_ l: Library, last: Data? = nil) throws -> Data {
+        if let old = try disk.readIfPresent(Self.main) {
+            if old == last { try disk.swapIn(old, at: Self.spare) }
+            else if let decoded = try? Coding.decode(Library.self, old) {
+                guard decoded.format <= Library.currentFormat else { throw StoreError.readOnly }
+                try disk.swapIn(old, at: Self.spare)
+            }
         }
-        try disk.swapIn(try Coding.encode(l), at: Self.main)
+        let new = try Coding.file(l)
+        try disk.swapIn(new, at: Self.main)
+        return new
     }
     /// Deletes a document's files for good. Ask first.
     public func delete(_ d: DocumentID) throws { try disk.remove(DocumentStore(disk: disk, id: d).folder) }
