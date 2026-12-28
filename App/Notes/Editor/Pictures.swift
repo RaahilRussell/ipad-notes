@@ -129,24 +129,35 @@ extension AppState {
 /// Reads handwriting for search, away from the screen.
 enum HandwritingReader {
     static func text(_ ink: Data, _ page: Page) -> String? {
+        autoreleasepool { (try? PKDrawing(data: ink)).flatMap { picture($0, page.size.cg) }.flatMap { read($0.image) } }
+    }
+    /// Where the words are on the page.
+    static func places(of words: SearchWords, in ink: PKDrawing, size: CGSize) -> [CGRect] {
         autoreleasepool {
-            guard let d = try? PKDrawing(data: ink), !d.strokes.isEmpty else { return nil }
-            let area = d.bounds.insetBy(dx: -24, dy: -24).intersection(CGRect(origin: .zero, size: page.size.cg))
-            guard area.width > 4, area.height > 4, !area.isNull else { return nil }
-            let scale = min(2.5, 3000 / max(area.width, area.height))
-            var picture: UIImage?
-            UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
-                let f = UIGraphicsImageRendererFormat()
-                f.scale = 1
-                f.opaque = true
-                let size = CGSize(width: area.width * scale, height: area.height * scale), ink = d.image(from: area, scale: scale)
-                picture = UIGraphicsImageRenderer(size: size, format: f).image { c in
-                    UIColor.white.setFill()
-                    c.fill(CGRect(origin: .zero, size: size))
-                    ink.draw(in: CGRect(origin: .zero, size: size))
-                }
+            guard let p = picture(ink, size) else { return [] }
+            return places(of: words, in: p.image).map {
+                CGRect(x: p.area.minX + $0.minX * p.area.width, y: p.area.minY + $0.minY * p.area.height, width: $0.width * p.area.width, height: $0.height * p.area.height)
             }
-            return picture?.cgImage.flatMap(read)
         }
+    }
+    /// The ink as black on white, and the part of the page it covers.
+    private static func picture(_ d: PKDrawing, _ page: CGSize) -> (image: CGImage, area: CGRect)? {
+        guard !d.strokes.isEmpty else { return nil }
+        let area = d.bounds.insetBy(dx: -24, dy: -24).intersection(CGRect(origin: .zero, size: page))
+        guard area.width > 4, area.height > 4, !area.isNull else { return nil }
+        let scale = min(2.5, 3000 / max(area.width, area.height))
+        var picture: UIImage?
+        UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
+            let f = UIGraphicsImageRendererFormat()
+            f.scale = 1
+            f.opaque = true
+            let size = CGSize(width: area.width * scale, height: area.height * scale), ink = d.image(from: area, scale: scale)
+            picture = UIGraphicsImageRenderer(size: size, format: f).image { c in
+                UIColor.white.setFill()
+                c.fill(CGRect(origin: .zero, size: size))
+                ink.draw(in: CGRect(origin: .zero, size: size))
+            }
+        }
+        return picture?.cgImage.map { ($0, area) }
     }
 }

@@ -8,6 +8,8 @@ public struct SearchHit: Hashable, Sendable {
     public var page: PageID?
     public var source: SearchSource
     public var snippet: String
+    /// The words are a letter or two off. Only when nothing matched exactly.
+    public var isSimilar = false
 }
 
 /// Finds words in titles, typed text, math, PDFs and read handwriting. Safe to delete: it can be built again.
@@ -101,24 +103,29 @@ public struct SearchIndex: Hashable, Codable, Sendable {
     mutating func skip(_ r: PageRef, in d: DocumentID) { docs[d]?.read[r.id] = r }
     public mutating func remove(_ d: DocumentID) { docs[d] = nil }
 
-    /// Every word must be on the page. Titles come first, then the newest documents.
+    /// Every word must be on the page. Titles come first, then the newest documents. If there is nothing, handwriting that is nearly the same counts too, because it may have been misread.
     public func search(_ query: String, in allowed: Set<DocumentID>? = nil, limit: Int = 200) -> [SearchHit] {
-        let words = Self.fold(query).split(whereSeparator: \.isWhitespace).map(String.init)
+        let words = SearchWords(query).words
         guard !words.isEmpty else { return [] }
-        let plain = words.map { Array($0.utf8) }
         let list = docs.filter { allowed?.contains($0.key) ?? true }.sorted { a, b in
             // The names are only made for a tie. Making them for every pair took most of a search.
             a.value.modified != b.value.modified ? a.value.modified > b.value.modified : a.key.description > b.key.description
         }
+        let exact = Self.search(words, list, similar: false, limit)
+        return exact.isEmpty && words.contains { $0.wrong > 0 } ? Self.search(words, list, similar: true, limit) : exact
+    }
+    private static func search(_ words: [SearchWords.Word], _ list: [(key: DocumentID, value: Doc)], similar: Bool, _ limit: Int) -> [SearchHit] {
+        /// The word as it is in the text, or nil.
+        func find(_ w: SearchWords.Word, _ p: Plain) -> String? { has(p.text, w.bytes) ? w.text : similar && p.source == .handwriting ? w.like(in: p.text) : nil }
         var titles: [SearchHit] = [], rest: [SearchHit] = []
         for (id, d) in list {
-            if plain.allSatisfy({ Self.has(d.plainTitle, $0) }) { titles.append(SearchHit(document: id, page: nil, source: .title, snippet: d.title)) }
+            if words.allSatisfy({ has(d.plainTitle, $0.bytes) }) { titles.append(SearchHit(document: id, page: nil, source: .title, snippet: d.title, isSimilar: similar)) }
             for p in d.order {
                 guard rest.count < limit else { break }
-                guard let parts = d.plain[p], plain.allSatisfy({ w in parts.contains { Self.has($0.text, w) } }) else { continue }
-                func count(_ part: Plain) -> Int { plain.reduce(0) { $0 + (Self.has(part.text, $1) ? 1 : 0) } }
-                guard let best = parts.max(by: { count($0) < count($1) }), let text = d.pages[p]?[best.source] else { continue }
-                rest.append(SearchHit(document: id, page: p, source: best.source, snippet: Self.snippet(text, words)))
+                guard let parts = d.plain[p], words.allSatisfy({ w in parts.contains { find(w, $0) != nil } }) else { continue }
+                let found = parts.map { part in (source: part.source, words: words.compactMap { find($0, part) }) }
+                guard let best = found.max(by: { $0.words.count < $1.words.count }), let text = d.pages[p]?[best.source] else { continue }
+                rest.append(SearchHit(document: id, page: p, source: best.source, snippet: snippet(text, best.words), isSimilar: similar))
             }
         }
         return Array((titles + rest).prefix(limit))
@@ -126,12 +133,18 @@ public struct SearchIndex: Hashable, Codable, Sendable {
 
     /// The line with the first match, cut to a readable length around it.
     private static func snippet(_ text: String, _ words: [String]) -> String {
-        let lines = text.split(separator: "\n").map(String.init)
-        let line = lines.first { l in words.contains(where: fold(l).contains) } ?? lines.first ?? ""
-        guard line.count > 90 else { return line }
-        let all = line.split(separator: " ").map(String.init)
-        let hit = all.firstIndex { w in words.contains(where: fold(w).contains) } ?? 0
-        let start = max(0, hit - 5)
-        return (start > 0 ? "…" : "") + String(all[start...].joined(separator: " ").prefix(90)) + "…"
+        func place(_ line: Substring) -> String.Index? { words.compactMap { line.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive])?.lowerBound }.min() }
+        let lines = text.split(separator: "\n")
+        var line = lines.first ?? "", hit: String.Index?
+        for l in lines { if let h = place(l) { (line, hit) = (l, h); break } }
+        guard line.utf8.count > 90, line.count > 90 else { return String(line) }
+        // Five words before it, for context.
+        var start = hit ?? line.startIndex, spaces = 0
+        while start > line.startIndex {
+            let before = line.index(before: start)
+            if line[before] == " " { spaces += 1; if spaces == 6 { break } }
+            start = before
+        }
+        return (start > line.startIndex ? "…" : "") + line[start...].prefix(90) + "…"
     }
 }

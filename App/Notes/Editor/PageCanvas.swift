@@ -5,7 +5,7 @@ import UIKit
 /// The writing surface. The drawing is always in page units, and zoom scales it to the screen.
 /// Turning the iPad therefore never changes the ink. The layering follows OpenLeaf's canvas (GPL-3.0).
 final class PageCanvas: PKCanvasView {
-    let paper = PaperView(), pictures = PicturesView(), items = ItemsView(), math = WrittenMathView(), lasso = LassoLayer(), lassoGesture = LassoGesture()
+    let paper = PaperView(), pictures = PicturesView(), marks = FindMarksView(), items = ItemsView(), math = WrittenMathView(), lasso = LassoLayer(), lassoGesture = LassoGesture()
     var pageSize = PageSize.letter { didSet { if pageSize != oldValue { fitted = .zero; setNeedsLayout() } } }
     /// Room kept clear for the floating tool menu.
     var topRoom: CGFloat = 64 {
@@ -32,6 +32,7 @@ final class PageCanvas: PKCanvasView {
         addSubview(paper)
         addSubview(pictures)
         pictures.isUserInteractionEnabled = false
+        addSubview(marks)
         addSubview(items)
         items.layer.zPosition = 1
         addSubview(math)
@@ -113,10 +114,10 @@ final class PageCanvas: PKCanvasView {
 
     private func place() {
         let z = zoomScale, page = pageSize.cg
-        if subviews.first !== paper || subviews[1] !== pictures { sendSubviewToBack(pictures); sendSubviewToBack(paper) }
+        if subviews.first !== paper || subviews[1] !== pictures || subviews[2] !== marks { sendSubviewToBack(marks); sendSubviewToBack(pictures); sendSubviewToBack(paper) }
         guard z != placed else { return }
         placed = z
-        for v in [paper, pictures, items, math, lasso] as [UIView] {
+        for v in [paper, pictures, marks, items, math, lasso] as [UIView] {
             v.transform = .identity
             v.bounds = CGRect(origin: .zero, size: page)
             v.center = CGPoint(x: page.width * z / 2, y: page.height * z / 2)
@@ -144,6 +145,15 @@ final class PageCanvas: PKCanvasView {
     }
     /// The middle of what is on screen, in page units.
     var middle: CGPoint { CGPoint(x: (contentOffset.x + bounds.width / 2) / zoomScale, y: (contentOffset.y + bounds.height / 2) / zoomScale) }
+    /// Shows what a search found, and moves to the match it is at.
+    func show(_ f: FoundMarks) {
+        guard f != marks.shown else { return }
+        let old = marks.shown.place
+        marks.shown = f
+        guard let r = f.place, r != old else { return }
+        let z = zoomScale
+        scrollRectToVisible(CGRect(x: r.minX * z, y: r.minY * z, width: r.width * z, height: r.height * z).insetBy(dx: -40, dy: -90), animated: !UIAccessibility.isReduceMotionEnabled)
+    }
     func showTop() { contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top) }
 
     /// Page units for a touch in this view.

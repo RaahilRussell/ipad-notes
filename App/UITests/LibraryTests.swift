@@ -130,6 +130,17 @@ import XCTest
         p.clearSearch()
         XCTAssertTrue(p.has("Beasts") && p.has("Empty words"), "an empty search shows the library")
     }
+    func testSearchMarksTheWordsOnThePage() {
+        let p = Person()
+        p.newNote(); p.write("Text", "quokka and quokka", 0.3, 0.4); p.library(); p.wait(6)
+        p.search("quokka")
+        XCTAssertTrue(p.sees("quokka and quokka", within: 8))
+        p.words("quokka and quokka").tap()
+        XCTAssertTrue(p.sees("1 of 2 on this page", within: 8))
+        p.tap("Next Match"); XCTAssertTrue(p.sees("2 of 2 on this page"))
+        p.tap("Next Match"); XCTAssertTrue(p.sees("1 of 2 on this page"), "goes round")
+        p.tap("End Search"); XCTAssertTrue(p.doesNotSee("on this page"))
+    }
 
     // MARK: Tabs
 
