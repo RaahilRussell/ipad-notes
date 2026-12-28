@@ -1,18 +1,32 @@
-# Taking over on the Mac
+# Putting Notes on the iPad
 
-**What is proven:** the core in `Sources/NotesCore` builds and passes its tests on Windows.
-**What is not:** the app in `App/` has never been compiled or run. It was checked for syntax and reviewed by reading. Expect to fix some build errors first.
+**What is proven:** the core passes its tests on Windows and Mac, and the app is tested in the iPad simulator.
+**What is not:** how writing feels with a real Apple Pencil (delay, pressure, resting your palm) and speed on your iPad. Only the list in part 2 can show that.
 
-## 1. Build
-1. Install Xcode 26 or newer from the App Store and open it once.
-2. In Terminal, in this folder, run `swift test`. Everything should pass.
-3. Open `App/Notes.xcodeproj`.
-4. Click **Notes** at the top left, then **Signing & Capabilities**. Choose your team. If Xcode says the bundle ID is taken, change `private.notes.ipad` to something of your own.
-5. Connect the iPad, choose it at the top, and press **Run**. The iPad may ask you to turn on Developer Mode and to trust yourself under Settings > General > VPN & Device Management.
+There are two ways. Pick one and stay with it: each way makes a separate copy of the app, with its own notes.
 
-With a free Apple account the app stops opening after 7 days. Run it from Xcode again and your notes are still there. **Do not delete the app**, because that deletes its notes.
+## 1a. With SideStore
+The app refreshes itself on the iPad, so it does not need the Mac every week. These steps come from guides on the web, not from Apple, and may change.
 
-If something does not build, copy the errors to Claude Code on the Mac and say: "Read MAC.md and design/code-spec.md, then fix these build errors."
+1. **Make the file.** In Terminal, in this folder, run `tools/make-ipa.sh`. It makes `build/Notes.ipa`.
+2. **Install SideStore, once.** Connect the iPad to the Mac with a cable. Open iloader, sign in with your Apple account, choose the iPad, and choose **Install SideStore (Stable)**. It also puts a pairing file on the iPad.
+3. **On the iPad:** a passcode must be set. Trust yourself under Settings > General > VPN & Device Management, and turn on Developer Mode under Settings > Privacy & Security.
+4. Install **LocalDevVPN** from the App Store and connect it. SideStore needs it, and Wi-Fi, whenever it installs or refreshes.
+5. Open SideStore. If it asks for the pairing file, it is in Files under On My iPad > SideStore.
+6. Send `Notes.ipa` to the iPad with AirDrop and save it in Files. In SideStore, open **My Apps**, tap **+**, and choose it.
+
+**Every 7 days** the app must be refreshed in SideStore: connect LocalDevVPN and tap **Refresh All**. If you miss it, the app will not open until you do, but the notes stay. A free Apple account allows 3 such apps at once, and SideStore is one of them.
+
+**To update the app,** run `tools/make-ipa.sh` again and install the new file the same way, over the old one. Your notes stay.
+
+## 1b. With Xcode
+1. Open `App/Notes.xcodeproj`. Click **Notes** at the top left, then **Signing & Capabilities**, and choose your team. If Xcode says the bundle ID is taken, change `private.notes.ipad` to something of your own.
+2. Connect the iPad, choose it at the top, and press **Run**.
+
+With a free Apple account the app stops opening after 7 days. Run it from Xcode again and your notes are still there.
+
+## Your notes are only inside the app
+**Do not delete the app**, and do not deactivate or remove it in SideStore, because that deletes its notes. Choose a backup folder in the app's settings on the first day, such as one in iCloud Drive, and back up often.
 
 ## 2. Check on the iPad
 Use test notes until all of these pass.
@@ -34,5 +48,12 @@ Use test notes until all of these pass.
 - [ ] Choose a backup folder, back up, and restore into a fresh copy of the app.
 - [ ] Turn on Compact mode, dark mode and VoiceOver, one at a time.
 
-## 3. Not made yet
-Handwritten math, graphs on the page, handwriting search, pictures, sticky notes, tape, laser, audio, study cards, iCloud, locks and continuous scrolling. The product spec, `audit/7-ideal-app-spec.md`, has the order. The core already understands graphs, sticky notes and tape, so files will not need to change.
+## 3. Tests on the Mac
+- Core: `swift test`
+- The app, used like a person would: the **Notes** scheme, then Product > Test
+- Speed: the **Speed** scheme, with `ENABLE_TESTABILITY=YES`
+
+Run only one simulator at a time, or slow answers will look like failures. The plans are in `testing/`.
+
+## 4. Not made yet
+Handwritten math, graphs on the page, sticky notes, tape, a shape tool, laser, audio, study cards, iCloud sync, locks, choosing several notes at once, and continuous scrolling. The product spec, `audit/7-ideal-app-spec.md`, has the order. The core already understands graphs, sticky notes and tape, so files will not need to change.

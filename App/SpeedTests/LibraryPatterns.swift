@@ -277,8 +277,6 @@ import XCTest
         for _ in 0..<50 where app.model.search("r^2").isEmpty { await pause(0.2) }
         XCTAssertEqual(app.model.search("r^2").map(\.document), [s.id])
         // The answer is blue.
-        let q = app.canvas
-        _ = q
         let answer = ItemDrawing.math(MathLine(frame: Rect(x: 0, y: 0, width: 9, height: 9), source: "2+3="), NotebookMath.solve(["2+3="])[0], dark: false)
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0
         (answer.attribute(.foregroundColor, at: answer.length - 1, effectiveRange: nil) as? UIColor)?.getRed(&r, green: &g, blue: &b, alpha: nil)
@@ -326,14 +324,16 @@ import XCTest
             if app.model.current != s.id { _ = await app.model.open(s.id) }
             await s.show(s.current)
             let p = s.current, order = s.editor.order, any = order[x.a % order.count], c = app.canvas.canvas
+            // A place of its own for each step, below the PDF's heading, or the words could not be read back.
+            let slot = Rect(x: 5 + Double(i / 7 % 5) * 40, y: 30 + Double(i % 7) * 12, width: 39, height: 0)
             let looking = [.zoom, .turn, .search, .select, .share, .tab, .sleep].contains(x.act)
             await app.model.saveAll()
             let before = looking ? await state(s) : nil, edited = app.model.library.entries[s.id]?.modified
             switch x.act {
             case .ink: s.setDrawing(PKDrawing(strokes: (s.drawing(p)?.strokes ?? []) + [stroke(CGPoint(x: 10 + x.a % 80, y: 20 + x.b % 60), CGPoint(x: 100, y: 60), .blue)]), on: p)
-            case .words: s.change { $0.edit(p) { $0.items.append(self.text("word\(i)w", x: 5, y: Double(x.b % 60), width: 200)) } }
-            case .math: s.change { $0.edit(p) { $0.items.append(.math(MathLine(frame: Rect(x: 5, y: Double(x.b % 60), width: 90, height: 20), source: "\(i)+1="))) } }
-            case .add: let n = Page(size: x.a % 2 == 0 ? .letter : PageSize.a5.turned, paper: Paper(style: .grid, color: x.b % 2 == 0 ? .dark : .cream)); s.change { $0.insert([n], at: x.b % (order.count + 1)) }; await s.show(n.id)
+            case .words: s.change { $0.edit(p) { var t = TextBox(frame: slot, text: "word\(i)w"); t.size = 8; $0.items.append(.text(t)) } }
+            case .math: s.change { $0.edit(p) { var m = MathLine(frame: slot, source: "\(i)+1="); m.size = 5; $0.items.append(.math(m)) } }
+            case .add: let n = Page(size: x.a % 2 == 0 ? .letter : PageSize.a5.turned, paper: Paper(style: .grid, color: x.b % 2 == 0 ? .grey : .cream)); s.change { $0.insert([n], at: x.b % (order.count + 1)) }; await s.show(n.id)
             case .addPDF: if let q = s.editor.trashed.first { s.change { $0.putBack(q) } }
             case .move: s.change { $0.move(any, to: x.b % order.count) }
             case .trash: s.change { $0.trash(any, date: Date()) }

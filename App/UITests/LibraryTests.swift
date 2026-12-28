@@ -39,7 +39,8 @@ import XCTest
         p.tap("Gamma"); p.note("Deep"); p.library()
         p.hold("Alpha"); p.tap("Move Into")
         // Moving a folder into its own child is not offered, or does nothing.
-        if p.button("Gamma").waitForExistence(timeout: 2), p.app.buttons.matching(identifier: "Gamma").count > 0 { p.app.buttons.matching(NSPredicate(format: "label == 'Gamma'")).allElementsBoundByIndex.last?.tap() } else { p.tapPage(0.95, 0.95) }
+        let offered = p.app.collectionViews.buttons["Gamma"].firstMatch
+        offered.waitForExistence(timeout: 2) ? offered.tap() : p.tapPage(0.95, 0.95)
         p.wait(0.6)
         for f in ["Alpha", "Beta", "Gamma"] { XCTAssertTrue(p.button(f).waitForExistence(timeout: 3), "\(f) is gone") }
         p.tap("Gamma")
@@ -193,7 +194,7 @@ import XCTest
         p.expect(strokes: 4, nil, "the page after it is shown.")
         p.tap("Pages"); p.tap("Bookmarks")
         XCTAssertTrue(p.sees("No bookmarks yet"), "no bookmark for a page that is in the trash")
-        p.tapInPanel("Trash"); p.menu("Options", "Put Back"); p.tapInPanel("Bookmarks")
+        p.tapInPanel("Trash"); p.optionsInPanel(); p.tap("Put Back"); p.tapInPanel("Bookmarks")
         XCTAssertTrue(p.app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Page '")).firstMatch.waitForExistence(timeout: 4), "the bookmark comes back with its page")
         p.app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Page '")).firstMatch.tap(); p.wait(0.6); p.tap("Pages")
         p.expect(strokes: 2, nil, "the bookmark opens its own page.")
@@ -385,7 +386,12 @@ private extension Person {
     func cover(_ title: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label == %@", "Options for \(title)")).firstMatch }
     func order(_ titles: [String]) -> [String] {
         wait(0.6)
-        return titles.map { ($0, cover($0).frame) }.sorted { abs($0.1.minY - $1.1.minY) > 30 ? $0.1.minY < $1.1.minY : $0.1.minX < $1.1.minX }.map(\.0)
+        // Reading order: rows first, then across.
+        let places: [(title: String, at: Double)] = titles.map { t in
+            let f = cover(t).frame
+            return (t, (Double(f.minY) / 60).rounded() * 10_000 + Double(f.minX))
+        }
+        return places.sorted { $0.at < $1.at }.map { $0.title }
     }
     func rename(_ s: String) { menu("Options", "Rename"); answer(s) }
     /// A note with a name and some strokes, left open.
@@ -407,6 +413,13 @@ private extension Person {
         return out
     }
     func tapInPanel(_ name: String) { app.segmentedControls.buttons[name].firstMatch.tap(); wait(0.5) }
+    /// The menu under a page in the Pages panel's trash. The bar has a button with the same name.
+    func optionsInPanel() {
+        let b = app.buttons.matching(NSPredicate(format: "label == 'Options'")).allElementsBoundByIndex.first { $0.frame.maxX < 320 && $0.frame.minY > 120 }
+        XCTAssertNotNil(b, "the trash has no page in it")
+        b?.tap()
+        wait(0.4)
+    }
     func clearSearch() {
         let f = app.textFields.firstMatch
         f.tap()
