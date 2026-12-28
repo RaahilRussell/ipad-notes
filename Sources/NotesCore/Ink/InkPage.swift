@@ -12,6 +12,8 @@ public struct InkPage: Sendable {
     public private(set) var lines: [Line] = []
     /// How many times the reader was asked, in all.
     public private(set) var reads = 0
+    /// The reader could not run on some line in the last update. Say so, or missing answers look like bad writing.
+    public private(set) var readerFailed = false
     public var judge = InkJudge()
     /// What was read, by the strokes in it.
     private var kept: [[InkStroke]: [InkReading]] = [:]
@@ -21,11 +23,12 @@ public struct InkPage: Sendable {
     /// Give it all the page's pen strokes, in the order they were written, and the lines typed on earlier pages.
     /// A line the reader fails on stays silent and is tried again next time. A cancelled task throws.
     public mutating func update(_ strokes: [InkStroke], typed: [Typed] = [], before: [String] = [], degrees: Bool = false, with reader: some InkReader) throws {
+        readerFailed = false
         let found = LineFinder().lines(in: strokes)
         let byID = Dictionary(strokes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var used: [[InkStroke]: [InkReading]] = [:]
-        func read(_ ids: [StrokeID]) throws -> [InkReading] {
-            let ink = ids.compactMap { byID[$0] }
+        func read(_ ids: [StrokeID], sign: [StrokeID] = []) throws -> [InkReading] {
+            let ink = ids.compactMap { byID[$0] }.flatMap { sign == [$0.id] ? $0.asTwoLines : [$0] }
             if let r = used[ink] ?? kept[ink] { used[ink] = r; return r }
             reads += 1
             do {
@@ -36,7 +39,7 @@ public struct InkPage: Sendable {
                 // Keep what is done, so it is not read twice.
                 kept.merge(used) { a, _ in a }
                 throw stop
-            } catch { return [] }
+            } catch { readerFailed = true; return [] }
         }
 
         var entries = found.map { (y: $0.middle, h: $0.size, x: $0.frame.x, entry: Entry.written($0)) }
@@ -55,9 +58,9 @@ public struct InkPage: Sendable {
             case .written(let line):
                 let result: InkResult
                 if case .column(let parts) = line.kind {
-                    result = judge.judgeColumn(line, try parts.map(read), above: above, degrees: degrees)
+                    result = judge.judgeColumn(line, try parts.map { try read($0) }, above: above, degrees: degrees)
                 } else {
-                    result = judge.judge(line, try read(line.strokes), strokes: line.strokes.compactMap { byID[$0] }, above: above, degrees: degrees)
+                    result = judge.judge(line, try read(line.strokes, sign: line.sign), strokes: line.strokes.compactMap { byID[$0] }, above: above, degrees: degrees)
                 }
                 above += result.below
                 out.append(Line(line: line, result: result))

@@ -4,7 +4,7 @@ import Testing
 
 /// Set INK_FULL=1 for the full count and the speed limits, with an optimized build:
 /// `INK_FULL=1 swift test -Xswiftc -O --scratch-path .build/fast --filter Ink`.
-private let isFull = ProcessInfo.processInfo.environment["INK_FULL"] != nil
+let isFull = ProcessInfo.processInfo.environment["INK_FULL"] != nil
 private let many = isFull ? 20_000 : 200
 
 private func text(_ s: String) -> [Written] { [.text(s)] }
@@ -23,16 +23,16 @@ private func page(_ rows: [[Written]], seed: UInt64 = 1, mess: Double = 1, pitch
 }
 
 /// A random sum, with the units and names left out: those are about words, not places.
-private func sum(_ r: inout SeededRandom, _ depth: Int = 0) -> [Written] {
+func randomSum(_ r: inout SeededRandom, _ depth: Int = 0) -> [Written] {
     func number() -> [Written] {
         let whole = String(Int.random(in: 0...([9, 99, 999].randomElement(using: &r)!), using: &r))
         return text(Int.random(in: 0..<5, using: &r) == 0 ? whole + "." + String(Int.random(in: 1...99, using: &r)) : whole)
     }
     func term() -> [Written] {
         switch Int.random(in: 0..<(depth > 1 ? 5 : 14), using: &r) {
-        case 5: text("(") + sum(&r, depth + 1) + text(")")
-        case 6, 7: [.over(sum(&r, depth + 1), sum(&r, depth + 1))]
-        case 8: [.root(sum(&r, depth + 1))]
+        case 5: text("(") + randomSum(&r, depth + 1) + text(")")
+        case 6, 7: [.over(randomSum(&r, depth + 1), randomSum(&r, depth + 1))]
+        case 8: [.root(randomSum(&r, depth + 1))]
         case 9, 10: number() + [.raised(depth == 0 && Bool.random(using: &r) ? text("1+2") : text(String(Int.random(in: 2...12, using: &r))))]
         case 11: number() + text("%")
         case 12: text(String(Int.random(in: 1...9, using: &r)) + "!")
@@ -71,7 +71,7 @@ private func sum(_ r: inout SeededRandom, _ depth: Int = 0) -> [Written] {
         var right = 0, unclear = 0, silent = 0, other = 0, wrong: [String] = []
         for seed in first..<(first + many) {
             var r = SeededRandom(seed: UInt64(seed))
-            let row = sum(&r) + text("=")
+            let row = randomSum(&r) + text("=")
             let (p, reader, hand) = try page([row], seed: UInt64(seed), shapes: shapes)
             // The truth: every stroke, in order.
             let truth = try? LatexSource.read(reader.latex(hand.strokes)).text

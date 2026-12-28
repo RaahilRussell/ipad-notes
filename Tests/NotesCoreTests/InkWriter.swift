@@ -82,11 +82,11 @@ enum HandShapes {
 }
 
 /// What to write.
-indirect enum Written {
+indirect enum Written: Sendable {
     case text(String), gap(Double), raised([Written]), low([Written]), over([Written], [Written]), root([Written])
 }
 /// The same with its strokes.
-indirect enum Inked {
+indirect enum Inked: Sendable {
     case symbol(Character, Set<StrokeID>), raised([Inked]), low([Inked]), over(StrokeID, [Inked], [Inked]), root(StrokeID, [Inked])
 
     /// What a perfect reader would say if it saw only some of the strokes. Part of a symbol is read as "?".

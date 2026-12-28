@@ -60,7 +60,7 @@ struct InkMark: Sendable {
     }
     /// "=" written without lifting the pen: across, back and across again.
     var isJoinedEquals: Bool {
-        guard box.width >= 5, box.height >= box.width * 0.12, box.height <= box.width * 0.85 else { return false }
+        guard box.width >= 5, box.height >= box.width * 0.12, box.height <= box.width * 0.8 else { return false }
         var ends = [points[0].x], way = 0.0
         for p in points.dropFirst() {
             let d = p.x - ends[ends.count - 1]
@@ -72,6 +72,20 @@ struct InkMark: Sendable {
         let q = points.count / 4
         return q > 0 && abs(points[q].y - a.y) < box.height * 0.4 && abs(points[points.count - 1 - q].y - b.y) < box.height * 0.4
             && abs(a.y - b.y) > box.height * 0.35
+    }
+}
+
+extension InkStroke {
+    /// An "=" written in one go, as its two lines. The model takes the whole for a z.
+    var asTwoLines: [InkStroke] {
+        guard let mark = InkMark(self, order: 0), mark.isJoinedEquals, let a = points.first, let b = points.last else { return [self] }
+        // The first line ends furthest from where it began, and the last begins furthest from where it ends.
+        let half = points.count / 2, toRight = points[points.count / 4].x > a.x
+        let one = points.indices.prefix(half).max { toRight ? points[$0].x < points[$1].x : points[$0].x > points[$1].x }!
+        let endsRight = points[points.count - 1 - points.count / 4].x < b.x
+        let two = points.indices.suffix(points.count - half).min { endsRight ? points[$0].x < points[$1].x : points[$0].x > points[$1].x }!
+        guard one > 0, two < points.count - 1 else { return [self] }
+        return [InkStroke(id: id, points: Array(points[...one])), InkStroke(id: id, points: Array(points[two...]))]
     }
 }
 
@@ -218,7 +232,11 @@ public struct LineFinder: Sendable {
     /// A number and a dot in front, then a wide space, as in "1. 5 + 5 =". Read as part of the sum it would be 1.5.
     private func label(_ marks: [InkMark], baseline: Double, h: Double) -> (marks: [InkMark], isSure: Bool) {
         let sorted = marks.sorted { $0.box.x < $1.box.x }
-        guard let i = sorted.firstIndex(where: { max($0.box.width, $0.box.height) < h * 0.25 && abs($0.box.center.y - baseline) < h * 0.3 }),
+        guard let i = sorted.firstIndex(where: { dot in
+            max(dot.box.width, dot.box.height) < h * 0.25 && abs(dot.box.center.y - baseline) < h * 0.3
+                // Not the dot of ! or ÷, which has ink above it.
+                && !marks.contains { $0.id != dot.id && $0.box.center.y < dot.box.y && $0.box.gaps(dot.box).across < h * 0.12 && $0.box.width < h * 0.9 && ($0.isLevel || $0.box.width < h * 0.3) && $0.box.maxY < dot.box.y }
+        }),
               i > 0, i < 6, i + 1 < sorted.count else { return ([], false) }
         let front = sorted[...i], rest = sorted[(i + 1)...]
         // Only digits: ink as tall as the writing, close together.

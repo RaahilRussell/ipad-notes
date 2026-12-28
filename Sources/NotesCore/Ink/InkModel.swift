@@ -43,21 +43,18 @@ public struct InkVocabulary: Hashable, Sendable {
 }
 
 /// The two halves of the model: the encoder once for a drawing, then the decoder once for each token.
-/// Its owner makes sure it is used by one reading at a time, if it needs that.
 public protocol InkModel: Sendable {
-    /// What the encoder made of the drawing (`cross`).
+    /// What the encoder made of the drawing.
     associatedtype Memory
-    var layers: Int { get }
-    var heads: Int { get }
-    /// Numbers for each head, key and token (`dh`).
-    var width: Int { get }
+    /// What the decoder keeps of each beam's tokens so far.
+    associatedtype Past
     func encode(_ image: InkImage) throws -> Memory
-    /// `tokens` holds the last token of each beam. `past` has shape (layers, 2, beams, heads, position, width).
-    /// Gives the log chances of the next token, (beams, vocabulary), and `past` with this token added.
-    func step(_ tokens: [Int], position: Int, memory: Memory, past: [Float]) throws -> (chances: [Float], past: [Float])
+    /// `tokens` holds the last token of each beam, and `parents` the row of the step before that it goes on from.
+    /// Gives the log chances of the next token, beam after beam. `past` is nil in the first step.
+    func step(_ tokens: [Int], parents: [Int], position: Int, memory: Memory, past: Past?) throws -> (chances: [Float], past: Past)
 }
 
-public enum InkModelError: Error { case badOutput }
+public enum InkModelError: Error { case badOutput, missing(String) }
 
 /// Follows the most likely few readings at once.
 public struct BeamSearch: Sendable {
@@ -80,15 +77,14 @@ public struct BeamSearch: Sendable {
     public func run<M: InkModel>(_ model: M, _ image: InkImage) throws -> [Result] {
         guard beams > 0, steps > 0 else { return [] }
         let memory = try model.encode(image)
-        var past: [Float] = [], done: [Result] = []
+        var past: M.Past?, done: [Result] = []
         var alive = [Beam(ids: [InkVocabulary.begin], chances: [], score: 0, parent: 0)]
         for t in 0..<steps {
             // The person may have gone on writing.
             try Task.checkCancellation()
-            let (chances, next) = try model.step(alive.map { $0.ids.last! }, position: t, memory: memory, past: past)
-            let size = chances.count / alive.count, block = model.heads * (t + 1) * model.width
-            guard size > InkVocabulary.end, chances.count == size * alive.count, !chances.contains(where: \.isNaN),
-                  next.count == model.layers * 2 * alive.count * block else { throw InkModelError.badOutput }
+            let (chances, next) = try model.step(alive.map { $0.ids.last! }, parents: alive.map(\.parent), position: t, memory: memory, past: past)
+            let size = chances.count / alive.count
+            guard size > InkVocabulary.end, chances.count == size * alive.count, !chances.contains(where: \.isNaN) else { throw InkModelError.badOutput }
 
             var found: [Beam] = []
             for (n, b) in alive.enumerated() {
@@ -108,12 +104,11 @@ public struct BeamSearch: Sendable {
                 } else { kept.append(c) }
                 if kept.count == beams { break }
             }
-            let count = alive.count
             alive = kept
+            past = next
             // The original divides by the length with the begin mark here, and without it below.
             guard let first = kept.first else { break }
             if done.count >= beams, done.map(\.average).max()! > first.score / Double(first.ids.count) { break }
-            past = Self.select(next, kept.map(\.parent), of: count, layers: model.layers, block: block)
         }
         let open = alive.map { (Result(ids: Array($0.ids.dropFirst()), chances: $0.chances, score: $0.score, isFinished: false), $0.score / Double($0.ids.count)) }
         let all = done.map { ($0, $0.average) } + open
@@ -128,16 +123,6 @@ public struct BeamSearch: Sendable {
             if best.count > count { best.removeLast() }
         }
         return best.map(\.1)
-    }
-
-    /// The keys and values of the beams that go on, taken from those of all.
-    static func select(_ past: [Float], _ parents: [Int], of count: Int, layers: Int, block: Int) -> [Float] {
-        var out: [Float] = []
-        out.reserveCapacity(layers * 2 * parents.count * block)
-        for part in 0..<(layers * 2) {
-            for p in parents { out += past[((part * count + p) * block)..<((part * count + p + 1) * block)] }
-        }
-        return out
     }
 }
 

@@ -2,29 +2,16 @@ import Foundation
 import Testing
 @testable import NotesCore
 
-/// Gives chances from a table: what is likely after each run of tokens. Its keys and values are the tokens so far,
-/// so a mix-up of beams shows.
+/// Gives chances from a table: what is likely after each run of tokens. It keeps each beam's tokens itself and only
+/// follows `parents`, as the real one does, so a mix-up of beams gives the wrong chances.
 private struct TableModel: InkModel {
-    let layers = 2, heads = 2, width = 1, size: Int
+    let size: Int
     var next: @Sendable ([Int]) -> [Double]
     func encode(_ image: InkImage) -> Int { image.width }
-    func step(_ tokens: [Int], position: Int, memory: Int, past: [Float]) throws -> (chances: [Float], past: [Float]) {
-        let n = tokens.count
-        var chances: [Float] = [], out: [Float] = []
-        // The numbers of block (part, beam) are heads × position.
-        func block(_ part: Int, _ b: Int, _ head: Int) -> [Float] {
-            let start = ((part * n + b) * heads + head) * position
-            return Array(past[start..<(start + position)])
-        }
-        for part in 0..<(layers * 2) { for b in 0..<n { for h in 0..<heads { out += block(part, b, h) + [Float(tokens[b])] } } }
-        for b in 0..<n {
-            let whole = block(0, b, 0).map { Int($0) } + [tokens[b]]
-            // Every layer and head holds the same story.
-            for part in 0..<(layers * 2) { for h in 0..<heads { #expect(block(part, b, h).map { Int($0) } + [tokens[b]] == whole) } }
-            #expect(whole.first == InkVocabulary.begin && whole.count == position + 1)
-            chances += next(Array(whole.dropFirst())).map { Float(log($0)) }
-        }
-        return (chances, out)
+    func step(_ tokens: [Int], parents: [Int], position: Int, memory: Int, past: [[Int]]?) -> (chances: [Float], past: [[Int]]) {
+        let kept = zip(tokens, parents).map { (past?[$1] ?? []) + [$0] }
+        #expect(kept.allSatisfy { $0.first == InkVocabulary.begin && $0.count == position + 1 })
+        return (kept.flatMap { next(Array($0.dropFirst())).map { Float(log($0)) } }, kept)
     }
 }
 private let dot = InkImage([[Point(0, 0), Point(1, 1)]])!
@@ -136,20 +123,15 @@ private let dot = InkImage([[Point(0, 0), Point(1, 1)]])!
     @Test func theBestFewKeepTheirOrder() {
         #expect(BeamSearch.top(3, of: [1, 5, 5, 0, 7][...]) == [4, 1, 2])
         #expect(BeamSearch.top(9, of: [1, 2][...]) == [1, 0])
-        // Two parts, three beams, blocks of two numbers.
-        let past: [Float] = [0, 1, 10, 11, 20, 21, 100, 101, 110, 111, 120, 121]
-        #expect(BeamSearch.select(past, [2, 0], of: 3, layers: 1, block: 2) == [20, 21, 0, 1, 120, 121, 100, 101])
     }
     @Test func badOutputIsAnErrorNotAReading() {
         struct Bad: InkModel {
-            let layers = 1, heads = 1, width = 1
-            var chances: [Float], past: [Float]
+            var chances: [Float]
             func encode(_ image: InkImage) {}
-            func step(_ tokens: [Int], position: Int, memory: Void, past: [Float]) -> (chances: [Float], past: [Float]) { (chances, self.past) }
+            func step(_ tokens: [Int], parents: [Int], position: Int, memory: Void, past: Int?) -> (chances: [Float], past: Int) { (chances, 0) }
         }
-        #expect(throws: InkModelError.self) { try BeamSearch().run(Bad(chances: [0, 0, .nan, 0], past: [0, 0]), dot) }
-        #expect(throws: InkModelError.self) { try BeamSearch().run(Bad(chances: [], past: [0, 0]), dot) }
-        #expect(throws: InkModelError.self) { try BeamSearch().run(Bad(chances: [0, 0, 0, 0], past: [0]), dot) }
+        #expect(throws: InkModelError.self) { try BeamSearch().run(Bad(chances: [0, 0, .nan, 0]), dot) }
+        #expect(throws: InkModelError.self) { try BeamSearch().run(Bad(chances: []), dot) }
     }
     @Test func aCancelledReadingStops() async {
         let m = TableModel(size: 4) { _ in [1e-9, 1e-9, 1e-9, 1] }

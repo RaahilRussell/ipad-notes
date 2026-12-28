@@ -60,6 +60,8 @@ public struct InkJudge: Sendable {
         var unsure = strokesOf(doubts, tokens.count, places, all: line.strokes)
         if !line.maybeLabel.isEmpty { unsure = doubts.isEmpty ? line.maybeLabel : unsure }
         unsure += line.loose
+        // An "=" in one stroke looks like a flat z.
+        if line.sign.count == 1, known.contains("z") { unsure += line.sign }
         let isUnsure = !unsure.isEmpty
         // A page of notes has many letters the reader is unsure of. A sum has a few symbols at most.
         let mayAsk = doubts.count <= max(2, tokens.count / 3) && tokens.contains(where: LatexSource.isDigit)
