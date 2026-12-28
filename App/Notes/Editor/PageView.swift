@@ -18,6 +18,7 @@ struct PageView: UIViewRepresentable {
         let c = PageCanvas()
         context.coordinator.attach(c)
         app.canvas.canvas = c
+        app.canvas.stack = nil
         return c
     }
     func updateUIView(_ c: PageCanvas, context: Context) { context.coordinator.update(self, dark: scheme == .dark) }
@@ -37,6 +38,25 @@ struct PageView: UIViewRepresentable {
         private var strokeTool: ToolState?, watchedTool: ToolState?, erasedShapes: Set<ItemID> = []
         private var track: [Point] = [], hold: Timer?
         private var oneFinger: [UISwipeGestureRecognizer] = []
+        /// Set when this page is one of several under one another. Then this canvas belongs to its page for good.
+        weak var stack: PageStackView?
+        /// Called once PencilKit has drawn the ink.
+        var drawn: (() -> Void)?
+        private var ended = Date.distantPast
+        /// The Pencil is down here, and it is not the start of a pinch.
+        var isWriting: Bool { penDown && !fingers.areTogether }
+        /// Ink of this page may still be on its way, so its canvas must stay.
+        var isBusy: Bool { penDown || commitWaiting || changed || !erasedShapes.isEmpty || Date().timeIntervalSince(ended) < 0.5 }
+        var isBare: Bool { last.strokes.isEmpty }
+        /// The page has left the screen. Hands over everything before the canvas goes.
+        func retire() {
+            hold?.invalidate()
+            if penDown { dropStroke() }
+            canvas?.finishEditing()
+            commit()
+            reading?.cancel()
+            stack = nil
+        }
 
         func attach(_ c: PageCanvas) {
             canvas = c
@@ -54,7 +74,8 @@ struct PageView: UIViewRepresentable {
             c.lasso.write = { [weak self] d, items in self?.write(d, items) }
             c.lasso.preview = { [weak self] d in self?.quietly { $0.drawing = d } }
             c.lasso.hasFile = { [weak self] f in self?.view?.session.editor.files.contains { $0.id == f } == true }
-            c.addInteraction(UIPencilInteraction(delegate: self))
+            c.lassoGesture.addTarget(self, action: #selector(looped))
+            if stack == nil { c.addInteraction(UIPencilInteraction(delegate: self)) }
             c.onZoom = { [weak self] z in
                 // Not during a SwiftUI update.
                 DispatchQueue.main.async { self?.view?.app.canvas.zoom = z }
@@ -77,7 +98,7 @@ struct PageView: UIViewRepresentable {
             watch.allowableMovement = .greatestFiniteMagnitude
             let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
             var all: [UIGestureRecognizer] = [watch, tap]
-            for d in [UISwipeGestureRecognizer.Direction.left, .right] {
+            for d in stack == nil ? [UISwipeGestureRecognizer.Direction.left, .right] : [] {
                 for n in [1, 2] {
                     let s = UISwipeGestureRecognizer(target: self, action: #selector(swiped))
                     s.direction = d
@@ -133,6 +154,7 @@ struct PageView: UIViewRepresentable {
             applyTool()
         }
         private func catchUp() {
+            if let stack { return stack.sync() }
             guard let v = view else { return }
             let s = v.session, p = s.current
             update(PageView(app: v.app, session: s, pageID: p, page: s.editor.page(p), ink: s.editor.ink(p), state: s.states[p],
@@ -249,7 +271,8 @@ struct PageView: UIViewRepresentable {
             if c.overrideUserInterfaceStyle != style { c.overrideUserInterfaceStyle = style }
             c.pageSize = page.size
             c.paper.look = PaperView.Look(paper: page.paper, size: page.size, dark: dark, isPDF: page.background != nil)
-            let near = [v.session.neighbor(1), v.session.neighbor(-1)].compactMap { $0 }.compactMap { v.app.pdfs.page(v.session.editor.page($0)?.background, in: v.session) }
+            // In a stack, the pages beside it have their own pictures.
+            let near = (stack == nil ? [v.session.neighbor(1), v.session.neighbor(-1)] : []).compactMap { $0 }.compactMap { v.app.pdfs.page(v.session.editor.page($0)?.background, in: v.session) }
             let pdf = v.app.pdfs.page(page.background, in: v.session)
             c.paper.setPDF(pdf, neighbors: near)
             if pdf == nil, page.background != nil, toldMissing.insert(page.id).inserted {
@@ -331,13 +354,16 @@ struct PageView: UIViewRepresentable {
             if changed { commit() }
             strokeTool = t
             view?.session.isDrawing = true
+            _ = stack?.came(to: self)
             // Once every recognizer has heard of the touch, because a palm that landed first must not stop the Pencil.
             DispatchQueue.main.async { [weak self] in self?.dropPinchedStroke() }
             canvas?.items.select(nil)
         }
         func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
             penDown = false
+            ended = Date()
             view?.session.isDrawing = false
+            stack?.wrote()
             // The finished stroke can arrive just after this call.
             commitSoon()
             // If another tool was chosen meanwhile, its turn comes once the stroke is handed over.
@@ -447,8 +473,13 @@ struct PageView: UIViewRepresentable {
 
         // MARK: Other touches
 
+        func canvasViewDidFinishRendering(_ canvasView: PKCanvasView) { drawn?(); drawn = nil }
+        @objc private func looped(_ g: LassoGesture) { if g.state == .began { _ = stack?.came(to: self) } }
+
         @objc private func tapped(_ g: UITapGestureRecognizer) {
             guard let c = canvas, let v = view, canEdit else { return }
+            // The first tap outside only ends typing, also on another page.
+            if stack?.came(to: self) == true { return }
             let p = c.pagePoint(g), hit = c.items.item(at: p)
             // With the pen, only a finger can ask about an answer, because the Pencil writes there.
             if hit == nil, !c.items.isEditing, !v.tools.draws || c.drawingPolicy == .pencilOnly && !penDown, let l = c.math.line(at: p) { return c.math.showMenu(l) }
@@ -482,8 +513,7 @@ struct PageView: UIViewRepresentable {
             guard let v = view else { return }
             let s = v.session
             guard let next = s.neighbor(g.direction == .left ? 1 : -1) else {
-                // Past the last page: a new one, unless the last is still empty.
-                if g.direction == .left, canEdit, let page = v.page, !page.items.isEmpty || page.background != nil || s.drawing(page.id) != nil { v.app.addPage(to: s, at: s.editor.order.count); v.app.tell("Page added") }
+                if g.direction == .left, canEdit { v.app.goPastEnd(s) }
                 return
             }
             Task { await s.show(next) }

@@ -31,9 +31,14 @@ final class AppState {
     let thumbnails = Thumbnails()
     let backup = BackupFolder()
     let canvas = CanvasLink()
-    var tools: ToolState { didSet { if tools != oldValue { store(tools); canvas.canvas?.toolChosen?(tools) } } }
+    var tools: ToolState { didSet { if tools != oldValue { store(tools); canvas.toolChosen(tools) } } }
     /// Read Only. Whatever is being typed or drawn is finished first.
-    var isReading = false { willSet { if newValue, !isReading { canvas.canvas?.settle?(); canvas.canvas?.finishEditing() } } }
+    var isReading = false { willSet { if newValue, !isReading { canvas.settle(); canvas.finishEditing() } } }
+    /// Pages under one another, instead of one at a time.
+    var scrollsPages = false {
+        willSet { if newValue != scrollsPages { canvas.settle(); canvas.finishEditing() } }
+        didSet { if !isTest { UserDefaults.standard.set(scrollsPages, forKey: "scrollsPages") } }
+    }
     private let isTest: Bool
 
     init() {
@@ -54,6 +59,7 @@ final class AppState {
             return
         }
         tools = UserDefaults.standard.data(forKey: "tools").flatMap { try? JSONDecoder().decode(ToolState.self, from: $0) } ?? ToolState()
+        scrollsPages = UserDefaults.standard.bool(forKey: "scrollsPages")
     }
 
     private func store(_ t: ToolState) {
@@ -83,7 +89,7 @@ final class AppState {
 
     /// Asks the system for time to finish saving.
     func saveBeforeLeaving() {
-        canvas.canvas?.finishEditing()
+        canvas.finishEditing()
         var task = UIBackgroundTaskIdentifier.invalid
         func end() {
             guard task != .invalid else { return }
@@ -100,8 +106,8 @@ final class AppState {
     // MARK: Undo
 
     /// A stroke still being drawn is dropped first, or it would come back with the ink that was undone.
-    func undo(_ s: Session) { guard !isReading else { return }; canvas.canvas?.settle?(); s.undo(); canvas.canvas?.catchUp?() }
-    func redo(_ s: Session) { guard !isReading else { return }; canvas.canvas?.settle?(); s.redo(); canvas.canvas?.catchUp?() }
+    func undo(_ s: Session) { guard !isReading else { return }; canvas.settle(); s.undo(); canvas.catchUp() }
+    func redo(_ s: Session) { guard !isReading else { return }; canvas.settle(); s.redo(); canvas.catchUp() }
 
     // MARK: Opening and making
 
@@ -115,7 +121,7 @@ final class AppState {
         guard url.isFileURL else { return }
         for _ in 0..<100 where !model.isReady { try? await Task.sleep(for: .seconds(0.1)) }
         guard model.isReady else { return }
-        canvas.canvas?.finishEditing()
+        canvas.finishEditing()
         await importPDF(url, into: nil)
         if url.path.contains("/Inbox/") { try? FileManager.default.removeItem(at: url) }
     }
@@ -123,10 +129,18 @@ final class AppState {
     /// A page with the same paper as the one on screen. After a PDF page, a blank one of the same size.
     func addPage(to s: Session, at i: Int) {
         guard !s.isReadOnly, !isReading else { return }
-        canvas.canvas?.finishEditing()
+        canvas.finishEditing()
         let now = s.editor.page(s.current), new = Page(size: now?.size ?? .letter, paper: now?.paper ?? Paper())
         s.change { $0.insert([new], at: i) }
         Task { await s.show(new.id) }
+    }
+
+    /// Past the last page: a new one, unless the last is still empty.
+    func goPastEnd(_ s: Session) {
+        guard !s.isReadOnly, !isReading, let p = s.editor.order.last, s.states[p]?.canEdit == true, let page = s.editor.page(p),
+              !page.items.isEmpty || page.background != nil || s.drawing(p) != nil else { return }
+        addPage(to: s, at: s.editor.order.count)
+        tell("Page added")
     }
 
     /// Reads handwritten math. It loads its model with the first sum.

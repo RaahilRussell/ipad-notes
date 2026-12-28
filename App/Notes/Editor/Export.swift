@@ -73,7 +73,7 @@ extension AppState {
 
     /// Makes a PDF of some pages. Says so if any page could not be included.
     func makePDF(_ s: Session, pages: [PageID]) async -> URL? {
-        canvas.canvas?.finishEditing()
+        canvas.finishEditing()
         var list: [PagePicture] = []
         for p in pages {
             guard var x = await picture(p, in: s) else { continue }
@@ -126,11 +126,11 @@ extension AppState {
         if let page = s.editor.page(p) { return "\(p) \(s.editor.ink(p).map(\.description) ?? "-") \(page.hashValue) \(dark)" }
         return "\(p) \(r?.revision ?? 0) \(r?.ink ?? 0) \(dark)"
     }
-    func image(_ p: PageID, _ s: Session, dark: Bool, app: AppState) async -> UIImage? {
-        let key = Self.key(p, s, dark: dark) as NSString
+    func image(_ p: PageID, _ s: Session, dark: Bool, app: AppState, width: CGFloat = 130) async -> UIImage? {
+        let key = "\(Self.key(p, s, dark: dark)) \(width)" as NSString
         if let i = cache.object(forKey: key) { return i }
         guard let x = await app.picture(p, in: s, dark: dark), !Task.isCancelled else { return nil }
-        let i = await Task.detached(priority: .utility) { x.image(width: 130) }.value
+        let i = await Task.detached(priority: .utility) { x.image(width: width) }.value
         cache.setObject(i, forKey: key, cost: Int(i.size.width * i.size.height * 16))
         return i
     }

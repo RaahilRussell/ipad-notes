@@ -32,7 +32,7 @@ struct EditorScreen: View {
             Button("Cancel", role: .cancel) {}
             Button("Go") {
                 guard let n = Int(number) else { return }
-                app.canvas.canvas?.finishEditing()
+                app.canvas.finishEditing()
                 let p = session.editor.order[min(max(n, 1), session.editor.order.count) - 1]
                 Task { await session.show(p) }
             }
@@ -139,6 +139,7 @@ struct EditorScreen: View {
                     Picker("Color", selection: paper(\.color, page)) { ForEach(PaperColor.allCases, id: \.self) { Text($0.rawValue.capitalized) } }
                 }.disabled(locked)
             }
+            Toggle("Scroll Through Pages", isOn: Binding { app.scrollsPages } set: { app.scrollsPages = $0 })
             Toggle("Answer Handwritten Math", isOn: Binding { app.tools.answersInk } set: { app.tools.answersInk = $0 })
             Toggle("Angles in Degrees", isOn: Binding { app.tools.degrees } set: { app.tools.degrees = $0 })
             Toggle("Compact Mode", isOn: Binding { app.tools.isCompact } set: { app.tools.isCompact = $0 })
@@ -146,7 +147,7 @@ struct EditorScreen: View {
             Button("Move Page to Trash", systemImage: "trash", role: .destructive) { session.change { $0.trash(session.current, date: Date()) }; showCurrent() }
                 .disabled(locked || session.editor.order.count < 2)
             Divider()
-            Button("Earlier Versions", systemImage: "clock.arrow.circlepath") { app.canvas.canvas?.finishEditing(); showsVersions = true }
+            Button("Earlier Versions", systemImage: "clock.arrow.circlepath") { app.canvas.finishEditing(); showsVersions = true }
             Button("Settings", systemImage: "gearshape") { showsSettings = true }
         } label: { menuIcon("ellipsis", tint) }.accessibilityLabel("Options")
             .popover(isPresented: Binding { showsFind && missing.contains(.search) } set: { showsFind = $0 }) { FindPanel { showsFind = false }.frame(minWidth: 300, idealWidth: 360, minHeight: 420) }
@@ -171,10 +172,16 @@ struct EditorScreen: View {
         let p = session.current, state = session.states[p]
         return ZStack {
             Theme.background
+            if app.scrollsPages {
+                StackView(app: app, session: session, order: session.editor.order, current: p, jumps: session.jumps,
+                          shown: session.seen.map { .init(id: $0, page: session.editor.page($0), ink: session.editor.ink($0), state: session.states[$0]) },
+                          tools: app.tools, isReading: app.isReading, topRoom: topRoom)
+            } else {
             PageView(app: app, session: session, pageID: p, page: session.editor.page(p), ink: session.editor.ink(p), state: state,
                      tools: app.tools, isReading: app.isReading, topRoom: topRoom)
                 .opacity(session.editor.page(p) == nil ? 0 : 1)
             if let state { PageProblem(session: session, page: p, state: state) }
+            }
         }
         .overlay(alignment: .top) {
             if !app.isReading, !session.isReadOnly { ToolMenu(session: session).padding(.top, app.tools.isCompact ? 72 : 8) }
@@ -199,7 +206,7 @@ struct EditorScreen: View {
     }
 
     private func turn(_ n: Int) {
-        app.canvas.canvas?.finishEditing()
+        app.canvas.finishEditing()
         if let p = session.neighbor(n) { Task { await session.show(p) } }
     }
     private func showCurrent() { Task { await session.show(session.current) } }
@@ -212,7 +219,7 @@ struct EditorScreen: View {
         }
     }
     private func goHome() {
-        app.canvas.canvas?.finishEditing()
+        app.canvas.finishEditing()
         Task { await app.model.goHome() }
     }
 }
@@ -318,7 +325,7 @@ struct TabStrip: View {
     @Environment(AppState.self) private var app
     var body: some View {
         HStack(spacing: 4) {
-            IconButton(name: "Library", symbol: "house") { app.canvas.canvas?.finishEditing(); Task { await app.model.goHome() } }
+            IconButton(name: "Library", symbol: "house") { app.canvas.finishEditing(); Task { await app.model.goHome() } }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) { ForEach(app.model.tabs, id: \.self) { tab($0) } }
             }
@@ -328,10 +335,10 @@ struct TabStrip: View {
     private func tab(_ id: DocumentID) -> some View {
         let on = id == app.model.current, title = app.model.sessions[id]?.editor.title ?? ""
         return HStack(spacing: 4) {
-            Button { app.canvas.canvas?.finishEditing(); Task { await app.model.open(id) } } label: {
+            Button { app.canvas.finishEditing(); Task { await app.model.open(id) } } label: {
                 Text(title).font(.footnote.weight(on ? .semibold : .regular)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).frame(height: 34).contentShape(Rectangle())
             }.accessibilityAddTraits(on ? .isSelected : [])
-            Button { app.canvas.canvas?.finishEditing(); Task { await app.model.close(id) } } label: {
+            Button { app.canvas.finishEditing(); Task { await app.model.close(id) } } label: {
                 Image(systemName: "xmark").font(.caption2.bold()).frame(width: 30, height: 34).contentShape(Rectangle())
             }.accessibilityLabel("Close \(title)")
         }
@@ -481,7 +488,7 @@ struct PagesPanel: View {
     private func cell(_ p: PageID) -> some View {
         let n = session.editor.order.firstIndex(of: p)
         return VStack(spacing: 4) {
-            Button { if tab != 2 { app.canvas.canvas?.finishEditing(); Task { await session.show(p) } } } label: {
+            Button { if tab != 2 { app.canvas.finishEditing(); Task { await session.show(p) } } } label: {
                 Thumbnail(session: session, page: p, dark: scheme == .dark)
                     .overlay { RoundedRectangle(cornerRadius: 4).stroke(p == session.current && tab != 2 ? Theme.accent : Theme.small.opacity(0.3), lineWidth: p == session.current && tab != 2 ? 2.5 : 1) }
             }.buttonStyle(.plain).accessibilityLabel(n.map { "Page \($0 + 1)" } ?? "Page in trash")
@@ -542,7 +549,7 @@ struct SearchResults: View {
         } else {
             List(sorted, id: \.self) { h in
                 Button {
-                    app.canvas.canvas?.finishEditing()
+                    app.canvas.finishEditing()
                     Task { await app.model.open(h.document, page: h.page); done() }
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {

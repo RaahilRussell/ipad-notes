@@ -34,6 +34,14 @@ public final class DocumentSession<Drawing> {
     public private(set) var states: [PageID: PageState] = [:]
     public private(set) var saveState = SaveState.saved
     public private(set) var current: PageID
+    /// When scrolling through pages: those on screen. They stay in memory. Empty when one page shows at a time.
+    public private(set) var seen: Set<PageID> = []
+    @ObservationIgnored private var clear: Set<PageID> = []
+    /// Goes up each time a page is asked for, and not when scrolling reaches one.
+    public private(set) var jumps = 0
+    /// Page sizes met so far. They are not in the list of pages, so a page never loaded has the usual size for now.
+    @ObservationIgnored private var sizes: [PageID: PageSize] = [:]
+    @ObservationIgnored private let usualSize: PageSize
     public let source: OpenedDocument.Source
     public let isReadOnly: Bool
     /// True for a one-tap note. If nothing is written, it goes away when closed.
@@ -53,6 +61,7 @@ public final class DocumentSession<Drawing> {
 
     public init(_ opened: OpenedDocument, store: DocumentStore, worker: DiskWorker, codec: InkCodec<Drawing>) {
         editor = DocumentEditor(opened.manifest)
+        usualSize = opened.manifest.size
         source = opened.source
         isReadOnly = opened.isReadOnly
         current = opened.manifest.pages.first?.id ?? PageID()
@@ -75,13 +84,34 @@ public final class DocumentSession<Drawing> {
     public func show(_ p: PageID) async {
         guard editor.order.contains(p) else { return }
         current = p
+        jumps += 1
         await load(p)
         guard current == p else { return }
-        let near = Set([p, neighbor(-1), neighbor(1)].compactMap { $0 })
-        for n in near { await load(n) }
+        await tidy()
+    }
+    public func size(of p: PageID) -> PageSize { editor.page(p)?.size ?? sizes[p] ?? usualSize }
+    /// Scrolling has moved. `showing` are the pages on screen, `clearly` those that show well enough not to scroll to them.
+    public func scrolled(to p: PageID, showing: Set<PageID>, clearly: Set<PageID>) {
+        let there = showing.intersection(editor.order)
+        clear = clearly.intersection(there)
+        if editor.order.contains(p), current != p { current = p }
+        guard seen != there else { return }
+        seen = there
+        if !there.isEmpty { Task { await tidy() } }
+    }
+    /// The person writes or taps on a page that is on screen. Nothing moves.
+    public func touched(_ p: PageID) { if seen.contains(p), current != p { current = p } }
+
+    /// Gets the pages around ready, and lets go of far ones.
+    private func tidy() async {
+        var near: Set<PageID> { Set([current, neighbor(-1), neighbor(1)].compactMap { $0 }).union(seen) }
+        // Asked again each time, because scrolling goes on while a page loads.
+        var tried: Set<PageID> = []
+        while let n = near.first(where: { states[$0] == nil && !tried.contains($0) }) { tried.insert(n); await load(n) }
         // A running save may not be on disk yet, so wait for "saved" before freeing anything.
         guard saveState == .saved, !editor.hasUnsaved else { return }
         for far in states.keys where !near.contains(far) && far != current && states[far]?.canEdit == true {
+            sizes[far] = editor.page(far)?.size
             editor.unload(far)
             if editor.page(far) == nil { states[far] = nil }
         }
@@ -115,6 +145,7 @@ public final class DocumentSession<Drawing> {
         }
     }
     private func accept(_ c: PageContent, _ drawing: Drawing?, as state: PageState) {
+        sizes[c.page.id] = c.page.size
         var id: InkID?
         if c.ink != nil {
             guard let d = drawing else { states[c.page.id] = .damaged; return }
@@ -170,12 +201,14 @@ public final class DocumentSession<Drawing> {
     private func step(_ body: (inout DocumentEditor) -> PageID?) {
         var place: PageID?
         change { place = body(&$0) }
-        if let place, place != current { go(to: place) }
+        guard let place else { return }
+        if clear.contains(place) { current = place } else if place != current || !seen.isEmpty { go(to: place) }
     }
     /// Changes page at once, then loads it, unless the person has moved on by then.
     private func go(to p: PageID) {
         current = p
-        Task { if current == p { await show(p) } }
+        jumps += 1
+        Task { if current == p { await load(p); if current == p { await tidy() } } }
     }
 
     private func noteChange() {
