@@ -31,6 +31,8 @@ public struct InkLine: Hashable, Sendable {
     public var middle: Double
     /// Ink that may be a list number, as in "1. 5 + 5 =", or may be part of the sum.
     public var maybeLabel: [StrokeID] = []
+    /// Ink so close that it may belong to the sum, but that did not fit anywhere in it.
+    public var loose: [StrokeID] = []
 }
 
 /// A stroke with what the grouping asks about it, worked out once.
@@ -58,7 +60,7 @@ struct InkMark: Sendable {
     }
     /// "=" written without lifting the pen: across, back and across again.
     var isJoinedEquals: Bool {
-        guard box.width >= 5, box.height >= box.width * 0.12, box.height <= box.width * 0.6 else { return false }
+        guard box.width >= 5, box.height >= box.width * 0.12, box.height <= box.width * 0.85 else { return false }
         var ends = [points[0].x], way = 0.0
         for p in points.dropFirst() {
             let d = p.x - ends[ends.count - 1]
@@ -69,7 +71,7 @@ struct InkMark: Sendable {
         // The first and last parts are level.
         let q = points.count / 4
         return q > 0 && abs(points[q].y - a.y) < box.height * 0.4 && abs(points[points.count - 1 - q].y - b.y) < box.height * 0.4
-            && abs(a.y - b.y) > box.height * 0.5
+            && abs(a.y - b.y) > box.height * 0.35
     }
 }
 
@@ -101,6 +103,7 @@ public struct LineFinder: Sendable {
         for l in out { for s in l.strokes { owners[s, default: 0] += 1 } }
         out.removeAll { $0.strokes.contains { owners[$0]! > 1 } }
         let used = Set(out.flatMap(\.strokes)).union(taken)
+        for i in out.indices { out[i].loose.removeAll { used.contains($0) } }
         out += level.filter { !used.contains($0.id) }.compactMap { column(over: $0, page, used: used) }
         return out.sorted { ($0.middle, $0.frame.x) < ($1.middle, $1.frame.x) }
     }
@@ -183,13 +186,24 @@ public struct LineFinder: Sendable {
         // Two sums on one row, as in "x = 5, y = 6", cannot be told apart here.
         guard !all.contains(where: { signs.contains($0.id) }) else { return nil }
 
+        // Ink further along the row, after a wide space: the sum may have started there.
+        let start = all.map(\.box.x).min()!
+        let before = near.filter { $0.box.maxX < start && $0.box.maxX > start - h * 2.4 && $0.box.y < middle + h * 0.2 && $0.box.maxY > middle - h * 0.2 && $0.box.height < h * 2.6 }
+        // An underline is not part of the sum, unless something hangs from it.
+        let taken = Set(all.map(\.id)), whole = all.reduce(box) { $0.union($1.box) }
+        let others = near.filter { !taken.contains($0.id) && !signs.contains($0.id) }
+        let loose = others.filter { m in
+            guard (all + sign).contains(where: { let g = $0.box.gaps(m.box); return g.down < h * 0.35 && g.across < h * 0.35 }) || whole.contains(m.box.center) else { return false }
+            guard m.isLevel, m.box.width > h * 1.2, m.box.center.y > whole.maxY - h * 0.2 else { return true }
+            return others.contains { $0.id != m.id && !$0.isLevel && $0.box.center.y > m.box.y && $0.box.gaps(m.box).down < h * 0.5 && $0.box.gaps(m.box).across == 0 }
+        }
+
         let digits = left.filter { !$0.isLevel && $0.box.height > h * 0.6 && $0.box.height < h * 1.5 && $0.box.y < middle && $0.box.maxY > middle }
         let bottoms = digits.map(\.box.maxY).sorted(), tall = digits.map(\.box.height).sorted()
         let height = tall.isEmpty ? h : tall[tall.count / 2]
         let baseline = bottoms.isEmpty ? middle + height * 0.5 : bottoms[bottoms.count / 2]
-        let frame = all.reduce(box) { $0.union($1.box) }
         var strokes = (all + sign).sorted { $0.order < $1.order }
-        var line = InkLine(kind: right.isEmpty ? .sum : .statement, strokes: [], sign: sign.map(\.id), frame: frame,
+        var line = InkLine(kind: right.isEmpty ? .sum : .statement, strokes: [], sign: sign.map(\.id), frame: whole,
                            answer: AnswerPlace(x: box.maxX + height * 0.35, baseline: baseline, height: height, endsAtX: false), size: height, middle: middle)
         let label = label(left, baseline: baseline, h: height)
         if label.isSure {
@@ -197,6 +211,7 @@ public struct LineFinder: Sendable {
             line.frame = strokes.dropFirst().reduce(strokes[0].box) { $0.union($1.box) }
         } else { line.maybeLabel = label.marks.map(\.id) }
         line.strokes = strokes.map(\.id)
+        line.loose = (loose + before.filter { m in !loose.contains { $0.id == m.id } }).map(\.id)
         return line
     }
 
@@ -252,14 +267,14 @@ public struct LineFinder: Sendable {
             if let bar = bars.popLast() {
                 let limit = bar.box.width < h * 0.75 ? h * 0.4 : h * 0.75
                 func side(_ up: Bool) -> [InkMark] {
-                    var found: [InkMark] = [], left = rest.filter {
-                        $0.box.center.x > bar.box.x - h * 0.3 && $0.box.center.x < bar.box.maxX + h * 0.3
+                    var found: [InkMark] = [], left = (rest + out).filter {
+                        $0.id != bar.id && $0.box.center.x > bar.box.x - h * 0.3 && $0.box.center.x < bar.box.maxX + h * 0.3
                             && (up ? $0.box.center.y < bar.box.center.y : $0.box.center.y > bar.box.center.y)
                     }
                     while true {
                         let more = left.filter { m in
                             (up ? bar.box.y - m.box.maxY : m.box.y - bar.box.maxY) < limit
-                                || found.contains { let g = $0.box.gaps(m.box); return g.down < h * 0.3 && g.across < h * 0.6 }
+                                || found.contains { let g = $0.box.gaps(m.box); return g.down < h * 0.45 && g.across < h * 0.8 }
                         }
                         if more.isEmpty { return found }
                         found += more
@@ -275,6 +290,11 @@ public struct LineFinder: Sendable {
                 }
                 continue
             }
+            // Parts of a symbol that is here already, such as the foot of a 1.
+            let parts = take { m in
+                m.box.height < h * 1.6 && m.box.width < h * 1.2 && out.contains { let g = $0.box.gaps(m.box); return g.down < h * 0.12 && g.across < h * 0.12 && !$0.isLevel }
+            }
+            if parts { continue }
             // Powers, and small numbers low down, next to ink already taken.
             let raised = take { m in
                 guard m.box.height < h * 1.2, max(m.box.width, m.box.height) > h * 0.12 || !m.isLevel else { return false }
@@ -287,8 +307,8 @@ public struct LineFinder: Sendable {
             if raised { continue }
             // Dots: a decimal point, the dot of an i, of ! and of ÷.
             let dots = take { m in
-                max(m.box.width, m.box.height) < h * 0.4 && abs(m.box.center.y - axis) < h * 0.95 && gap(m.box) < h * 0.7
-                    && out.contains { $0.box.gaps(m.box).across < h * 0.6 && $0.box.gaps(m.box).down < h * 0.6 }
+                max(m.box.width, m.box.height) < h * 0.4 && gap(m.box) < h * 0.7
+                    && out.contains { let g = $0.box.gaps(m.box); return g.across < h * 0.6 && g.down < h * 0.45 }
             }
             if !dots { return out }
         }
@@ -304,7 +324,7 @@ public struct LineFinder: Sendable {
         let close = page.between(r.y - r.width * 3, r.y).filter { isOver($0) && !$0.isLevel && $0.box.maxY < r.maxY + 3 && $0.box.maxY > r.y - r.width * 3 && $0.box.height > 5 }
         guard let last = close.max(by: { $0.box.maxY < $1.box.maxY }) else { return nil }
         let bottom = close.filter { $0.box.maxY > last.box.maxY - last.box.height * 0.6 }.map(\.box.height).sorted()
-        let h = bottom[bottom.count / 2]
+        let h = bottom[bottom.count - 1]
         guard r.y - last.box.maxY < h, r.width > h * 0.8 else { return nil }
 
         // Tall ink makes the rows. Signs and dots join the row they are level with.

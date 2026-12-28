@@ -70,6 +70,13 @@ enum SymbolOrder {
     private static func isOne(_ s: Symbol, _ m: InkMark, _ h: Double) -> Bool {
         let a = s.box, shared = min(a.maxX, m.box.maxX) - max(a.x, m.box.x)
         if shared > min(max(a.width, 1), max(m.box.width, 1)) * 0.4 { return true }
+        // The dot of ! or i, beside the end of a slanted line.
+        for (dot, line) in [(m, s.marks[0]), (s.marks[0], m)] where s.marks.count == 1 {
+            guard max(dot.box.width, dot.box.height) < h * 0.25, line.box.height > h * 0.35, line.box.width < line.box.height * 0.6 else { continue }
+            guard dot.box.y > line.box.maxY - h * 0.05 || dot.box.maxY < line.box.y + h * 0.05 else { continue }
+            let end = line.points.min { $0.distance(to: dot.box.center) < $1.distance(to: dot.box.center) }!
+            if abs(end.x - dot.box.center.x) < h * 0.2 { return true }
+        }
         guard shared > -h * 0.08 else { return false }
         return s.marks.contains { l in m.points.contains { Geometry.distance($0, toPath: l.points) < h * 0.05 } }
     }

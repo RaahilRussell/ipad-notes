@@ -144,7 +144,8 @@ struct Hand {
     }
 
     private mutating func symbol(_ c: Character, x: Double, baseline: Double, scale: Double) -> (Inked, right: Double) {
-        let ways = shapes[c]!, way = chosen[c] ?? Int.random(in: 0..<ways.count, using: &random)
+        guard let ways = shapes[c] else { fatalError("no shape for \(c)") }
+        let way = chosen[c] ?? Int.random(in: 0..<ways.count, using: &random)
         chosen[c] = way
         let turn = mess * some(0.09), sx = scale * wide * (1 + mess * some(0.14)), sy = scale * (1 + mess * some(0.14)), lift = mess * some(0.08) * scale
         let phase = (0..<2).map { _ in Double.random(in: 0...6.28, using: &random) }
@@ -175,6 +176,7 @@ struct Hand {
             case .gap(let g): x += g * scale
             case .text(let s):
                 for c in s {
+                    if c == " " { x += scale * 0.5; continue }
                     let isLoose = "+-×÷=·".contains(c)
                     if isLoose { x += scale * .random(in: 0.05...0.4, using: &random) }
                     let r = symbol(c, x: x, baseline: baseline, scale: scale)

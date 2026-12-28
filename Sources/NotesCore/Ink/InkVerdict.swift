@@ -59,6 +59,7 @@ public struct InkJudge: Sendable {
         doubts.formUnion(misplaced(tokens, places))
         var unsure = strokesOf(doubts, tokens.count, places, all: line.strokes)
         if !line.maybeLabel.isEmpty { unsure = doubts.isEmpty ? line.maybeLabel : unsure }
+        unsure += line.loose
         let isUnsure = !unsure.isEmpty
         // A page of notes has many letters the reader is unsure of. A sum has a few symbols at most.
         let mayAsk = doubts.count <= max(2, tokens.count / 3) && tokens.contains(where: LatexSource.isDigit)
@@ -72,6 +73,8 @@ public struct InkJudge: Sendable {
             }
             return out
         } catch { return out }
+        // Nobody starts a sum with a plus. Its beginning was missed.
+        if source.text.hasPrefix("+"), !isUnsure { out.verdict = mayAsk ? .unclear(line.strokes) : .silent; return out }
         guard !source.hasWords, !Self.isBare(source.text) else { return out }
         out.source = source.text
 
