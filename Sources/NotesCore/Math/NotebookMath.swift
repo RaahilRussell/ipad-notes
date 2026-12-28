@@ -58,14 +58,25 @@ public enum NotebookMath {
         return lines.map { solve($0.trimmingCharacters(in: .whitespacesAndNewlines), &env, degrees) }
     }
 
+    static func answer(_ v: Quantity) throws -> LineResult {
+        guard v.sureText() != nil else { throw MathError.notExact }
+        return .answer(v, exact: v.isPlain ? NumberText.fraction(v.value) : nil)
+    }
+
+    /// The names that have a value after these lines, for a column written below them.
+    public static func names(after lines: [String], degrees: Bool = false) -> [String: Quantity] {
+        var env: [String: Quantity] = [:]
+        for l in lines { _ = solve(l.trimmingCharacters(in: .whitespacesAndNewlines), &env, degrees) }
+        return env
+    }
+
     private static func solve(_ line: String, _ env: inout [String: Quantity], _ degrees: Bool) -> LineResult {
         if line.isEmpty { return .empty }
         guard let equals = line.firstIndex(of: "=") else { return .text }
         do {
             if line.hasSuffix("=") {
                 let v = try Expression(String(line.dropLast()), known: Set(env.keys)).value(env, degrees: degrees)
-                guard v.sureText() != nil else { throw MathError.notExact }
-                return .answer(v, exact: v.isPlain ? NumberText.fraction(v.value) : nil)
+                return try answer(v)
             }
             let name = line[..<equals].trimmingCharacters(in: .whitespaces)
             let source = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)
