@@ -9,13 +9,15 @@ There are two ways. Pick one and stay with it: each way makes a separate copy of
 The app refreshes itself on the iPad, so it does not need the Mac every week. These steps come from guides on the web, not from Apple, and may change.
 
 1. **Make the file.** In Terminal, in this folder, run `tools/make-ipa.sh`. It makes `build/Notes.ipa`.
-2. **Install SideStore, once.** Connect the iPad to the Mac with a cable. Open iloader, sign in with your Apple account, choose the iPad, and choose **Install SideStore (Stable)**. It also puts a pairing file on the iPad.
+2. **Install SideStore, once.** Get [iloader](https://github.com/nab138/iloader/releases) 2.4.8 or later: older ones refuse the right password on iPadOS 27.3.1 (error -20970). Connect the iPad to the Mac with a cable. Open iloader, sign in with your Apple account, choose the iPad, and install SideStore. It also puts a pairing file on the iPad. If SideStore itself later refuses to sign in with error 503, it is version 0.6.4 or older. Get 0.7.0 or later.
 3. **On the iPad:** a passcode must be set. Trust yourself under Settings > General > VPN & Device Management, and turn on Developer Mode under Settings > Privacy & Security.
 4. Install **LocalDevVPN** from the App Store and connect it. SideStore needs it, and Wi-Fi, whenever it installs or refreshes.
 5. Open SideStore. If it asks for the pairing file, it is in Files under On My iPad > SideStore.
 6. Send `Notes.ipa` to the iPad with AirDrop and save it in Files. In SideStore, open **My Apps**, tap **+**, and choose it.
 
 **Every 7 days** the app must be refreshed in SideStore: connect LocalDevVPN and tap **Refresh All**. If you miss it, the app will not open until you do, but the notes stay. A free Apple account allows 3 such apps at once, and SideStore is one of them.
+
+**If SideStore cannot refresh on your iPad.** On 23 December 2026 someone reported that refreshing fails on an iPad with iPadOS 27.3 ("early eof"), while it works on their iPhone. There is no fix yet ([report](https://github.com/SideStore/SideStore/issues/1847)). Then use the cable instead: connect the iPad, open iloader, and install `Notes.ipa` with it every 7 days, over the old one. The notes stay. So before writing real notes, tap **Refresh All** once on the first day and see that it works.
 
 **To update the app,** run `tools/make-ipa.sh` again and install the new file the same way, over the old one. Your notes stay.
 

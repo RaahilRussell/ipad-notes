@@ -139,6 +139,7 @@ struct EditorScreen: View {
                     Picker("Color", selection: paper(\.color, page)) { ForEach(PaperColor.allCases, id: \.self) { Text($0.rawValue.capitalized) } }
                 }.disabled(locked)
             }
+            Toggle("Answer Handwritten Math", isOn: Binding { app.tools.answersInk } set: { app.tools.answersInk = $0 })
             Toggle("Angles in Degrees", isOn: Binding { app.tools.degrees } set: { app.tools.degrees = $0 })
             Toggle("Compact Mode", isOn: Binding { app.tools.isCompact } set: { app.tools.isCompact = $0 })
             Divider()
@@ -236,6 +237,7 @@ extension Tool {
 struct VersionsScreen: View {
     @Environment(AppState.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
     let session: Session
     @State private var list: [NotesModel<PKDrawing>.Version]?
     @State private var isOpening = false
@@ -255,8 +257,10 @@ struct VersionsScreen: View {
             }
             .disabled(isOpening)
             .navigationTitle("Earlier Versions").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .task { list = await app.model.versions(of: session.id) }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(isOpening) } }
+            .interactiveDismissDisabled(isOpening)
+            // Again on coming back, because leaving the app can keep a new version and drop the oldest.
+            .task(id: phase) { if phase == .active { list = await app.model.versions(of: session.id) } }
         }
     }
     private func open(_ v: NotesModel<PKDrawing>.Version) {

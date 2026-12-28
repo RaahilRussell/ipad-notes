@@ -65,6 +65,8 @@ public final class NotesModel<Drawing> {
             let (l, p) = try await worker.run { try store.open() }
             library = l
             problems = p
+            // Documents that were still being made when the app last quit.
+            _ = try? await worker.run { try disk.remove(DocumentStore.making) }
             await removeUnusedQuickNotes()
             isReady = true
             if !p.isEmpty { notice = "\(p.count) document\(p.count == 1 ? "" : "s") could not be read just now. Nothing was changed." }
@@ -155,14 +157,17 @@ public final class NotesModel<Drawing> {
         m.files = files.map(\.ref)
         let list = pages?.isEmpty == false ? pages! : [Page(size: size, paper: paper)]
         m.pages = list.map { PageRef(id: $0.id) }
-        let store = DocumentStore(disk: disk, id: m.id), first = m
+        let store = DocumentStore(disk: disk, id: m.id), making = DocumentStore.waiting(disk: disk, id: m.id), first = m
         let changed = Dictionary(list.map { ($0.id, PageContent(page: $0)) }, uniquingKeysWith: { a, _ in a })
         do {
             m = try await worker.run {
-                for f in files { try store.disk.writeChecked(f.data, to: store.filePath(f.ref)) }
-                let saved = try store.save(first, changed: changed, inkChanged: [], now: Date())
-                if quick { store.markQuick() }
-                return saved
+                do {
+                    for f in files { try making.disk.writeChecked(f.data, to: making.filePath(f.ref)) }
+                    let saved = try making.save(first, changed: changed, inkChanged: [], now: Date())
+                    if quick { making.markQuick() }
+                    _ = try making.moveIn()
+                    return saved
+                } catch { try? making.disk.remove(making.folder); throw error }
             }
         } catch {
             notice = "The document could not be made: \(error)"
@@ -180,6 +185,7 @@ public final class NotesModel<Drawing> {
     public func open(_ id: DocumentID, page: PageID? = nil) async -> Session? {
         // A tab closed a moment ago may still be saving its last stroke.
         if sessions[id] == nil, let old = closed[id]?.session, old.editor.hasUnsaved { _ = await old.finish() }
+        let isNew = sessions[id] == nil
         if sessions[id] == nil {
             let store = DocumentStore(disk: disk, id: id), mayClean = backupState != .running
             do {
@@ -206,10 +212,10 @@ public final class NotesModel<Drawing> {
                 return nil
             }
         }
-        let s = sessions[id]!
+        let s = sessions[id]!, place = isNew ? library.entries[id]?.place : nil
         if !tabs.contains(id) { tabs.append(id) }
         current = id
-        await s.show(page.flatMap { s.editor.order.contains($0) ? $0 : nil } ?? s.current)
+        await s.show([page, place].compactMap { $0 }.first { s.editor.order.contains($0) } ?? s.current)
         return s
     }
 
@@ -232,8 +238,14 @@ public final class NotesModel<Drawing> {
     /// Back to the library. Tabs stay open.
     public func goHome() async {
         guard let s = session else { return }
+        rememberPlaces([s])
         current = nil
         if s.isQuickNote, s.editor.isUntouched { await close(s.id) } else { if await s.save() { await keepVersions([s]) } }
+    }
+    /// So that a document opens again on the page it was left on.
+    private func rememberPlaces(_ list: [Session]) {
+        let new = list.filter { s in library.entries[s.id].map { $0.place != s.current && ($0.place != nil || s.pageNumber > 1) } ?? false }
+        if !new.isEmpty { changeLibrary { for s in new { $0.setPlace(s.id, s.current) } } }
     }
     /// A tab can stay open for days, so versions are also kept on leaving, at most one an hour.
     private func keepVersions(_ list: [Session]) async {
@@ -269,6 +281,7 @@ public final class NotesModel<Drawing> {
         return true
     }
     private func remove(tab id: DocumentID) {
+        if let s = sessions[id] { rememberPlaces([s]) }
         let place = tabs.firstIndex(of: id)
         tabs.removeAll { $0 == id }
         closed = closed.filter { $0.value.session != nil }
@@ -279,6 +292,7 @@ public final class NotesModel<Drawing> {
     /// Call when the app leaves the screen.
     public func saveAll() async {
         for s in sessions.values { _ = await s.finish() }
+        rememberPlaces(Array(sessions.values))
         await writeLibrary()
         await keepVersions(Array(sessions.values))
     }
@@ -310,7 +324,9 @@ public final class NotesModel<Drawing> {
     public struct Version: Hashable, Sendable, Identifiable { public var id: Int, date: Date, pages: Int }
     /// Newest first, without the one that is the same as now.
     public func versions(of id: DocumentID) async -> [Version] {
-        let store = DocumentStore(disk: disk, id: id), now = sessions[id]?.editor.currentManifest.revision
+        // What is not saved yet is not in any version, so save it first. Then the newest version may be the same as now.
+        let isSaved = await sessions[id]?.save() ?? true
+        let store = DocumentStore(disk: disk, id: id), now = isSaved ? sessions[id]?.editor.currentManifest.revision : nil
         return (try? await worker.run {
             try store.versions().reversed().compactMap { n in
                 guard n != now, let m = try? store.version(n) else { return nil }
@@ -319,42 +335,61 @@ public final class NotesModel<Drawing> {
         }) ?? []
     }
     /// Opens an older version as a new document. The one it came from is not touched.
+    /// It is copied one file at a time, so that saving can go on in between.
     @discardableResult public func openCopy(of id: DocumentID, version n: Int) async -> Session? {
         guard isReady else { return nil }
-        let from = DocumentStore(disk: disk, id: id), disk = disk
+        let from = DocumentStore(disk: disk, id: id), was = current, making = DocumentStore.waiting(disk: disk, id: DocumentID())
         do {
-            let (m, older, lost) = try await worker.run { () -> (Manifest, Int, Int) in
-                guard var m = try from.version(n) else { throw StoreError.notFound }
-                let date = m.modified.formatted(date: .abbreviated, time: .shortened)
-                m.id = DocumentID()
-                m.revision = 0
-                m.title += " (\(date))"
-                m.created = Date()
-                m.trashed = []
-                let to = DocumentStore(disk: disk, id: m.id)
-                do {
-                    var changed: [PageID: PageContent] = [:], older = 0, lost = 0
-                    for r in m.pages {
-                        switch from.load(r) {
-                        case .ready(let c): changed[r.id] = c
-                        case .older(let c): changed[r.id] = c; older += 1
-                        case .damaged: lost += 1
-                        case .unreadable(let why): throw StoreError.unreadable(why)
-                        }
-                    }
-                    m.pages.removeAll { changed[$0.id] == nil }
-                    guard !m.pages.isEmpty else { throw StoreError.unreadable("None of its pages could be read") }
-                    for f in m.files { try disk.writeChecked(try from.readFile(f), to: to.filePath(f)) }
-                    return (try to.save(m, changed: changed, inkChanged: Set(changed.keys), now: Date()), older, lost)
-                } catch { try? disk.remove(to.folder); throw error }
+            guard var m = try await worker.run({ try from.version(n) }) else { throw StoreError.notFound }
+            m.id = making.id
+            m.revision = 0
+            m.title += " (\(m.modified.formatted(date: .abbreviated, time: .shortened)))"
+            m.created = Date()
+            m.trashed = []
+            var changed: [PageID: PageContent] = [:], older = 0, lost = 0, files: [FileRef] = []
+            for r in m.pages {
+                switch try await worker.run({ from.load(r) }) {
+                case .ready(let c): changed[r.id] = c
+                case .older(let c): changed[r.id] = c; older += 1
+                case .damaged: lost += 1
+                case .unreadable(let why): throw StoreError.unreadable(why)
+                }
             }
-            let folder = library.entries[id]?.folder
-            changeLibrary { $0.update(m); $0.move(m.id, to: folder) }
-            queueIndex(m.id)
-            let s = await open(m.id)
-            if older + lost > 0 { notice = "\(older + lost) page\(older + lost == 1 ? "" : "s") of that version \(older + lost == 1 ? "was" : "were") damaged. \(lost > 0 ? "\(lost) could not be read and \(lost == 1 ? "is" : "are") left out." : "An even older copy is shown for those.")" }
+            m.pages.removeAll { changed[$0.id] == nil }
+            guard !m.pages.isEmpty else { throw StoreError.unreadable("None of its pages could be read") }
+            for f in m.files {
+                let isHere = try await worker.run { () -> Bool in
+                    guard let d = try from.disk.readIfPresent(from.filePath(f)) else { return false }
+                    try making.disk.writeChecked(d, to: making.filePath(f))
+                    return true
+                }
+                if isHere { files.append(f) }
+            }
+            let missing = m.files.count - files.count, first: Manifest, all = changed
+            m.files = files
+            first = m
+            m = try await worker.run {
+                let saved = try making.save(first, changed: all, inkChanged: Set(all.keys), now: Date())
+                _ = try making.moveIn()
+                return saved
+            }
+            let folder = library.entries[id]?.folder, new = m
+            changeLibrary { $0.update(new); $0.move(new.id, to: folder) }
+            queueIndex(new.id)
+            // If something else was opened meanwhile, do not take its place.
+            let s = current == was ? await open(new.id) : nil
+            var say: [String] = []
+            if s == nil { say.append("“\(new.title)” is in your library.") }
+            if older > 0 { say.append("\(older) damaged page\(older == 1 ? " is" : "s are") shown as an even older copy.") }
+            if lost > 0 { say.append("\(lost) damaged page\(lost == 1 ? " is" : "s are") left out.") }
+            if missing > 0 { say.append("\(missing) picture\(missing == 1 ? "" : "s") or PDF\(missing == 1 ? "" : "s") could not be found.") }
+            if !say.isEmpty { notice = say.joined(separator: " ") }
             return s
-        } catch { notice = "That version could not be opened. Nothing was changed. \(error)"; return nil }
+        } catch {
+            _ = try? await worker.run { try making.disk.remove(making.folder) }
+            notice = error as? StoreError == .notFound ? "That version is no longer kept. Nothing was changed." : "That version could not be opened. Nothing was changed. \(error)"
+            return nil
+        }
     }
 
     public func trash(_ id: DocumentID) async {

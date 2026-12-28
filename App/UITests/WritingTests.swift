@@ -384,6 +384,36 @@ import XCTest
         p.forceQuitAndReopen(); openOnlyNote(p)
         p.expect(strokes: 3, nil, "After the undo.")
     }
+    /// Ink that was undone must not come back with the next stroke.
+    func testUndoneInkStaysGone() {
+        let p = Person()
+        p.newNote()
+        for i in 0..<3 { p.draw(0.2, 0.3 + 0.1 * Double(i), 0.7, 0.3 + 0.1 * Double(i)) }
+        p.expect(strokes: 3)
+        p.tap("Undo"); p.tap("Undo"); p.expect(strokes: 1)
+        p.draw(0.2, 0.7, 0.7, 0.7); p.expect(strokes: 2)
+        p.draw(0.2, 0.8, 0.7, 0.8); p.expect(strokes: 3)
+        p.library(); openOnlyNote(p)
+        p.expect(strokes: 3)
+    }
+    /// Decided on 28 December 2026: an earlier version opens as a new note, and this one stays.
+    func testAnEarlierVersionOpensAsACopy() {
+        let p = Person()
+        p.newNote()
+        p.draw(0.2, 0.4, 0.7, 0.4); p.expect(strokes: 1)
+        p.menu("Options", "Rename"); p.answer("Alpha")
+        p.library(); p.open("Alpha")
+        p.draw(0.2, 0.6, 0.7, 0.6); p.expect(strokes: 2)
+        p.menu("Options", "Earlier Versions")
+        let old = p.app.buttons.matching(NSPredicate(format: "label CONTAINS '1 page'")).firstMatch
+        XCTAssertTrue(old.waitForExistence(timeout: 5), "No version was kept on leaving")
+        old.tap()
+        XCTAssertTrue(p.sees("Alpha ("), "The copy has the date in its name")
+        p.wait(1)
+        p.expect(strokes: 1, nil, "The earlier version.")
+        p.tap("Alpha")
+        p.expect(strokes: 2, nil, "The note itself.")
+    }
     /// W45: a dot keeps a quick note. One whose only stroke was undone goes.
     func testADotKeepsAQuickNote() {
         let p = Person(), notes = p.app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Options for'"))

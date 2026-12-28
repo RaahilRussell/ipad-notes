@@ -9,6 +9,8 @@ public struct Folder: Hashable, Codable, Sendable, Identifiable {
 public struct Entry: Hashable, Codable, Sendable, Identifiable {
     public var id: DocumentID, title: String, cover: Cover, pages: Int, created: Date, modified: Date
     public var folder: FolderID?, isFavorite = false, trashed: Date?
+    /// The page that was showing when it was last left.
+    public var place: PageID?
     public init(_ m: Manifest, folder: FolderID? = nil) {
         id = m.id; title = m.title; cover = m.cover; pages = m.pages.count; created = m.created; modified = m.modified
         self.folder = folder
@@ -72,8 +74,10 @@ public struct Library: Hashable, Codable, Sendable {
         var e = Entry(m, folder: entries[m.id]?.folder)
         e.isFavorite = entries[m.id]?.isFavorite ?? false
         e.trashed = entries[m.id]?.trashed
+        e.place = entries[m.id]?.place
         entries[m.id] = e
     }
+    public mutating func setPlace(_ d: DocumentID, _ p: PageID) { entries[d]?.place = p }
     public mutating func setFavorite(_ d: DocumentID, _ on: Bool) { entries[d]?.isFavorite = on }
     public mutating func move(_ d: DocumentID, to f: FolderID?) {
         guard f == nil || folder(f!) != nil else { return }

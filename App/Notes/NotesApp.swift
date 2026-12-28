@@ -129,6 +129,16 @@ final class AppState {
         Task { await s.show(new.id) }
     }
 
+    /// Reads handwritten math. It loads its model with the first sum.
+    @ObservationIgnored private(set) lazy var math = PageMath()
+    @ObservationIgnored private var toldMathFailed = false
+    /// Missing answers would otherwise look like bad writing.
+    func mathFailed() {
+        guard !toldMathFailed else { return }
+        toldMathFailed = true
+        model.notice = "Handwritten math can't be read just now. Your notes are fine."
+    }
+
     /// A few words that go away by themselves.
     private(set) var hint: String?
     func tell(_ s: String) {
@@ -173,17 +183,18 @@ struct RootView: View {
             } else {
                 ProgressView().frame(maxHeight: .infinity)
             }
-            if let n = app.model.notice {
-                HStack(spacing: 12) {
-                    Text(n).font(.callout).foregroundStyle(Theme.text)
-                    Button("OK") { app.model.notice = nil }.bold().frame(minWidth: 44, minHeight: 44)
+            VStack(spacing: 10) {
+                if let h = app.hint { Text(h).font(.callout).foregroundStyle(Theme.text).padding(.horizontal, 16).padding(.vertical, 10).card().allowsHitTesting(false).transition(.opacity) }
+                if let n = app.model.notice {
+                    HStack(spacing: 12) {
+                        Text(n).font(.callout).foregroundStyle(Theme.text)
+                        Button("OK") { app.model.notice = nil }.bold().frame(minWidth: 44, minHeight: 44)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 4).card().frame(maxWidth: 640)
+                    .transition(.opacity)
                 }
-                .padding(.horizontal, 16).padding(.vertical, 4).card().padding(20).frame(maxWidth: 640)
-                .transition(.opacity)
             }
-        }
-        .overlay(alignment: .bottom) {
-            if let h = app.hint { Text(h).font(.callout).foregroundStyle(Theme.text).padding(.horizontal, 16).padding(.vertical, 10).card().padding(20).allowsHitTesting(false).transition(.opacity) }
+            .padding(20)
         }
         .animation(.easeOut(duration: 0.2), value: app.model.notice)
         .animation(.easeOut(duration: 0.2), value: app.hint)

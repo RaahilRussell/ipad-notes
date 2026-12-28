@@ -32,7 +32,9 @@ struct PageView: UIViewRepresentable {
         private var isSetting = false, changed = false, commitWaiting = false, penDown = false
         private var tool: ToolState?, dark = false, isAppDark = false
         /// The tool of the stroke being drawn, even if another is chosen before it ends.
-        private var strokeTool: ToolState?, erasedShapes: Set<ItemID> = []
+        private var toldMissing: Set<PageID> = [], asked: Asked?, reading: Task<Void, Never>?
+        private let fingers = FingerWatch()
+        private var strokeTool: ToolState?, watchedTool: ToolState?, erasedShapes: Set<ItemID> = []
         private var track: [Point] = [], hold: Timer?
         private var oneFinger: [UISwipeGestureRecognizer] = []
 
@@ -67,6 +69,7 @@ struct PageView: UIViewRepresentable {
                 if let i = v.app.pictures.ready(file) { return done(i) }
                 Task { done(await v.app.pictures.image(file, in: v.session)) }
             }
+            c.math.retype = { [weak self] in self?.retype($0) }
             c.items.endGroup = { [weak self] in self?.view?.session.change { $0.endGroup() } }
 
             let watch = UILongPressGestureRecognizer(target: self, action: #selector(watched))
@@ -89,6 +92,8 @@ struct PageView: UIViewRepresentable {
                 if let pinch = c.pinchGestureRecognizer { t.require(toFail: pinch) }
                 all.append(t)
             }
+            fingers.joined = { [weak self] in self?.dropPinchedStroke() }
+            all.append(fingers)
             for g in all {
                 g.cancelsTouchesInView = false
                 g.delaysTouchesEnded = false
@@ -164,6 +169,15 @@ struct PageView: UIViewRepresentable {
             strokeTool = nil
             view?.session.isDrawing = false
         }
+        /// With finger drawing on, the first finger of a pinch or a two-finger tap must not write.
+        private func dropPinchedStroke() {
+            guard penDown, fingers.areTogether, canvas?.drawingPolicy == .anyInput else { return }
+            hold?.invalidate()
+            track = []
+            dropStroke()
+            // Whatever the canvas kept of it goes too.
+            if !changed, let c = canvas, c.drawing != last { last = last.fresh; quietly { $0.drawing = last } }
+        }
         private func settle() {
             if penDown { dropStroke(); if last != canvas?.drawing { changed = true } }
             commit()
@@ -171,7 +185,7 @@ struct PageView: UIViewRepresentable {
         /// One step for ink and objects together.
         private func write(_ d: PKDrawing?, _ items: @escaping (inout Page) -> Void) {
             guard mayChange, let v = view, let p = shown else { return }
-            if let d {
+            if let d = d?.fresh {
                 quietly { $0.drawing = d }
                 last = d
                 v.session.setDrawing(d.strokes.isEmpty ? nil : d, on: p, items: items)
@@ -223,7 +237,7 @@ struct PageView: UIViewRepresentable {
             guard let v = view else { return }
             c.lasso.forget()
             isSetting = true
-            last = v.session.drawing(v.pageID) ?? PKDrawing()
+            last = v.session.drawing(v.pageID)?.fresh ?? PKDrawing()
             c.drawing = last
             isSetting = false
             shownInk = v.session.editor.ink(v.pageID)
@@ -236,7 +250,12 @@ struct PageView: UIViewRepresentable {
             c.pageSize = page.size
             c.paper.look = PaperView.Look(paper: page.paper, size: page.size, dark: dark, isPDF: page.background != nil)
             let near = [v.session.neighbor(1), v.session.neighbor(-1)].compactMap { $0 }.compactMap { v.app.pdfs.page(v.session.editor.page($0)?.background, in: v.session) }
-            c.paper.setPDF(v.app.pdfs.page(page.background, in: v.session), neighbors: near)
+            let pdf = v.app.pdfs.page(page.background, in: v.session)
+            c.paper.setPDF(pdf, neighbors: near)
+            if pdf == nil, page.background != nil, toldMissing.insert(page.id).inserted {
+                // A white page without a word would look as if the PDF had been empty. Not during a SwiftUI update.
+                DispatchQueue.main.async { v.app.model.notice = "The PDF behind this page could not be read. What you wrote is safe." }
+            }
         }
         private func showItems() {
             guard let v = view, let p = shown, let page = v.session.editor.page(p) else { return }
@@ -246,6 +265,55 @@ struct PageView: UIViewRepresentable {
                 solved = (page, v.tools.degrees, page.solved(degrees: v.tools.degrees))
             }
             canvas?.items.show(page, results: solved!.results, dark: dark)
+            readMath(page)
+        }
+
+        // MARK: Handwritten math
+
+        private struct Asked: Equatable { var page: PageID, ink: InkID?, typed: [InkPage.Typed], degrees: Bool, dark: Bool }
+        /// Answers written sums, a moment after the writing stops.
+        private func readMath(_ page: Page) {
+            guard let c = canvas, let v = view else { return }
+            guard v.app.tools.answersInk, let math = v.app.math else {
+                reading?.cancel()
+                asked = nil
+                c.math.show([], dark: dark)
+                return
+            }
+            let typed = page.items.compactMap { i -> InkPage.Typed? in
+                if case .math(let m) = i { InkPage.Typed(frame: Rect(c.items.frame(of: i)), source: m.source) } else { nil }
+            }
+            let new = Asked(page: page.id, ink: shownInk, typed: typed, degrees: v.app.tools.degrees, dark: dark)
+            guard new != asked else { return }
+            let turned = asked?.page != new.page
+            if turned { c.math.show([], dark: dark) }
+            asked = new
+            reading?.cancel()
+            let ink = last, app = v.app
+            reading = Task { [weak self] in
+                do {
+                    if !turned { try await Task.sleep(for: .seconds(0.45)) }
+                    let r = try await math.lines(new.page, ink, typed: typed, degrees: new.degrees)
+                    try Task.checkCancellation()
+                    guard let self, self.asked == new else { return }
+                    self.canvas?.math.show(r.lines, dark: new.dark)
+                    if r.failed { app.mathFailed() }
+                } catch {}
+            }
+        }
+        /// The written line goes, and the same math comes back typed, ready to correct. One undo step.
+        private func retype(_ l: WrittenLine) {
+            guard mayChange, let c = canvas, let v = view, let p = shown, let math = v.app.math else { return }
+            commit()
+            let ink = last
+            Task { [weak self] in
+                let left = await math.without(l.strokes, ink)
+                guard let self, self.shown == p, self.last == ink, self.mayChange else { return }
+                let m = MathLine(frame: Rect(x: Double(l.frame.minX), y: Double(l.frame.minY), width: 200, height: 30), source: l.source)
+                self.write(left) { $0.items.append(.math(m)) }
+                v.app.tools.pick(.math)
+                c.items.edit(m.id)
+            }
         }
 
         // MARK: Ink
@@ -257,10 +325,14 @@ struct PageView: UIViewRepresentable {
         }
         func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
             // A quick writer can begin again before the last stroke was handed over.
-            if changed { commit() }
+            // The canvas already draws this stroke with `t`, so handing over the last one must not change the tool now.
+            let t = tool ?? view?.tools
             penDown = true
-            strokeTool = tool ?? view?.tools
+            if changed { commit() }
+            strokeTool = t
             view?.session.isDrawing = true
+            // Once every recognizer has heard of the touch, because a palm that landed first must not stop the Pencil.
+            DispatchQueue.main.async { [weak self] in self?.dropPinchedStroke() }
             canvas?.items.select(nil)
         }
         func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
@@ -284,7 +356,9 @@ struct PageView: UIViewRepresentable {
         /// Hands the canvas's ink to the document.
         private func commit() {
             let shapes = erasedShapes
-            guard changed || !shapes.isEmpty, let c = canvas, let v = view, let p = shown else { return }
+            // An eraser that met no ink changes nothing, and must not be remembered.
+            guard changed || !shapes.isEmpty else { if !penDown { strokeTool = nil }; return }
+            guard let c = canvas, let v = view, let p = shown else { return }
             changed = false
             erasedShapes = []
             var d = c.drawing
@@ -293,6 +367,7 @@ struct PageView: UIViewRepresentable {
             var gone = shapes.intersection(v.session.editor.page(p)?.items.map(\.id) ?? [])
             if d != last, t.tool == .eraser, InkRules.isSame(last, d, t.erases) {
                 // Only protected ink was rubbed, so nothing happened.
+                last = last.fresh
                 d = last
                 quietly { $0.drawing = d }
             }
@@ -306,7 +381,7 @@ struct PageView: UIViewRepresentable {
                 if fixed == nil, !gone.isEmpty { fixed = PKDrawing(strokes: d.strokes.dropLast()) }
             }
             if let fixed {
-                d = fixed
+                d = fixed.fresh
                 quietly { $0.drawing = d }
             }
             if d == last { v.session.change { $0.edit(p) { $0.items.removeAll { gone.contains($0.id) } } } } else {
@@ -330,7 +405,8 @@ struct PageView: UIViewRepresentable {
         // MARK: Hold for a clean shape
 
         @objc private func watched(_ g: UILongPressGestureRecognizer) {
-            guard let c = canvas, let v = view, let t = strokeTool ?? tool, t.leavesInk, canEdit else { return }
+            if g.state == .began { watchedTool = penDown ? strokeTool ?? tool : tool }
+            guard let c = canvas, let v = view, let t = watchedTool, t.leavesInk, canEdit else { return }
             let p = Point(c.pagePoint(g)), holds = t.tool == .writing && t.holdMakesShapes
             switch g.state {
             case .began:
@@ -374,6 +450,8 @@ struct PageView: UIViewRepresentable {
         @objc private func tapped(_ g: UITapGestureRecognizer) {
             guard let c = canvas, let v = view, canEdit else { return }
             let p = c.pagePoint(g), hit = c.items.item(at: p)
+            // With the pen, only a finger can ask about an answer, because the Pencil writes there.
+            if hit == nil, !c.items.isEditing, !v.tools.draws || c.drawingPolicy == .pencilOnly && !penDown, let l = c.math.line(at: p) { return c.math.showMenu(l) }
             switch v.tools.tool {
             case .text, .math:
                 let math = v.tools.tool == .math
@@ -396,7 +474,8 @@ struct PageView: UIViewRepresentable {
             }
         }
         @objc private func manyTapped(_ g: UITapGestureRecognizer) {
-            guard canEdit, let v = view else { return }
+            // A quick pinch can look like a tap.
+            guard canEdit, let v = view, !fingers.haveMoved else { return }
             if g.numberOfTouchesRequired == 2 { v.app.undo(v.session) } else { v.app.redo(v.session) }
         }
         @objc private func swiped(_ g: UISwipeGestureRecognizer) {
@@ -422,6 +501,7 @@ struct PageView: UIViewRepresentable {
             if let v = touch.view, v !== c.items, v.isDescendant(of: c.items) { return false }
             if g is UISwipeGestureRecognizer { return touch.type == .direct }
             if let t = g as? UITapGestureRecognizer, t.numberOfTouchesRequired > 1 { return touch.type == .direct }
+            if g is FingerWatch { return true }
             if g is UILongPressGestureRecognizer || g is LassoGesture { return c.drawingPolicy == .anyInput || touch.type == .pencil }
             return true
         }
