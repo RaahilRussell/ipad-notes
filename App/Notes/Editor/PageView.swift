@@ -334,7 +334,7 @@ struct PageView: UIViewRepresentable {
             reading = Task { [weak self] in
                 do {
                     if !turned { try await Task.sleep(for: .seconds(0.45)) }
-                    let r = try await math.lines(new.page, ink, typed: typed, degrees: new.degrees)
+                    let r = try await math.lines(new.page, ink, typed: typed, degrees: new.degrees, revision: new.ink)
                     try Task.checkCancellation()
                     guard let self, self.asked == new else { return }
                     self.canvas?.math.show(r.lines, dark: new.dark)
@@ -346,10 +346,11 @@ struct PageView: UIViewRepresentable {
         private func retype(_ l: WrittenLine) {
             guard mayChange, let c = canvas, let v = view, let p = shown, let math = v.app.math else { return }
             commit()
+            guard !penDown, let id = l.revision, id == shownInk, c.math.lines.contains(l), !l.indices.isEmpty else { return }
             let ink = last
             Task { [weak self] in
-                let left = await math.without(l.strokes, ink)
-                guard let self, self.shown == p, self.last == ink, self.mayChange else { return }
+                let left = await math.without(l.indices, ink)
+                guard let self, self.shown == p, self.shownInk == id, !self.penDown, !self.changed, self.last == ink, self.mayChange else { return }
                 let m = MathLine(frame: Rect(x: Double(l.frame.minX), y: Double(l.frame.minY), width: 200, height: 30), source: l.source)
                 self.write(left) { $0.items.append(.math(m)) }
                 v.app.tools.pick(.math)

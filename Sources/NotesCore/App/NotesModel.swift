@@ -258,17 +258,15 @@ public final class NotesModel<Drawing> {
     /// Keeps the tab if its changes cannot be saved.
     @discardableResult public func close(_ id: DocumentID) async -> Bool {
         guard let s = sessions[id] else { return true }
-        if s.isQuickNote, s.editor.isUntouched {
-            _ = await s.finish()
-            // Something may have been written meanwhile.
-            guard s.editor.isUntouched else { return await close(id) }
-            remove(tab: id)
-            await delete(id)
-            return true
-        }
         guard await s.finish() else {
             notice = "“\(s.editor.title)” is not saved yet, so it stays open."
             return false
+        }
+        // Only discard an empty quick note after a successful finish. Otherwise keep its undo history.
+        if s.isQuickNote, s.editor.isUntouched {
+            remove(tab: id)
+            await delete(id)
+            return true
         }
         if !s.isReadOnly {
             let store = s.store, mayClean = backupState != .running

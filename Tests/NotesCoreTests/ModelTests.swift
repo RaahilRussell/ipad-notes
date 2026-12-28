@@ -321,6 +321,26 @@ private typealias Ink = [String]
         #expect(try #require(await model(d).open(s.id)).drawing(s.current) == ["first", "late"])
     }
 
+    @Test func failedCloseOfBlankQuickNoteKeepsUndoAndHistory() async throws {
+        let d = MemoryDisk(), m = await model(d)
+        let s = try #require(await m.create(title: "Lecture", quick: true))
+        s.setDrawing(["derivation"], on: s.current)
+        await m.saveAll()
+        s.setDrawing(nil, on: s.current)
+        d.failWrites = true
+        #expect(await m.close(s.id) == false)
+        #expect(m.sessions[s.id] === s)
+        d.failWrites = false
+        s.undo()
+        #expect(await m.close(s.id))
+        let again = await model(d)
+        let reopened = try #require(await again.open(s.id))
+        #expect(reopened.drawing(reopened.current) == ["derivation"])
+        let old = try #require(await again.versions(of: s.id).first)
+        let copy = try #require(await again.openCopy(of: s.id, version: old.id))
+        #expect(copy.drawing(copy.current) == ["derivation"])
+    }
+
     @Test func aNamedBlankNoteIsKept() async throws {
         let m = await model(MemoryDisk())
         let s = try #require(await m.create(title: "Note", quick: true))

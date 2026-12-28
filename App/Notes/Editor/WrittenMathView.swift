@@ -8,7 +8,8 @@ struct WrittenLine: Equatable {
     var show: Show
     /// What was read, such as "5+5=".
     var source: String
-    var strokes: Set<StrokeID>
+    /// Positions belong only to this exact revision, even after another page is read.
+    var revision: InkID?, indices: Set<Int>
     /// Around the writing, and where the answer goes.
     var frame: CGRect, place: AnswerPlace
 
@@ -67,10 +68,12 @@ actor PageMath {
     /// Turning ink into points is slow on a full page, so it is done once for each stroke.
     private var known: [Key: [InkStroke]] = [:]
     private struct Key: Hashable {
+        var visible: [ClosedRange<CGFloat>]?
         var date: Date, seed: UInt32, count: Int, bounds: [CGFloat]
         init(_ s: PKStroke) {
             let b = s.renderBounds, t = s.transform
             date = s.path.creationDate
+            visible = s.mask == nil ? nil : s.maskedPathRanges
             seed = s.randomSeed
             count = s.path.count
             bounds = [b.minX, b.minY, b.width, b.height, t.a, t.b, t.c, t.d]
@@ -82,16 +85,19 @@ actor PageMath {
         math = WrittenMath(reader: r)
     }
 
-    private func ink(_ d: PKDrawing) -> [InkStroke] {
+    private func ink(_ d: PKDrawing) -> ([InkStroke], [StrokeID: (index: Int, pieces: Int)]) {
+        var owner: [StrokeID: (index: Int, pieces: Int)] = [:]
         var used: [Key: [InkStroke]] = [:], out: [InkStroke] = []
-        for s in d.strokes where s.kind != .highlighter {
+        for (index, s) in d.strokes.enumerated() where s.kind != .highlighter {
             let k = Key(s)
-            let made = used[k] ?? known[k] ?? Self.points(s)
-            used[k] = made
+            // A duplicate path in the same drawing still needs distinct IDs.
+            let made = used[k] == nil ? (known[k] ?? Self.points(s)) : Self.points(s)
+            if used[k] == nil { used[k] = made }
+            for piece in made { owner[piece.id] = (index, made.count) }
             out += made
         }
         known = used
-        return out
+        return (out, owner)
     }
     /// A stroke that was partly erased gives one piece for each part that is left.
     private static func points(_ s: PKStroke) -> [InkStroke] {
@@ -112,8 +118,9 @@ actor PageMath {
     }
 
     /// Throws only if it was cancelled, because the writing went on.
-    func lines(_ page: PageID, _ d: PKDrawing, typed: [InkPage.Typed], degrees: Bool) async throws -> (lines: [WrittenLine], failed: Bool) {
-        let strokes = ink(d), found = try await math.update(page, strokes: strokes, typed: typed, degrees: degrees)
+    func lines(_ page: PageID, _ d: PKDrawing, typed: [InkPage.Typed], degrees: Bool, revision: InkID? = nil) async throws -> (lines: [WrittenLine], failed: Bool) {
+        let (strokes, owner) = ink(d)
+        let found = try await math.update(page, strokes: strokes, typed: typed, degrees: degrees)
         let byID = Dictionary(strokes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         func box(_ id: StrokeID) -> CGRect? {
             guard let p = byID[id]?.points, let a = p.first else { return nil }
@@ -129,17 +136,18 @@ actor PageMath {
             case .graph(let f): if let c = f.copy { show = .graph(c) } else { return nil }
             case .set, .silent: return nil
             }
-            return WrittenLine(show: show, source: l.result.source ?? "", strokes: Set(l.line.strokes + l.line.sign), frame: l.line.frame.cg, place: l.line.answer)
+            // Avoid removing an unrelated fragment of a partly erased stroke.
+            let ids = Set(l.line.strokes + l.line.sign)
+            let parts = ids.compactMap { owner[$0] }
+            let groups = Dictionary(grouping: parts) { $0.index }
+            let complete = parts.count == ids.count && groups.values.allSatisfy { $0.first?.pieces == $0.count }
+            return WrittenLine(show: show, source: l.result.source ?? "", revision: revision, indices: complete ? Set(groups.keys) : [], frame: l.line.frame.cg, place: l.line.answer)
         }
         return (out, found.readerFailed)
     }
     /// The strokes of a drawing that are not part of a line, to replace the line with typed math.
-    func without(_ ids: Set<StrokeID>, _ d: PKDrawing) -> PKDrawing {
-        PKDrawing(strokes: d.strokes.filter { s in
-            guard s.kind != .highlighter else { return true }
-            let mine = (known[Key(s)] ?? []).map(\.id)
-            return mine.isEmpty || !mine.allSatisfy(ids.contains)
-        })
+    func without(_ indices: Set<Int>, _ d: PKDrawing) -> PKDrawing {
+        PKDrawing(strokes: d.strokes.enumerated().compactMap { indices.contains($0.offset) ? nil : $0.element })
     }
 }
 
@@ -228,7 +236,7 @@ final class WrittenMathView: UIView, UIEditMenuInteractionDelegate {
         if case .trouble(let why) = l.show { all.append(UIAction(title: why, attributes: .disabled) { _ in }) }
         if case .graph(let c) = l.show { all.append(UIAction(title: "Make Graph") { [weak self] _ in self?.graph?(l, c) }) }
         if !l.text.isEmpty { all.append(UIAction(title: "Copy Answer") { _ in UIPasteboard.general.string = l.text }) }
-        if !l.source.isEmpty { all.append(UIAction(title: "Change to Typed Math") { [weak self] _ in self?.retype?(l) }) }
+        if !l.source.isEmpty, !l.indices.isEmpty { all.append(UIAction(title: "Change to Typed Math") { [weak self] _ in self?.retype?(l) }) }
         return UIMenu(children: all)
     }
 }
