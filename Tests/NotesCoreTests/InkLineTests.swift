@@ -2,13 +2,10 @@ import Foundation
 import Testing
 @testable import NotesCore
 
-/// How many made-up lines each test draws. Debug builds are slow, so the full count needs
-/// `swift test -c release -Xswiftc -enable-testing --filter Ink`.
-#if DEBUG
-private let many = 200
-#else
-private let many = 20_000
-#endif
+/// Set INK_FULL=1 for the full count and the speed limits, with an optimized build:
+/// `INK_FULL=1 swift test -Xswiftc -O --scratch-path .build/fast --filter Ink`.
+private let isFull = ProcessInfo.processInfo.environment["INK_FULL"] != nil
+private let many = isFull ? 20_000 : 200
 
 private func text(_ s: String) -> [Written] { [.text(s)] }
 private func answer(_ r: InkResult) -> String? { if case .answer(let q, _) = r.verdict { q.text() } else { nil } }
@@ -68,10 +65,8 @@ private func sum(_ r: inout SeededRandom, _ depth: Int = 0) -> [Written] {
     @Test func randomSums() throws {
         try count(HandShapes.a, "Set A", from: 0)
     }
-    #if !DEBUG
     /// Set B: never looked at while building.
-    @Test func randomSumsInAnotherHand() throws { try count(HandShapes.b, "Set B", from: 5_000_000) }
-    #endif
+    @Test(.enabled(if: isFull)) func randomSumsInAnotherHand() throws { try count(HandShapes.b, "Set B", from: 5_000_000) }
     private func count(_ shapes: [Character: [String]], _ name: String, from first: Int) throws {
         var right = 0, unclear = 0, silent = 0, other = 0, wrong: [String] = []
         for seed in first..<(first + many) {
@@ -343,8 +338,6 @@ private func sum(_ r: inout SeededRandom, _ depth: Int = 0) -> [Written] {
         draw = clock.measure { _ = InkImage(one) }
         print("A page of \(strokes.count) strokes: finding lines \(times[10]), slowest \(times[19]); the whole update \(again); drawing one line for the model \(draw)")
         #expect(p.lines.filter { answer($0.result) != nil }.count == 10)
-        #if !DEBUG
-        #expect(times[10] < .milliseconds(15) && again < .milliseconds(15))
-        #endif
+        if isFull { #expect(times[10] < .milliseconds(15) && again < .milliseconds(15)) }
     }
 }
