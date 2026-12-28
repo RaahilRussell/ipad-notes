@@ -13,6 +13,17 @@ struct WrittenLine: Equatable {
     /// Around the writing, and where the answer goes.
     var frame: CGRect, place: AnswerPlace
 
+    // Persist only an opaque fingerprint, never the contents of the equation.
+    var suggestion: String?
+    func presented(on page: PageID, mode: InkAnswerMode) -> Self {
+        guard mode == .suggest, !text.isEmpty else { return self }
+        let identity = "\(page)|\(frame.midX.rounded())|\(frame.midY.rounded())|\(source)|\(text)"
+        let key = "acceptedInk." + SHA256.text(Data(identity.utf8))
+        var copy = self
+        copy.suggestion = UserDefaults.standard.bool(forKey: key) ? nil : key
+        return copy
+    }
+
     var text: String { if case .answer(let s) = show { s } else { "" } }
     var font: UIFont {
         // Capital letters and digits are about this much of a font's size.
@@ -156,7 +167,7 @@ final class WrittenMathView: UIView, UIEditMenuInteractionDelegate {
     private(set) var lines: [WrittenLine] = []
     private var dark = false, views: [LineView] = [], zoom: CGFloat = 1, chosen: WrittenLine?
     /// Replaces a line with typed math.
-    var retype: ((WrittenLine) -> Void)?
+    var retype: ((WrittenLine, String) -> Void)?
     /// Puts a graph of a line under it.
     var graph: ((WrittenLine, GraphCopy) -> Void)?
     private lazy var menu = UIEditMenuInteraction(delegate: self)
@@ -170,7 +181,8 @@ final class WrittenMathView: UIView, UIEditMenuInteractionDelegate {
             backgroundColor = .clear
             isOpaque = false
             isAccessibilityElement = true
-            accessibilityLabel = l.spoken
+            accessibilityLabel = l.suggestion == nil ? l.spoken : "Suggested " + l.spoken + ". Tap to accept."
+            if l.suggestion != nil { alpha = 0.55 }
             accessibilityTraits = .button
         }
         required init?(coder: NSCoder) { nil }
@@ -226,6 +238,14 @@ final class WrittenMathView: UIView, UIEditMenuInteractionDelegate {
         }
     }
     func showMenu(_ l: WrittenLine) {
+        if let key = l.suggestion, let index = lines.firstIndex(of: l) {
+            UserDefaults.standard.set(true, forKey: key)
+            var accepted = lines
+            accepted[index].suggestion = nil
+            show(accepted, dark: dark)
+            UIAccessibility.post(notification: .announcement, argument: "Answer accepted")
+            return
+        }
         chosen = l
         menu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: CGPoint(x: l.answerFrame.midX, y: l.answerFrame.minY)))
     }
@@ -236,7 +256,8 @@ final class WrittenMathView: UIView, UIEditMenuInteractionDelegate {
         if case .trouble(let why) = l.show { all.append(UIAction(title: why, attributes: .disabled) { _ in }) }
         if case .graph(let c) = l.show { all.append(UIAction(title: "Make Graph") { [weak self] _ in self?.graph?(l, c) }) }
         if !l.text.isEmpty { all.append(UIAction(title: "Copy Answer") { _ in UIPasteboard.general.string = l.text }) }
-        if !l.source.isEmpty, !l.indices.isEmpty { all.append(UIAction(title: "Change to Typed Math") { [weak self] _ in self?.retype?(l) }) }
+        if !l.source.isEmpty, !l.indices.isEmpty { all.append(UIAction(title: "Change to Typed Math") { [weak self] _ in self?.retype?(l, l.source) }) }
+        all.append(contentsOf: correctionActions(for: l))
         return UIMenu(children: all)
     }
 }

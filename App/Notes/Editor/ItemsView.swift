@@ -1,6 +1,53 @@
 import NotesCore
 import UIKit
 
+/// The slider always starts in the middle. A drag keeps the original number's precision.
+private final class NumberBar: UIInputView {
+    let slider = UISlider(), label = UILabel()
+    var drag: (source: String, number: ScrubNumber, group: String)?
+    init() {
+        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 48), inputViewStyle: .keyboard)
+        autoresizingMask = .flexibleWidth
+        label.font = .monospacedDigitSystemFont(ofSize: 16, weight: .medium)
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.7
+        label.textAlignment = .center
+        slider.minimumValue = -20
+        slider.maximumValue = 20
+        slider.value = 0
+        slider.accessibilityLabel = "Adjust number"
+        slider.tintColor = Theme.accentUI
+        let row = UIStackView(arrangedSubviews: [label, slider])
+        row.spacing = 12
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            row.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -16),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.widthAnchor.constraint(equalToConstant: 104)
+        ])
+    }
+    required init?(coder: NSCoder) { nil }
+
+    func nearest(_ v: UITextView) -> ScrubNumber? {
+        guard v.markedTextRange == nil, let line = v.text else { return nil }
+        let caret = v.selectedRange.location
+        func distance(_ n: ScrubNumber) -> Int {
+            let r = NSRange(n.range, in: line)
+            return max(0, r.location - caret, caret - NSMaxRange(r))
+        }
+        return NumberScrub.numbers(in: line).min { distance($0) < distance($1) }
+    }
+    func refresh(_ v: UITextView) {
+        guard drag == nil else { return }
+        let number = nearest(v)
+        slider.isEnabled = number != nil
+        label.text = number.map { String(v.text[$0.range]) } ?? "Type a number"
+        slider.accessibilityValue = label.text
+    }
+}
+
 /// Everything that changes how an item looks.
 private struct Look: Equatable { var item: Item, result: String, dark: Bool, typing: Bool }
 
@@ -370,6 +417,11 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
             v.inlinePredictionType = .no
             v.mathExpressionCompletionType = .no      // our calculator answers, not Apple's
             v.returnKeyType = .done
+            let bar = NumberBar()
+            bar.slider.addTarget(self, action: #selector(adjustNumber(_:)), for: .valueChanged)
+            bar.slider.addTarget(self, action: #selector(finishNumberDrag), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+            v.inputAccessoryView = bar
+            bar.refresh(v)
         default: return
         }
         editing = id
@@ -391,7 +443,7 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
             let h = v.sizeThatFits(CGSize(width: t.frame.width, height: .greatestFiniteMagnitude)).height
             v.frame = CGRect(x: t.frame.x, y: t.frame.y, width: t.frame.width, height: max(h, 24))
         case .math(let m):
-            if v.text != m.source { v.text = m.source }
+            if v.text != m.source { v.text = m.source; (v.inputAccessoryView as? NumberBar)?.refresh(v) }
             // Just past the typed part, so the answer beside it stays in view.
             let s = ItemDrawing.measure(NSAttributedString(string: m.source.isEmpty ? " " : m.source, attributes: [.font: ItemDrawing.font(m)]))
             v.frame = CGRect(x: m.frame.x, y: m.frame.y, width: max(s.width + 12, 60), height: max(s.height, 26))
@@ -399,7 +451,38 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         }
         bringSubviewToFront(v)
     }
+    func textViewDidChangeSelection(_ v: UITextView) {
+        (v.inputAccessoryView as? NumberBar)?.refresh(v)
+    }
+    @objc private func adjustNumber(_ slider: UISlider) {
+        guard let v = editor, let bar = v.inputAccessoryView as? NumberBar, slider === bar.slider,
+              case .math(var line)? = typed(editing), v.markedTextRange == nil else { return }
+        if bar.drag == nil, let n = bar.nearest(v) {
+            bar.drag = (v.text, n, "scrub \(UUID())")
+        }
+        guard let drag = bar.drag else { return }
+        defer { if !slider.isTracking { finishNumberDrag() } } // VoiceOver adjustment
+        let n = drag.number, ticks = Double(slider.value.rounded())
+        let value = n.value + ticks * n.step
+        guard let source = ticks == 0 ? drag.source : NumberScrub.replacing(n.range, in: drag.source, with: value),
+              source != v.text else { return }
+        let old = NSRange(n.range, in: drag.source)
+        let range = NSRange(location: old.location, length: old.length + source.utf16.count - drag.source.utf16.count)
+        bar.label.text = (source as NSString).substring(with: range)
+        slider.accessibilityValue = bar.label.text
+        v.text = source
+        v.selectedRange = range
+        line.source = source
+        replace(.math(line), group: drag.group)
+    }
+    @objc private func finishNumberDrag() {
+        guard let v = editor, let bar = v.inputAccessoryView as? NumberBar else { return }
+        bar.drag = nil
+        bar.slider.setValue(0, animated: true)
+        bar.refresh(v)
+    }
     func textViewDidChange(_ v: UITextView) {
+        (v.inputAccessoryView as? NumberBar)?.refresh(v)
         guard let id = editing, var i = typed(id) else { return }
         switch i {
         case .text(var t): t.text = v.text; i = .text(t)

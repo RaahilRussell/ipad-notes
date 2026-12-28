@@ -89,7 +89,7 @@ extension AppState {
                 let solved = x.page.solved(degrees: tools.degrees)
                 let typed = x.page.items.compactMap { i -> InkPage.Typed? in if case .math(let m) = i { InkPage.Typed(frame: Rect(ItemDrawing.frame(i, solved[i.id])), source: m.source) } else { nil } }
                 // Only answers are shared. Dots are for the person writing.
-                x.written = (try? await math.lines(p, d, typed: typed, degrees: tools.degrees).lines.filter { !$0.text.isEmpty }) ?? []
+                x.written = (try? await math.lines(p, d, typed: typed, degrees: tools.degrees).lines.filter { !$0.text.isEmpty && $0.presented(on: p, mode: tools.inkAnswerMode).suggestion == nil }) ?? []
             }
             list.append(x)
         }
