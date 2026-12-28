@@ -132,13 +132,14 @@ struct EditorScreen: View {
             Button("Rename", systemImage: "pencil") { name = session.editor.title; asksName = true }.disabled(locked)
             BookmarkButton(session: session, locked: locked)
             PaperMenu(session: session, locked: locked)
+            Toggle("Scroll Through Pages", isOn: Binding { app.scrollsPages } set: { app.scrollsPages = $0 })
             Toggle("Answer Handwritten Math", isOn: Binding { app.tools.answersInk } set: { app.tools.answersInk = $0 })
             Toggle("Angles in Degrees", isOn: Binding { app.tools.degrees } set: { app.tools.degrees = $0 })
             Toggle("Compact Mode", isOn: Binding { app.tools.isCompact } set: { app.tools.isCompact = $0 })
             Divider()
             TrashPageButton(session: session, locked: locked)
             Divider()
-            Button("Earlier Versions", systemImage: "clock.arrow.circlepath") { app.canvas.canvas?.finishEditing(); showsVersions = true }
+            Button("Earlier Versions", systemImage: "clock.arrow.circlepath") { app.canvas.finishEditing(); showsVersions = true }
             Button("Settings", systemImage: "gearshape") { showsSettings = true }
         } label: { menuIcon("ellipsis", tint) }.accessibilityLabel("Options")
             .popover(isPresented: Binding { showsFind && missing.contains(.search) } set: { showsFind = $0 }) { FindPanel { showsFind = false }.frame(minWidth: 300, idealWidth: 360, minHeight: 420) }
@@ -174,7 +175,7 @@ struct EditorScreen: View {
         app.addPage(to: session, at: i)
     }
     private func pickPDF(after p: PageID?) {
-        app.canvas.canvas?.finishEditing()
+        app.canvas.finishEditing()
         pdfAfter = p
         picksPDF = true
     }
@@ -184,7 +185,7 @@ struct EditorScreen: View {
         }
     }
     private func goHome() {
-        app.canvas.canvas?.finishEditing()
+        app.canvas.finishEditing()
         Task { await app.model.goHome() }
     }
 }
@@ -258,10 +259,16 @@ struct PageArea: View {
         let p = session.current, state = session.states[p]
         ZStack {
             Theme.background
-            PageView(app: app, session: session, pageID: p, page: session.editor.page(p), ink: session.editor.ink(p), state: state,
-                     tools: app.tools, isReading: app.isReading, topRoom: topRoom, found: app.finder.found(on: p))
-                .opacity(session.editor.page(p) == nil ? 0 : 1)
-            if let state { PageProblem(session: session, page: p, state: state) }
+            if app.scrollsPages {
+                StackView(app: app, session: session, order: session.editor.order, current: p, jumps: session.jumps,
+                          shown: session.seen.map { .init(id: $0, page: session.editor.page($0), ink: session.editor.ink($0), state: session.states[$0]) },
+                          tools: app.tools, isReading: app.isReading, topRoom: topRoom, found: session.seen.map { app.finder.found(on: $0) })
+            } else {
+                PageView(app: app, session: session, pageID: p, page: session.editor.page(p), ink: session.editor.ink(p), state: state,
+                         tools: app.tools, isReading: app.isReading, topRoom: topRoom, found: app.finder.found(on: p))
+                    .opacity(session.editor.page(p) == nil ? 0 : 1)
+                if let state { PageProblem(session: session, page: p, state: state) }
+            }
         }
     }
 }
@@ -285,14 +292,14 @@ struct PageCount: View {
             Button("Cancel", role: .cancel) {}
             Button("Go") {
                 guard let n = Int(number) else { return }
-                app.canvas.canvas?.finishEditing()
+                app.canvas.finishEditing()
                 let p = session.editor.order[min(max(n, 1), session.editor.order.count) - 1]
                 Task { await session.show(p) }
             }
         }
     }
     private func turn(_ n: Int) {
-        app.canvas.canvas?.finishEditing()
+        app.canvas.finishEditing()
         if let p = session.neighbor(n) { Task { await session.show(p) } }
     }
 }
@@ -387,7 +394,7 @@ struct TabStrip: View {
     @Environment(AppState.self) private var app
     var body: some View {
         HStack(spacing: 4) {
-            IconButton(name: "Library", symbol: "house") { app.canvas.canvas?.finishEditing(); Task { await app.model.goHome() } }
+            IconButton(name: "Library", symbol: "house") { app.canvas.finishEditing(); Task { await app.model.goHome() } }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) { ForEach(app.model.tabs, id: \.self) { EditorTab(id: $0) } }
             }
@@ -402,10 +409,10 @@ struct EditorTab: View {
     var body: some View {
         let on = id == app.model.current, title = app.model.sessions[id]?.editor.title ?? ""
         return HStack(spacing: 4) {
-            Button { app.canvas.canvas?.finishEditing(); Task { await app.model.open(id) } } label: {
+            Button { app.canvas.finishEditing(); Task { await app.model.open(id) } } label: {
                 Text(title).font(.footnote.weight(on ? .semibold : .regular)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).frame(height: 34).contentShape(Rectangle())
             }.accessibilityAddTraits(on ? .isSelected : [])
-            Button { app.canvas.canvas?.finishEditing(); Task { await app.model.close(id) } } label: {
+            Button { app.canvas.finishEditing(); Task { await app.model.close(id) } } label: {
                 Image(systemName: "xmark").font(.caption2.bold()).frame(width: 30, height: 34).contentShape(Rectangle())
             }.accessibilityLabel("Close \(title)")
         }
@@ -600,7 +607,7 @@ struct PagesPanel: View {
     private func cell(_ p: PageID) -> some View {
         let n = session.editor.order.firstIndex(of: p)
         return VStack(spacing: 4) {
-            Button { if tab != 2 { app.canvas.canvas?.finishEditing(); Task { await session.show(p) } } } label: {
+            Button { if tab != 2 { app.canvas.finishEditing(); Task { await session.show(p) } } } label: {
                 Thumbnail(session: session, page: p, dark: scheme == .dark)
                     .overlay { RoundedRectangle(cornerRadius: 4).stroke(p == session.current && tab != 2 ? Theme.accent : Theme.small.opacity(0.3), lineWidth: p == session.current && tab != 2 ? 2.5 : 1) }
             }.buttonStyle(.plain).accessibilityLabel(n.map { "Page \($0 + 1)" } ?? "Page in trash")
@@ -667,7 +674,7 @@ struct SearchResults: View {
     private func rows(_ hits: [SearchHit]) -> some View {
         ForEach(hits, id: \.self) { h in
             Button {
-                app.canvas.canvas?.finishEditing()
+                app.canvas.finishEditing()
                 Task {
                     if await app.model.open(h.document, page: h.page) != nil { app.finder.start(query, h, app.model) }
                     done()

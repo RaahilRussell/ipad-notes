@@ -6,12 +6,12 @@ import UIKit
 /// Turning the iPad therefore never changes the ink. The layering follows OpenLeaf's canvas (GPL-3.0).
 final class PageCanvas: PKCanvasView {
     let paper = PaperView(), pictures = PicturesView(), marks = FindMarksView(), items = ItemsView(), math = WrittenMathView(), lasso = LassoLayer(), lassoGesture = LassoGesture()
-    var pageSize = PageSize.letter { didSet { if pageSize != oldValue { fitted = .zero; setNeedsLayout() } } }
+    var pageSize = PageSize.letter { didSet { if pageSize != oldValue { fitted = .zero; if isInStack { placed = 0 }; setNeedsLayout() } } }
     /// Room kept clear for the floating tool menu.
     var topRoom: CGFloat = 64 {
         didSet {
             // Keeps the zoom and place when another tool is chosen.
-            guard topRoom != oldValue else { return }
+            guard topRoom != oldValue, !isInStack else { return }
             let atTop = contentOffset.y <= -contentInset.top + 1
             contentInset.top = topRoom
             if atTop { contentOffset.y = -topRoom }
@@ -20,6 +20,33 @@ final class PageCanvas: PKCanvasView {
     var onZoom: ((CGFloat) -> Void)?
     private(set) var fit: CGFloat = 1
     private var fitted = CGSize.zero, placed: CGFloat = 0
+    /// One of several pages under one another. The stack owns the zoom and the place, and this is a window onto its page.
+    private(set) var isInStack = false
+    func joinStack() {
+        isInStack = true
+        isScrollEnabled = false
+        alwaysBounceVertical = false
+        showsVerticalScrollIndicator = false
+        showsHorizontalScrollIndicator = false
+        contentInset = .zero
+    }
+    /// Typing asks every scroll view around it to move. Only the stack may.
+    override func scrollRectToVisible(_ r: CGRect, animated: Bool) { if !isInStack { super.scrollRectToVisible(r, animated: animated) } }
+    /// Shows the part of the page that begins at `corner`, in screen points.
+    func show(from corner: CGPoint, zoom z: CGFloat, fit f: CGFloat) {
+        if fit != f { fit = f; paper.fit = f }
+        if zoomScale != z || minimumZoomScale != z || maximumZoomScale != z {
+            minimumZoomScale = min(z, zoomScale)
+            maximumZoomScale = max(z, zoomScale)
+            zoomScale = z
+            minimumZoomScale = z
+            maximumZoomScale = z
+            pinchGestureRecognizer?.isEnabled = false
+            place()
+            zoomEnded()
+        }
+        if contentOffset != corner { contentOffset = corner }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -88,7 +115,7 @@ final class PageCanvas: PKCanvasView {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.width > 60, bounds.height > 60 else { return }
-        if fitted != bounds.size { refit() }
+        if fitted != bounds.size, !isInStack { refit() }
         place()
     }
 
@@ -124,8 +151,10 @@ final class PageCanvas: PKCanvasView {
             v.transform = CGAffineTransform(scaleX: z, y: z)
         }
         contentSize = CGSize(width: page.width * z, height: page.height * z)
-        let side = max(20, (bounds.width - contentSize.width) / 2)
-        contentInset = UIEdgeInsets(top: topRoom, left: side, bottom: 80, right: side)
+        if !isInStack {
+            let side = max(20, (bounds.width - contentSize.width) / 2)
+            contentInset = UIEdgeInsets(top: topRoom, left: side, bottom: 80, right: side)
+        }
         paper.zoom = z
         lasso.zoom = z
         onZoom?(relativeZoom)
@@ -145,16 +174,19 @@ final class PageCanvas: PKCanvasView {
     }
     /// The middle of what is on screen, in page units.
     var middle: CGPoint { CGPoint(x: (contentOffset.x + bounds.width / 2) / zoomScale, y: (contentOffset.y + bounds.height / 2) / zoomScale) }
+    var seek: ((CGRect) -> Void)?
     /// Shows what a search found, and moves to the match it is at.
     func show(_ f: FoundMarks) {
         guard f != marks.shown else { return }
         let old = marks.shown.place
         marks.shown = f
         guard let r = f.place, r != old else { return }
+        // Among other pages, the page itself never scrolls.
+        if isInStack { seek?(r); return }
         let z = zoomScale
         scrollRectToVisible(CGRect(x: r.minX * z, y: r.minY * z, width: r.width * z, height: r.height * z).insetBy(dx: -40, dy: -90), animated: !UIAccessibility.isReduceMotionEnabled)
     }
-    func showTop() { contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top) }
+    func showTop() { if !isInStack { contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top) } }
 
     /// Page units for a touch in this view.
     func pagePoint(_ g: UIGestureRecognizer) -> CGPoint {
@@ -204,12 +236,27 @@ final class FingerWatch: UIGestureRecognizer {
 
 /// Lets the zoom buttons and the app reach the canvas on screen.
 @MainActor @Observable final class CanvasLink {
+    /// The page's canvas. When scrolling through pages, the one of the page the number shows.
     @ObservationIgnored weak var canvas: PageCanvas?
+    /// Set while scrolling through pages.
+    @ObservationIgnored weak var stack: PageStackView?
+    private var all: [PageCanvas] { stack?.canvases ?? [canvas].compactMap { $0 } }
+    func finishEditing() { all.forEach { $0.finishEditing() } }
+    func settle() { all.forEach { $0.settle?() } }
+    func toolChosen(_ t: ToolState) { all.forEach { $0.toolChosen?(t) }; stack?.toolChosen(t) }
+    func catchUp() { if let stack { stack.sync() } else { canvas?.catchUp?() } }
     var zoom: CGFloat = 1
     /// Insert Space is on, for one drag.
     var addsSpace = false
-    func step(_ by: CGFloat) { canvas?.setRelativeZoom((zoom * 100 + by * 100).rounded() / 100) }
-    func fit() { canvas?.setRelativeZoom(1); canvas?.showTop() }
+    func step(_ by: CGFloat) {
+        let z = (zoom * 100 + by * 100).rounded() / 100
+        if let stack { stack.setRelativeZoom(z) } else { canvas?.setRelativeZoom(z) }
+    }
+    func fit() {
+        if let stack { stack.setRelativeZoom(1); stack.showTop(); return }
+        canvas?.setRelativeZoom(1)
+        canvas?.showTop()
+    }
 }
 
 // MARK: - Ink helpers

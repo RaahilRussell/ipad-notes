@@ -106,7 +106,12 @@ extension Page {
     }
     public func solved(degrees: Bool = false) -> [ItemID: LineResult] {
         let lines = mathLines
-        return Dictionary(zip(lines.map(\.id), NotebookMath.solve(lines.map(\.source), degrees: degrees)), uniquingKeysWith: { a, _ in a })
+        var out = Dictionary(zip(lines.map(\.id), NotebookMath.solve(lines.map(\.source), degrees: degrees)), uniquingKeysWith: { a, _ in a })
+        // z = x + y has no answer, but it is no mistake: it can be a graph.
+        for l in lines where l.source.contains(where: { "yz".contains($0) }) {
+            if case .error? = out[l.id], case .graph? = graphReadings(degrees: degrees)[l.id] { out[l.id] = .text }
+        }
+        return out
     }
 }
 

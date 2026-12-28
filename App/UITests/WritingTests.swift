@@ -307,6 +307,23 @@ import XCTest
         openOnlyNote(p)
         XCTAssertTrue(p.sees("answer 2", within: 15))
     }
+    /// A typed equation becomes a graph, and one Undo takes it away.
+    func testAnEquationBecomesAGraph() {
+        let p = Person()
+        p.newNote()
+        p.write("Math", "y = x^2", 0.3, 0.4)
+        p.tap("Lasso")
+        p.tapPage(0.33, 0.41)
+        p.tap("Make Graph")
+        p.wait(1)
+        let shot = XCTAttachment(screenshot: p.app.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTAssertTrue(p.sees("raph"))
+        p.tap("Undo")
+        XCTAssertTrue(p.doesNotSee("raph"))
+        XCTAssertTrue(p.sees("y = x^2"))
+    }
     func testWriteAndTurnFast() {
         let p = Person()
         p.newNote()

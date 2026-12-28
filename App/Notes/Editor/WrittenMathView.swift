@@ -4,7 +4,7 @@ import UIKit
 
 /// What one handwritten line of math shows: its answer, or dots under what is not clear.
 struct WrittenLine: Equatable {
-    enum Show: Equatable { case answer(String), unclear([CGRect]), trouble(String) }
+    enum Show: Equatable { case answer(String), unclear([CGRect]), trouble(String), graph(GraphCopy) }
     var show: Show
     /// What was read, such as "5+5=".
     var source: String
@@ -20,6 +20,10 @@ struct WrittenLine: Equatable {
     }
     /// The answer's box in page units.
     var answerFrame: CGRect {
+        if case .graph = show {
+            let h = max(place.height, 18)
+            return CGRect(x: place.x + h * 0.6, y: place.baseline - h, width: h * 1.2, height: h)
+        }
         guard !text.isEmpty else { return frame }
         let f = font, w = ceil((text as NSString).size(withAttributes: [.font: f]).width), x = place.endsAtX ? place.x - w : place.x + place.height * 0.3
         return CGRect(x: x, y: place.baseline - f.ascender, width: w + 2, height: f.lineHeight)
@@ -29,6 +33,7 @@ struct WrittenLine: Equatable {
         case .answer(let s): "\(source) answer \(s)"
         case .unclear: "\(source) not clear"
         case .trouble(let s): "\(source) \(s)"
+        case .graph: "\(source) can be a graph"
         }
     }
 
@@ -48,6 +53,9 @@ struct WrittenLine: Equatable {
         switch show {
         case .answer(let s): (s as NSString).draw(at: answerFrame.origin, withAttributes: [.font: font, .foregroundColor: Theme.answer(dark: dark)])
         case .unclear(let all): for r in all { dots(r, Theme.answer(dark: dark)) }
+        case .graph:
+            let c = Theme.answer(dark: dark)
+            UIImage(systemName: "chart.xyaxis.line")?.withTintColor(c, renderingMode: .alwaysOriginal).draw(in: answerFrame)
         case .trouble: dots(frame, UIColor(hex: dark ? 0xF2A59F : 0xB3261E))
         }
     }
@@ -118,7 +126,8 @@ actor PageMath {
             // Ordinary notes are full of things like F = ma. Only a line that asks for an answer gets dots.
             case .unclear(let ids): if case .statement = l.line.kind { return nil }; show = .unclear(ids.compactMap(box))
             case .unsolved(let t): if case .statement = l.line.kind { return nil }; show = .trouble(t.message)
-            case .set, .graph, .silent: return nil
+            case .graph(let f): if let c = f.copy { show = .graph(c) } else { return nil }
+            case .set, .silent: return nil
             }
             return WrittenLine(show: show, source: l.result.source ?? "", strokes: Set(l.line.strokes + l.line.sign), frame: l.line.frame.cg, place: l.line.answer)
         }
@@ -140,6 +149,8 @@ final class WrittenMathView: UIView, UIEditMenuInteractionDelegate {
     private var dark = false, views: [LineView] = [], zoom: CGFloat = 1, chosen: WrittenLine?
     /// Replaces a line with typed math.
     var retype: ((WrittenLine) -> Void)?
+    /// Puts a graph of a line under it.
+    var graph: ((WrittenLine, GraphCopy) -> Void)?
     private lazy var menu = UIEditMenuInteraction(delegate: self)
 
     private final class LineView: UIView {
@@ -197,6 +208,7 @@ final class WrittenMathView: UIView, UIEditMenuInteractionDelegate {
     func line(at p: CGPoint) -> WrittenLine? {
         lines.first { l in
             let slack = 8 / max(zoom, 0.5)
+            if case .graph = l.show { return l.answerFrame.insetBy(dx: -slack, dy: -slack).contains(p) }
             if case .answer = l.show {
                 // The = sign counts too, as in Apple's notes.
                 let a = l.answerFrame
@@ -214,6 +226,7 @@ final class WrittenMathView: UIView, UIEditMenuInteractionDelegate {
         guard let l = chosen else { return nil }
         var all: [UIMenuElement] = [UIAction(title: "Read as " + (l.source.isEmpty ? "nothing" : l.source), attributes: .disabled) { _ in }]
         if case .trouble(let why) = l.show { all.append(UIAction(title: why, attributes: .disabled) { _ in }) }
+        if case .graph(let c) = l.show { all.append(UIAction(title: "Make Graph") { [weak self] _ in self?.graph?(l, c) }) }
         if !l.text.isEmpty { all.append(UIAction(title: "Copy Answer") { _ in UIPasteboard.general.string = l.text }) }
         if !l.source.isEmpty { all.append(UIAction(title: "Change to Typed Math") { [weak self] _ in self?.retype?(l) }) }
         return UIMenu(children: all)

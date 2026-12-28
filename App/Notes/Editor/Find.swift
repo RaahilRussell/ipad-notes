@@ -100,7 +100,7 @@ struct FoundMarks: Equatable {
             return say(s)
         }
         fromEnd = by < 0
-        app.canvas.canvas?.finishEditing()
+        app.canvas.finishEditing()
         // Showing the page cancels the task that asked for it, so this goes on in its own.
         Task { await s.show(p) }
     }

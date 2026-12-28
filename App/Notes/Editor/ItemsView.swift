@@ -152,10 +152,19 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
     }
     /// Draws a typed equation below its line.
     private func addGraph(of m: MathLine, _ e: GraphEquation) {
-        let f = frame(of: .math(m)), w = min(360, page.size.width - 16), h = min(320, page.size.height - 16)
-        var g = Graph(frame: Rect(x: min(max(8, Double(f.minX)), page.size.width - w - 8), y: min(Double(f.maxY) + 12, page.size.height - h - 8), width: w, height: h), line: m.id)
+        var g = Graph(frame: room(under: frame(of: .math(m))), line: m.id)
         g.fit(e)
         add(g)
+    }
+    /// A graph of a handwritten line. It keeps its own copy of the equation.
+    func addGraph(of c: GraphCopy, under f: CGRect) {
+        var g = Graph(frame: room(under: f), copy: c)
+        if case .graph(let e) = c.reading { g.fit(e) }
+        add(g)
+    }
+    private func room(under f: CGRect) -> Rect {
+        let w = min(360, page.size.width - 16), h = min(320, page.size.height - 16)
+        return Rect(x: min(max(8, Double(f.minX)), page.size.width - w - 8), y: min(Double(f.maxY) + 12, page.size.height - h - 8), width: w, height: h)
     }
     /// Adds a graph and chooses it.
     func add(_ g: Graph) {
