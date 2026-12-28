@@ -70,9 +70,10 @@ enum ItemDrawing {
         case .oval: p = UIBezierPath(ovalIn: f)
         case .triangle:
             p = UIBezierPath()
-            p.move(to: CGPoint(x: f.midX, y: f.minY))
-            p.addLine(to: CGPoint(x: f.maxX, y: f.maxY))
-            p.addLine(to: CGPoint(x: f.minX, y: f.maxY))
+            let c = s.triangle.map(\.cg)
+            p.move(to: c[0])
+            p.addLine(to: c[1])
+            p.addLine(to: c[2])
             p.close()
         case .line, .arrow:
             p = UIBezierPath()

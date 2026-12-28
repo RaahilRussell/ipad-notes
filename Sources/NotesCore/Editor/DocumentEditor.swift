@@ -47,6 +47,8 @@ public struct DocumentEditor: Sendable {
     private var pages: [PageID: Page] = [:]
     private var inks: [PageID: InkID] = [:]
     private var undoList: [Change] = [], redoList: [Change] = []
+    /// What could be redone before the last group began. If the group ends up changing nothing, it comes back.
+    private var spareRedo: [Change] = []
     /// Given a name or cover by hand, so it is wanted even if blank.
     private var isNamed = false
     private var dirtyPages: Set<PageID> = [], dirtyInk: Set<PageID> = [], dirtyList = false
@@ -79,7 +81,7 @@ public struct DocumentEditor: Sendable {
     /// Ink the editor must still hold: on loaded pages, or needed to undo or redo.
     public var inksInUse: Set<InkID> {
         var out = Set(inks.values)
-        for c in undoList + redoList { for case .ink(_, let b, let a) in c.steps { out.formUnion([b, a].compactMap { $0 }) } }
+        for c in undoList + redoList + spareRedo { for case .ink(_, let b, let a) in c.steps { out.formUnion([b, a].compactMap { $0 }) } }
         return out
     }
 
@@ -93,7 +95,7 @@ public struct DocumentEditor: Sendable {
     /// Frees a page's memory. Pages with unsaved changes or undo steps stay.
     public mutating func unload(_ p: PageID) {
         guard !dirtyPages.contains(p), !dirtyInk.contains(p) else { return }
-        for c in undoList + redoList {
+        for c in undoList + redoList + spareRedo {
             for s in c.steps {
                 switch s {
                 case .page(let q, _, _), .ink(let q, _, _): if p == q { return }
@@ -174,6 +176,7 @@ public struct DocumentEditor: Sendable {
         // Steps that mention the page can no longer be undone or redone.
         undoList = []
         redoList = []
+        spareRedo = []
         dirtyList = true
     }
     public mutating func rename(_ title: String) { manifest.title = title; dirtyList = true; isNamed = true }
@@ -190,13 +193,14 @@ public struct DocumentEditor: Sendable {
         let steps = steps.filter { !$0.changesNothing }
         guard !steps.isEmpty else { return }
         steps.forEach { apply($0) }
-        redoList = []
         if let group, let last = undoList.last, last.group == group, last.steps.count == 1, steps.count == 1,
            let joined = last.steps[0].joined(steps[0]) {
             undoList.removeLast()
-            if !joined.changesNothing { undoList.append(Change(steps: [joined], group: group)) }
+            if joined.changesNothing { (redoList, spareRedo) = (spareRedo, []) } else { undoList.append(Change(steps: [joined], group: group)) }
             return
         }
+        spareRedo = group == nil ? [] : redoList
+        redoList = []
         undoList.append(Change(steps: steps, group: group))
         if undoList.count > Self.undoLimit { undoList.removeFirst() }
     }
@@ -226,6 +230,7 @@ public struct DocumentEditor: Sendable {
     /// Returns the page to show, if one page changed.
     @discardableResult public mutating func undo() -> PageID? {
         guard let c = undoList.popLast() else { return nil }
+        spareRedo = []
         c.steps.reversed().forEach { apply($0.reversed) }
         redoList.append(Change(steps: c.steps, group: nil))
         endGroup()
@@ -233,6 +238,7 @@ public struct DocumentEditor: Sendable {
     }
     @discardableResult public mutating func redo() -> PageID? {
         guard let c = redoList.popLast() else { return nil }
+        spareRedo = []
         c.steps.forEach { apply($0) }
         undoList.append(c)
         return place(c)
@@ -296,10 +302,10 @@ public struct DocumentEditor: Sendable {
         return m
     }
 
-    /// True for a new note nobody has written on. It can be removed when you leave.
+    /// True for a new note with nothing on it, even if something was written and undone. It can be removed when you leave.
     public var isUntouched: Bool {
-        guard !isNamed, arrangement.order.count == 1, arrangement.trashed.isEmpty, manifest.files.isEmpty, undoList.isEmpty, redoList.isEmpty,
+        guard !isNamed, arrangement.order.count == 1, arrangement.trashed.isEmpty, arrangement.bookmarks.isEmpty, manifest.files.isEmpty,
               let p = arrangement.order.first, let page = pages[p] else { return false }
-        return page.items.isEmpty && inks[p] == nil && refs[p]?.ink == nil && page.background == nil
+        return page.items.isEmpty && inks[p] == nil && page.background == nil && page.paper == manifest.paper && page.size == manifest.size
     }
 }
