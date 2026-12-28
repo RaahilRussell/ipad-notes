@@ -272,6 +272,7 @@ import XCTest
         p.tap("Redo")
         XCTAssertTrue(p.sees("answer 2"))
         p.forceQuitAndReopen()
+        openOnlyNote(p)
         XCTAssertTrue(p.sees("answer 2", within: 15))
     }
     func testWriteAndTurnFast() {
