@@ -18,7 +18,7 @@ struct NotesApp: App {
                 .task { await app.start() }
                 .onOpenURL { u in Task { await app.openFromOutside(u) } }
         }
-        .onChange(of: phase) { _, new in if new != .active { app.saveBeforeLeaving() } }
+        .onChange(of: phase) { _, new in if new != .active { app.saveBeforeLeaving() } else { Task { await app.dailyBackup() } } }
     }
 }
 
@@ -32,7 +32,8 @@ final class AppState {
     let backup = BackupFolder()
     let canvas = CanvasLink()
     var tools: ToolState { didSet { if tools != oldValue { store(tools) } } }
-    var isReading = false
+    /// Read Only. Whatever is being typed or drawn is finished first.
+    var isReading = false { willSet { if newValue, !isReading { canvas.canvas?.settle?(); canvas.canvas?.finishEditing() } } }
     private let isTest: Bool
 
     init() {
@@ -45,14 +46,14 @@ final class AppState {
         pictures = PictureStore(root: root)
         let reader = PDFTextReader(root: root)
         model = Model(disk: FolderDisk(root: root), codec: .pencilKit, pdfText: { reader.text(path: $0, page: $1) }, inkText: { HandwritingReader.text($0, $1) })
-isTest = test != nil
+        isTest = test != nil
         if test != nil {
             // The simulator has no Pencil. Tests start from the same settings every time and do not keep them.
             tools = ToolState()
             tools.fingerDraws = ProcessInfo.processInfo.environment["NOTES_TEST_PENCIL"] != "1"
             return
         }
-                tools = UserDefaults.standard.data(forKey: "tools").flatMap { try? JSONDecoder().decode(ToolState.self, from: $0) } ?? ToolState()
+        tools = UserDefaults.standard.data(forKey: "tools").flatMap { try? JSONDecoder().decode(ToolState.self, from: $0) } ?? ToolState()
     }
 
     private func store(_ t: ToolState) {
@@ -62,7 +63,11 @@ isTest = test != nil
     func start() async {
         guard !model.isReady else { return }
         await model.start()
-        guard model.isReady else { return }
+        await dailyBackup()
+    }
+    /// At start, and whenever the app comes back, because it can stay open for days.
+    func dailyBackup() async {
+        guard model.isReady, model.lastBackup.map({ Date().timeIntervalSince($0) > 20 * 3600 }) ?? true else { return }
         await backup.use { target in
             _ = await self.model.readBackups(in: target)
             if self.model.lastBackup.map({ Date().timeIntervalSince($0) > 20 * 3600 }) ?? true { await self.model.backUp(to: target) }
@@ -85,6 +90,12 @@ isTest = test != nil
         }
     }
 
+    // MARK: Undo
+
+    /// A stroke still being drawn is dropped first, or it would come back with the ink that was undone.
+    func undo(_ s: Session) { guard !isReading else { return }; canvas.canvas?.settle?(); s.undo() }
+    func redo(_ s: Session) { guard !isReading else { return }; canvas.canvas?.settle?(); s.redo() }
+
     // MARK: Opening and making
 
     func quickNote(in folder: FolderID?) async {
@@ -104,7 +115,7 @@ isTest = test != nil
 
     /// A page with the same paper as the one on screen. After a PDF page, a blank one of the same size.
     func addPage(to s: Session, at i: Int) {
-        guard !s.isReadOnly else { return }
+        guard !s.isReadOnly, !isReading else { return }
         canvas.canvas?.finishEditing()
         let now = s.editor.page(s.current), new = Page(size: now?.size ?? .letter, paper: now?.paper ?? Paper())
         s.change { $0.insert([new], at: i) }

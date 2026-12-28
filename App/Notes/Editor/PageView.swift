@@ -31,6 +31,8 @@ struct PageView: UIViewRepresentable {
         private var solved: (page: Page, degrees: Bool, results: [ItemID: LineResult])?
         private var isSetting = false, changed = false, commitWaiting = false, penDown = false
         private var tool: ToolState?, dark = false
+        /// The tool of the stroke being drawn, even if another is chosen before it ends.
+        private var strokeTool: ToolState?, erasedShapes: Set<ItemID> = []
         private var track: [Point] = [], hold: Timer?
         private var oneFinger: [UISwipeGestureRecognizer] = []
 
@@ -38,13 +40,23 @@ struct PageView: UIViewRepresentable {
             canvas = c
             c.delegate = self
             c.flush = { [weak self] in self?.commit() }
+            c.settle = { [weak self] in self?.settle() }
+            c.lassoGesture.delegate = self
+            c.lasso.read = { [weak self] in
+                guard let self, self.mayChange, let v = self.view, let p = self.shown, let page = v.session.editor.page(p) else { return nil }
+                self.commit()
+                return (self.last, page)
+            }
+            c.lasso.write = { [weak self] d, items in self?.write(d, items) }
+            c.lasso.preview = { [weak self] d in self?.quietly { $0.drawing = d } }
+            c.lasso.hasFile = { [weak self] f in self?.view?.session.editor.files.contains { $0.id == f } == true }
             c.addInteraction(UIPencilInteraction(delegate: self))
             c.onZoom = { [weak self] z in
                 // Not during a SwiftUI update.
                 DispatchQueue.main.async { self?.view?.app.canvas.zoom = z }
             }
             c.items.change = { [weak self] group, body in
-                guard let self, let v = self.view, let p = self.shown else { return }
+                guard let self, self.mayChange, let v = self.view, let p = self.shown else { return }
                 v.session.change { $0.edit(p, group: group, body) }
                 self.showItems()
             }
@@ -99,8 +111,9 @@ struct PageView: UIViewRepresentable {
             } else if v.page == nil {
                 shown = nil
                 clear(c)
-            } else if v.ink != shownInk, !changed, !penDown {
+            } else if v.ink != shownInk, !changed {
                 // Undo or redo changed the ink.
+                if penDown { dropStroke() }
                 setDrawing(c)
             }
             if v.page != nil { dark = v.page!.isDark(app: app); look(c); showItems() }
@@ -108,12 +121,51 @@ struct PageView: UIViewRepresentable {
             c.topRoom = v.topRoom
             c.drawingPolicy = v.tools.fingerDraws ? .anyInput : .pencilOnly
             oneFinger.forEach { $0.isEnabled = !v.tools.fingerDraws || !v.tools.draws || v.isReading }
+            if v.isReading { c.items.select(nil); c.lasso.clear() }
+            applyTool()
+        }
+        private func applyTool() {
+            // A stroke keeps the tool it began with.
+            guard !penDown, let c = canvas, let v = view else { return }
             if tool != v.tools {
-                if tool?.tool != v.tools.tool { c.finishEditing(); c.items.select(nil) }
+                if tool?.tool != v.tools.tool { c.finishEditing(); c.items.select(nil); c.lasso.clear() }
                 tool = v.tools
                 c.tool = v.tools.pencilKitTool
             }
-            c.isDrawingEnabled = v.tools.draws && canEdit
+            c.isDrawingEnabled = v.tools.leavesInk && canEdit
+            c.lassoGesture.isEnabled = v.tools.tool == .lasso && canEdit
+        }
+        /// The page on the canvas can be changed, even while the next one is on its way.
+        private var mayChange: Bool {
+            guard let v = view, let p = shown else { return false }
+            return !v.isReading && !v.session.isReadOnly && v.session.states[p]?.canEdit == true
+        }
+        private func quietly(_ body: (PageCanvas) -> Void) {
+            guard let c = canvas else { return }
+            isSetting = true
+            body(c)
+            isSetting = false
+        }
+        private func dropStroke() {
+            canvas?.cancelStroke()
+            penDown = false
+            strokeTool = nil
+            view?.session.isDrawing = false
+        }
+        private func settle() {
+            if penDown { dropStroke(); if last != canvas?.drawing { changed = true } }
+            commit()
+        }
+        /// One step for ink and objects together.
+        private func write(_ d: PKDrawing?, _ items: @escaping (inout Page) -> Void) {
+            guard mayChange, let v = view, let p = shown else { return }
+            if let d {
+                quietly { $0.drawing = d }
+                last = d
+                v.session.setDrawing(d.strokes.isEmpty ? nil : d, on: p, items: items)
+                shownInk = v.session.editor.ink(p)
+            } else { v.session.change { $0.edit(p, items) } }
+            showItems()
         }
         private var canEdit: Bool {
             guard let v = view else { return false }
@@ -121,6 +173,7 @@ struct PageView: UIViewRepresentable {
         }
 
         private func clear(_ c: PageCanvas) {
+            c.lasso.forget()
             isSetting = true
             c.drawing = PKDrawing()
             isSetting = false
@@ -135,9 +188,7 @@ struct PageView: UIViewRepresentable {
             guard let v = view, let page = v.page else { return }
             if penDown {
                 // A page button was tapped mid-stroke. The stroke must not end up on the next page.
-                c.cancelStroke()
-                penDown = false
-                v.session.isDrawing = false
+                dropStroke()
             }
             let old = animated ? c.snapshotView(afterScreenUpdates: false) : nil
             let order = v.session.editor.order
@@ -158,6 +209,7 @@ struct PageView: UIViewRepresentable {
         }
         private func setDrawing(_ c: PageCanvas) {
             guard let v = view else { return }
+            c.lasso.forget()
             isSetting = true
             last = v.session.drawing(v.pageID) ?? PKDrawing()
             c.drawing = last
@@ -192,7 +244,10 @@ struct PageView: UIViewRepresentable {
             if !penDown { commitSoon() }
         }
         func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+            // A quick writer can begin again before the last stroke was handed over.
+            if changed { commit() }
             penDown = true
+            strokeTool = view?.tools
             view?.session.isDrawing = true
             canvas?.items.select(nil)
         }
@@ -201,6 +256,8 @@ struct PageView: UIViewRepresentable {
             view?.session.isDrawing = false
             // The finished stroke can arrive just after this call.
             commitSoon()
+            // If another tool was chosen meanwhile, its turn comes once the stroke is handed over.
+            DispatchQueue.main.async { [weak self] in self?.applyTool() }
         }
         private func commitSoon() {
             guard !commitWaiting else { return }
@@ -214,26 +271,38 @@ struct PageView: UIViewRepresentable {
         }
         /// Hands the canvas's ink to the document.
         private func commit() {
-            guard changed, let c = canvas, let v = view, let p = shown else { return }
+            let shapes = erasedShapes
+            guard changed || !shapes.isEmpty, let c = canvas, let v = view, let p = shown else { return }
             changed = false
+            erasedShapes = []
             var d = c.drawing
-            guard d != last else { return }
-            let t = v.tools
+            let t = strokeTool ?? v.tools
+            if !penDown { strokeTool = nil }
+            var gone = shapes.intersection(v.session.editor.page(p)?.items.map(\.id) ?? [])
+            if d != last, t.tool == .eraser, InkRules.isSame(last, d, t.erases) {
+                // Only protected ink was rubbed, so nothing happened.
+                d = last
+                quietly { $0.drawing = d }
+            }
+            guard d != last || !gone.isEmpty else { return }
             var fixed: PKDrawing?
-            if t.tool == .eraser, t.erases.count < WritingKind.allCases.count {
+            if d == last {} else if t.tool == .eraser, t.erases.count < WritingKind.allCases.count {
                 fixed = InkRules.protect(last, d, erases: t.erases)
             } else if t.tool == .writing, t.kind != .highlighter, t.scribbleErases, d.strokes.count == last.strokes.count + 1 {
                 fixed = InkRules.scribble(d)
+                gone = InkRules.scribbled(d, v.session.editor.page(p)?.items ?? [])
+                if fixed == nil, !gone.isEmpty { fixed = PKDrawing(strokes: d.strokes.dropLast()) }
             }
             if let fixed {
                 d = fixed
-                isSetting = true
-                c.drawing = d
-                isSetting = false
+                quietly { $0.drawing = d }
             }
-            last = d
-            v.session.setDrawing(d.strokes.isEmpty ? nil : d, on: p)
-            shownInk = v.session.editor.ink(p)
+            if d == last { v.session.change { $0.edit(p) { $0.items.removeAll { gone.contains($0.id) } } } } else {
+                last = d
+                v.session.setDrawing(d.strokes.isEmpty ? nil : d, on: p, items: gone.isEmpty ? nil : { $0.items.removeAll { gone.contains($0.id) } })
+                shownInk = v.session.editor.ink(p)
+            }
+            if !gone.isEmpty { showItems() }
             if t.tool == .eraser, t.returnsAfterErasing { v.app.tools.strokeEnded() }
         }
         func leave() {
@@ -249,18 +318,23 @@ struct PageView: UIViewRepresentable {
         // MARK: Hold for a clean shape
 
         @objc private func watched(_ g: UILongPressGestureRecognizer) {
-            guard let c = canvas, let v = view, v.tools.tool == .writing, v.tools.holdMakesShapes, canEdit else { return }
-            let p = Point(c.pagePoint(g))
+            guard let c = canvas, let v = view, let t = strokeTool ?? tool, t.leavesInk, canEdit else { return }
+            let p = Point(c.pagePoint(g)), holds = t.tool == .writing && t.holdMakesShapes
             switch g.state {
             case .began:
                 track = [p]
-                waitForHold()
+                if holds { waitForHold() }
             case .changed:
                 guard let l = track.last, l.distance(to: p) * Double(c.zoomScale) > 3 else { return }
                 track.append(p)
-                waitForHold()
+                if holds { waitForHold() }
             default:
                 hold?.invalidate()
+                if t.tool == .eraser, g.state == .ended, track.count > 1, let page = shown.flatMap({ v.session.editor.page($0) }) {
+                    // In the same step as the ink this stroke erased.
+                    erasedShapes.formUnion(InkRules.erased(track + [p], t, page.items))
+                    if !erasedShapes.isEmpty { commitSoon() }
+                }
                 track = []
             }
         }
@@ -274,9 +348,7 @@ struct PageView: UIViewRepresentable {
             guard penDown, track.count > 6, let c = canvas, let v = view, let p = shown,
                   let s = Geometry.shape(from: track, width: v.tools.style.width, color: v.tools.style.color) else { return }
             track = []
-            c.cancelStroke()
-            penDown = false
-            v.session.isDrawing = false
+            dropStroke()
             // A highlighter line stays see-through.
             var shape = s
             if v.tools.kind == .highlighter { shape.color.alpha = 0.4 }
@@ -302,15 +374,18 @@ struct PageView: UIViewRepresentable {
                     if c.items.isEditing { c.items.finishEditing() }
                     else if CGRect(origin: .zero, size: c.pageSize.cg).contains(p) { c.items.add(math: math, at: p) }
                 }
+            case .lasso where c.lasso.contains(p): c.lasso.showMenu()
             case .lasso, .image:
+                let had = c.lasso.isPicking || c.items.selected != nil
+                c.lasso.clear()
                 c.items.select(hit?.id)
-                if hit != nil { c.items.showMenu() }
+                if hit != nil { c.items.showMenu() } else if !had, v.tools.tool == .lasso { c.lasso.offerPaste(at: p) }
             default: break
             }
         }
         @objc private func manyTapped(_ g: UITapGestureRecognizer) {
-            guard canEdit, let s = view?.session else { return }
-            if g.numberOfTouchesRequired == 2 { s.undo() } else { s.redo() }
+            guard canEdit, let v = view else { return }
+            if g.numberOfTouchesRequired == 2 { v.app.undo(v.session) } else { v.app.redo(v.session) }
         }
         @objc private func swiped(_ g: UISwipeGestureRecognizer) {
             guard let v = view else { return }
@@ -335,7 +410,7 @@ struct PageView: UIViewRepresentable {
             if let v = touch.view, v !== c.items, v.isDescendant(of: c.items) { return false }
             if g is UISwipeGestureRecognizer { return touch.type == .direct }
             if let t = g as? UITapGestureRecognizer, t.numberOfTouchesRequired > 1 { return touch.type == .direct }
-            if g is UILongPressGestureRecognizer { return c.drawingPolicy == .anyInput || touch.type == .pencil }
+            if g is UILongPressGestureRecognizer || g is LassoGesture { return c.drawingPolicy == .anyInput || touch.type == .pencil }
             return true
         }
         func scrollViewDidEndZooming(_ s: UIScrollView, with view: UIView?, atScale scale: CGFloat) { canvas?.zoomEnded() }

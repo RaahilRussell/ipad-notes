@@ -58,6 +58,25 @@ private func note(_ s: String) -> Item { .sticky(StickyNote(frame: Rect(x: 0, y:
         #expect(!one.isUntouched)
     }
 
+    @Test func aLongFlatWordIsNotALine() {
+        for (w, h) in [(300.0, 20.0), (420, 24)] {
+            let word = (0...200).map { i -> Point in let t = Double(i) / 200; return Point(50 + t * w, 100 + sin(t * 40) * h / 2) }
+            #expect(Geometry.shape(from: word, width: 2, color: RGBA(hex: 0)) == nil)
+        }
+        let line = (0...100).map { Point(50 + Double($0) * 3, 100 + sin(Double($0) / 30) * 8) }
+        #expect(Geometry.shape(from: line, width: 2, color: RGBA(hex: 0))?.kind == .line)
+    }
+
+    @Test func theEraserTouchesOnlyTheLineOfAShape() {
+        let oval = Shape(kind: .oval, start: Point(0, 0), end: Point(200, 100), width: 2, color: RGBA(hex: 0))
+        #expect(oval.isTouched(by: [Point(100, -30), Point(100, 30)], reach: 4))
+        #expect(!oval.isTouched(by: [Point(80, 50), Point(120, 50)], reach: 4))
+        #expect(!oval.isTouched(by: [Point(300, 50), Point(320, 50)], reach: 4))
+        let line = Shape(kind: .line, start: Point(0, 0), end: Point(200, 0), width: 2, color: RGBA(hex: 0))
+        // A fast eraser leaves points far apart, on both sides of the line.
+        #expect(line.isTouched(by: [Point(100, -80), Point(103, 80)], reach: 4))
+    }
+
     @Test func undoAfterASaveKeepsNewFileNumbers() throws {
         var (e, p) = document()
         e.move(p[0], to: 1)

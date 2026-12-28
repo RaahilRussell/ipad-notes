@@ -1,0 +1,401 @@
+import XCTest
+
+/// Writing, with real taps and drags. Names such as W17 are cases in PLAN-writing.md, whose expected results are frozen.
+/// The simulator has no Pencil: here fingers draw, except where a new owner's settings are tested.
+@MainActor final class WritingTests: XCTestCase {
+    override func setUp() async throws { continueAfterFailure = false }
+
+    // MARK: Tools and fingers
+
+    /// W01, W02: each tool keeps its own color and width, through the eraser and other tools.
+    func testEveryToolKeepsItsColorAndWidth() {
+        let p = Person(), mine = [("Pen", "Color 3", "Thick"), ("Pencil", "Color 2", "Thin"), ("Highlighter", "Color 4", "Medium")]
+        p.newNote()
+        for (tool, color, width) in mine { p.tap(tool); p.tap(color); p.tap(width) }
+        p.tap("Eraser"); p.tap("Lasso"); p.tap("Write")
+        XCTAssertTrue(p.isOn("Highlighter"), "Write goes back to the last tool")
+        for (i, (tool, color, width)) in mine.enumerated() {
+            p.tap(tool)
+            XCTAssertTrue(p.isOn(color) && p.isOn(width), "\(tool) forgot \(color) or \(width)")
+            p.draw(0.2, 0.3 + 0.1 * Double(i), 0.7, 0.3 + 0.1 * Double(i))
+            p.expect(strokes: 1, tool)
+        }
+    }
+
+    /// W11, W12: with a new owner's settings, a finger moves the page and leaves nothing.
+    func testFingersNeverDrawByDefault() {
+        let p = Person(.pencilOnly)
+        p.newNote()
+        p.write("Text", "alpha", 0.3, 0.45)
+        p.tap("Write")
+        p.wait(1)
+        for _ in 0..<4 { p.tap("Zoom In") }
+        for tool in ["Pen", "Pencil", "Highlighter"] {
+            p.tap(tool)
+            p.draw(0.3, 0.6, 0.6, 0.65); p.draw(0.6, 0.7, 0.4, 0.5); p.tapPage(0.5, 0.7)
+        }
+        p.tap("Eraser"); p.tap("Whole Stroke")
+        let before = p.words("alpha").frame
+        p.drag(0.5, 0.5, 0.5, 0.65)
+        XCTAssertNotEqual(p.words("alpha").frame.minY, before.minY, accuracy: 20, "The finger should move the page")
+        p.expect(strokes: 0)
+        // Only the text can be undone.
+        p.tap("Undo")
+        XCTAssertTrue(p.doesNotSee("alpha"))
+        XCTAssertFalse(p.canTap("Undo"), "A finger left an undo step")
+    }
+
+    /// W13, W14, W37: pinching and many-finger taps leave no dots, and never clear redo.
+    func testPinchAndTapsLeaveNoInk() {
+        let p = Person()
+        p.newNote()
+        for i in 0..<3 { p.draw(0.2, 0.35 + 0.1 * Double(i), 0.7, 0.35 + 0.1 * Double(i)) }
+        p.expect(strokes: 3)
+        p.pinch(8)
+        p.pinch(8)
+        XCTAssertEqual(p.zoom, "400%", "W37: pinching out ends at 400%")
+        p.pinch(0.2); p.pinch(0.2)
+        p.tap(p.zoom)
+        p.expect(strokes: 3)
+        p.fingers(2); p.expect(strokes: 2)
+        p.fingers(3); p.expect(strokes: 3)
+        p.fingers(2); p.fingers(2); p.expect(strokes: 1)
+        p.fingers(3); p.fingers(3); p.expect(strokes: 3)
+        XCTAssertFalse(p.canTap("Redo"))
+    }
+
+    // MARK: Erasers
+
+    /// W17: precise leaves two pieces, whole stroke leaves none, and undo gives back one stroke.
+    func testPreciseAndWholeEraser() {
+        let p = Person()
+        p.newNote()
+        p.draw(0.2, 0.5, 0.8, 0.5)
+        p.expect(strokes: 1)
+        p.tap("Eraser"); p.tap("Precise")
+        p.draw(0.5, 0.4, 0.5, 0.6)
+        p.expect(strokes: 2, nil, "Cut in the middle.")
+        p.tap("Undo"); p.expect(strokes: 1)
+        p.tap("Whole Stroke")
+        p.draw(0.5, 0.4, 0.5, 0.6)
+        p.expect(strokes: 0)
+        p.tap("Undo"); p.expect(strokes: 1)
+    }
+
+    /// W20: one drag over many strokes is one step.
+    func testOneEraserDragIsOneStep() {
+        let p = Person()
+        p.newNote()
+        for i in 0..<6 { p.draw(0.2, 0.3 + 0.07 * Double(i), 0.7, 0.3 + 0.07 * Double(i)) }
+        p.expect(strokes: 6)
+        p.tap("Eraser"); p.tap("Whole Stroke")
+        p.draw(0.45, 0.25, 0.45, 0.75)
+        p.expect(strokes: 0)
+        p.tap("Undo"); p.expect(strokes: 6)
+        p.tap("Redo"); p.expect(strokes: 0)
+        p.tap("Undo"); p.tap("Undo"); p.expect(strokes: 5)
+    }
+
+    private func onlyErasesHighlighter(_ p: Person) {
+        p.tap("Eraser"); p.tap("Whole Stroke"); p.tap("Eraser Options")
+        for k in ["Pen", "Pencil"] {
+            let s = p.app.switches[k].firstMatch
+            XCTAssertTrue(s.waitForExistence(timeout: 4), k)
+            s.switches.firstMatch.exists ? s.switches.firstMatch.tap() : s.tap()
+            XCTAssertEqual(s.value as? String, "0")
+        }
+        p.tapPage(0.5, 0.93)      // closes the choices
+        p.wait(0.5)
+    }
+    /// W19: only the highlight under the writing goes, and it stays gone.
+    func testErasingOnlyTheHighlight() {
+        let p = Person()
+        p.newNote()
+        p.draw(0.2, 0.5, 0.7, 0.52)
+        p.tap("Highlighter")
+        p.draw(0.2, 0.51, 0.7, 0.51)
+        onlyErasesHighlighter(p)
+        p.draw(0.45, 0.42, 0.45, 0.6)
+        p.expect(strokes: 0, "Highlighter"); p.expect(strokes: 1, "Pen")
+        p.tap("Undo"); p.expect(strokes: 1, "Highlighter"); p.expect(strokes: 1, "Pen")
+        p.tap("Redo"); p.expect(strokes: 0, "Highlighter"); p.expect(strokes: 1, "Pen")
+        p.wait(1.5)
+        p.forceQuitAndReopen()
+        openOnlyNote(p)
+        p.expect(strokes: 0, "Highlighter"); p.expect(strokes: 1, "Pen")
+    }
+    /// W18, W21: rubbing over ink that may not be erased changes nothing, so undo still takes the last stroke.
+    func testRubbingProtectedInkCostsNoStep() {
+        let p = Person()
+        p.newNote()
+        p.draw(0.2, 0.4, 0.7, 0.4); p.draw(0.2, 0.6, 0.7, 0.6)
+        p.expect(strokes: 2)
+        onlyErasesHighlighter(p)
+        p.draw(0.45, 0.33, 0.45, 0.7)
+        p.expect(strokes: 2)
+        p.tap("Undo")
+        p.expect(strokes: 1, nil, "Undo should take away the last stroke, not an erase that erased nothing.")
+    }
+
+    // MARK: Objects, shapes and undo order
+
+    private func line(_ p: Person) -> XCUIElement { p.app.descendants(matching: .any).matching(NSPredicate(format: "label == 'line'")).firstMatch }
+    /// W31, W32: a held line is clean, and is undone in its turn.
+    func testHeldLineIsUndoneInOrder() {
+        let p = Person()
+        p.newNote()
+        p.draw(0.2, 0.3, 0.7, 0.3)
+        p.at(0.2, 0.5).press(forDuration: 0.05, thenDragTo: p.at(0.7, 0.55), withVelocity: .default, thenHoldForDuration: 1.5)
+        XCTAssertTrue(line(p).waitForExistence(timeout: 4), "The held line did not become a shape")
+        p.expect(strokes: 1, nil, "The rough line is gone.")
+        p.draw(0.2, 0.75, 0.7, 0.75)
+        p.expect(strokes: 2)
+        p.tap("Undo"); p.expect(strokes: 1); XCTAssertTrue(line(p).exists)
+        p.tap("Undo")
+        // One step, or two with the rough line in between. Both are allowed.
+        XCTAssertTrue(line(p).waitForNonExistence(timeout: 4))
+        if p.strokes() == 2 { p.tap("Undo") }
+        p.expect(strokes: 1, nil, "The first stroke stays until the shape is gone.")
+        while p.canTap("Redo") { p.tap("Redo") }
+        XCTAssertTrue(line(p).waitForExistence(timeout: 4))
+        p.expect(strokes: 2)
+    }
+
+    /// W22 for objects: move, duplicate and delete, undone in order.
+    func testObjectMoveDuplicateDeleteUndo() {
+        let p = Person()
+        p.newNote()
+        p.write("Text", "alpha", 0.3, 0.4)
+        p.tap("Lasso")
+        p.wait(1.2)
+        let all = p.app.descendants(matching: .any).matching(NSPredicate(format: "label == 'alpha'")), start = all.firstMatch.frame
+        let grab = p.app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: start.minX + 25, dy: start.midY))
+        grab.tap()
+        p.wait(0.8)
+        grab.press(forDuration: 0.05, thenDragTo: grab.withOffset(CGVector(dx: 100, dy: 150)), withVelocity: .default, thenHoldForDuration: 0.1)
+        p.wait(0.6)
+        XCTAssertEqual(all.firstMatch.frame.minY, start.minY + 150, accuracy: 25)
+        grab.withOffset(CGVector(dx: 100, dy: 150)).tap()
+        choose(p, "Duplicate")
+        XCTAssertEqual(all.count, 2)
+        p.tap("Undo")
+        XCTAssertEqual(all.count, 1)
+        p.tap("Undo")
+        XCTAssertEqual(all.firstMatch.frame.minY, start.minY, accuracy: 3, "The move is one step")
+        XCTAssertEqual(all.firstMatch.frame.minX, start.minX, accuracy: 3)
+        grab.tap()
+        choose(p, "Delete")
+        XCTAssertTrue(p.doesNotSee("alpha"))
+        p.tap("Undo")
+        XCTAssertTrue(p.sees("alpha"))
+        p.expect(strokes: 0, nil, "Moving never draws.")
+    }
+    private func choose(_ p: Person, _ name: String) {
+        let m = p.app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", name)).firstMatch
+        XCTAssertTrue(m.waitForExistence(timeout: 4), "No “\(name)” in the menu")
+        m.tap()
+        p.wait(0.6)
+    }
+
+    /// W25: ink, text, math and a page, back and forward with taps, whichever page is showing.
+    func testOneUndoOrderForEverything() {
+        let p = Person()
+        p.newNote()
+        p.draw(0.2, 0.3, 0.7, 0.3)
+        p.write("Text", "alpha", 0.2, 0.42)
+        p.write("Math", "2+3=\n", 0.2, 0.55)
+        XCTAssertTrue(p.sees("2+3= 5"))
+        p.menu("Add Page", "After This Page")
+        p.tap("Write")
+        p.draw(0.2, 0.4, 0.7, 0.4)
+        p.expect(strokes: 1)
+        XCTAssertEqual(p.page, "2 of 2")
+        p.tap("Previous Page")
+        p.fingers(2)      // the stroke on page 2
+        XCTAssertTrue(p.sees("of 2")); XCTAssertTrue(p.canTap("Undo"))
+        p.fingers(2)      // the page
+        XCTAssertTrue(p.app.buttons["1 of 1"].waitForExistence(timeout: 4), "Then the page goes")
+        XCTAssertTrue(p.sees("2+3= 5"))
+        p.fingers(2)
+        XCTAssertTrue(p.doesNotSee("2+3=")); XCTAssertTrue(p.sees("alpha"))
+        p.fingers(2)
+        XCTAssertTrue(p.doesNotSee("alpha")); p.expect(strokes: 1)
+        p.fingers(2)
+        p.expect(strokes: 0)
+        XCTAssertFalse(p.canTap("Undo"))
+        for _ in 0..<5 { p.fingers(3) }
+        XCTAssertFalse(p.canTap("Redo"))
+        XCTAssertTrue(p.sees("of 2"))
+        if p.page == "1 of 2" { p.tap("Next Page") }
+        p.expect(strokes: 1)
+        p.tap("Previous Page")
+        XCTAssertTrue(p.sees("2+3= 5") && p.sees("alpha")); p.expect(strokes: 1)
+    }
+
+    /// W30: undo stays in its own document.
+    func testUndoStaysInItsTab() {
+        let p = Person()
+        p.newNote()
+        p.draw(0.2, 0.4, 0.7, 0.4); p.draw(0.2, 0.5, 0.7, 0.5)
+        p.menu("Options", "Rename"); p.answer("Alpha")
+        p.library()
+        p.newNote()
+        p.draw(0.2, 0.6, 0.7, 0.6)
+        p.expect(strokes: 1)
+        p.tap("Undo"); p.expect(strokes: 0)
+        XCTAssertFalse(p.canTap("Undo"))
+        p.tap("Alpha")
+        p.expect(strokes: 2)
+        p.tap("Undo"); p.expect(strokes: 1)
+    }
+
+    // MARK: Pages, zoom, turning
+
+    /// W38: five fast rounds of write and turn.
+    func testWriteAndTurnFast() {
+        let p = Person()
+        p.newNote()
+        p.menu("Add Page", "After This Page")
+        for i in 0..<5 {
+            for name in ["Previous Page", "Next Page"] {
+                p.button(name).tap()
+                p.wait(0.4)
+                p.at(0.2, 0.3 + 0.08 * Double(i)).press(forDuration: 0.01, thenDragTo: p.at(0.7, 0.3 + 0.08 * Double(i)), withVelocity: .fast, thenHoldForDuration: 0)
+            }
+        }
+        p.expect(strokes: 5, nil, "Page 2.")
+        p.tap("Previous Page")
+        p.expect(strokes: 5, nil, "Page 1.")
+    }
+
+    /// W39: swiping turns pages, not when zoomed in, and the ends stay the ends.
+    func testSwipingAndTheEnds() {
+        let p = Person()
+        p.newNote()
+        p.draw(0.3, 0.4, 0.6, 0.4)
+        p.menu("Add Page", "After This Page")
+        p.draw(0.3, 0.5, 0.6, 0.5)
+        p.expect(strokes: 1)
+        p.tap("Text")      // fingers draw in these tests, so not with a pen
+        p.swipe(left: false); XCTAssertEqual(p.page, "1 of 2")
+        p.swipe(left: false); XCTAssertEqual(p.page, "1 of 2", "Before the first page there is nothing")
+        for _ in 0..<8 { p.tap("Zoom In") }
+        p.drag(0.6, 0.6, 0.4, 0.6); XCTAssertEqual(p.page, "1 of 2", "Zoomed in, a drag moves the page")
+        p.tap(p.zoom)
+        p.swipe(left: true); XCTAssertEqual(p.page, "2 of 2")
+        p.swipe(left: true); XCTAssertEqual(p.page, "2 of 2", "W39: past the last page there is nothing")
+    }
+
+    /// W40: turning the iPad keeps the page, the tool and redo.
+    func testTurningTheIPadKeepsEverything() {
+        let p = Person()
+        p.newNote()
+        p.tap("Highlighter"); p.tap("Color 3"); p.tap("Thick")
+        p.draw(0.2, 0.4, 0.7, 0.4); p.draw(0.2, 0.6, 0.7, 0.6)
+        p.expect(strokes: 2)
+        p.tap("Undo"); p.expect(strokes: 1)
+        for wide in [true, false] {
+            p.rotate(landscape: wide)
+            XCTAssertTrue(p.isOn("Highlighter") && p.isOn("Color 3") && p.isOn("Thick"), "The tool changed")
+            p.expect(strokes: 1)
+            XCTAssertTrue(p.canTap("Redo"))
+        }
+        p.tap("Redo"); p.expect(strokes: 2)
+    }
+
+    // MARK: Read Only (W41)
+
+    func testReadOnlyStopsTouches() {
+        let p = Person()
+        p.newNote()
+        p.draw(0.2, 0.4, 0.7, 0.4); p.draw(0.2, 0.6, 0.7, 0.6)
+        p.tap("Undo"); p.expect(strokes: 1)
+        p.tap("Read Only")
+        p.draw(0.2, 0.5, 0.7, 0.5)
+        p.fingers(2); p.expect(strokes: 1, nil, "Undo by tapping.")
+        p.fingers(3); p.expect(strokes: 1, nil, "Redo by tapping.")
+        p.tap("Read Only")
+        XCTAssertTrue(p.canTap("Undo") && p.canTap("Redo"), "Undo and redo are as they were")
+        p.tap("Redo"); p.expect(strokes: 2)
+        p.draw(0.2, 0.75, 0.7, 0.75); p.expect(strokes: 3, nil, "The pen writes again.")
+    }
+    /// The page and options menus.
+    func testReadOnlyStopsPageChanges() {
+        let p = Person()
+        p.newNote()
+        p.draw(0.2, 0.4, 0.7, 0.4)
+        p.tap("Read Only")
+        let add = p.button("Add Page")
+        if add.exists, add.isEnabled {
+            add.tap()
+            let after = p.button("After This Page")
+            if after.waitForExistence(timeout: 3), after.isEnabled { after.tap() } else { p.tapPage(0.5, 0.9) }
+            p.wait(1)
+        }
+        XCTAssertTrue(p.app.buttons["1 of 1"].exists, "W41: a page was added in Read Only")
+        p.expect(strokes: 1)
+    }
+    func testReadOnlyStopsAChosenObject() {
+        let p = Person()
+        p.newNote()
+        p.write("Text", "alpha", 0.3, 0.4)
+        p.tap("Lasso")
+        p.wait(1.2)
+        let start = p.words("alpha").frame, grab = p.app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: start.minX + 25, dy: start.midY))
+        grab.tap()
+        p.wait(0.8)
+        p.tap("Read Only")
+        // The first tap may only have closed the object's menu.
+        if !p.isOn("Read Only") { p.tap("Read Only") }
+        XCTAssertTrue(p.isOn("Read Only"))
+        let now = p.words("alpha").frame
+        let from = p.app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: now.minX + 25, dy: now.midY))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 120, dy: 0)), withVelocity: .default, thenHoldForDuration: 0.1)
+        p.wait(0.8)
+        XCTAssertEqual(p.words("alpha").frame.minX, now.minX, accuracy: 5, "W41: an object was moved in Read Only")
+    }
+
+    // MARK: Never losing ink
+
+    private func openOnlyNote(_ p: Person, line: UInt = #line) {
+        let note = p.app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Note '")).firstMatch
+        guard note.waitForExistence(timeout: 8) else { return XCTFail("The note is gone", line: line) }
+        note.tap()
+        XCTAssertTrue(p.button("Lasso").waitForExistence(timeout: 8), line: line)
+        p.wait(0.6)
+    }
+    /// W43: force-quit 1.5 seconds after an erase, then after an undo. Nothing comes back from the dead.
+    func testForceQuitAfterEraseAndUndo() {
+        let p = Person()
+        p.newNote()
+        for i in 0..<4 { p.draw(0.2, 0.3 + 0.1 * Double(i), 0.7, 0.3 + 0.1 * Double(i)) }
+        p.expect(strokes: 4)
+        p.tap("Eraser"); p.tap("Whole Stroke")
+        p.draw(0.45, 0.56, 0.45, 0.64)
+        p.expect(strokes: 3)
+        p.wait(1.5)
+        p.forceQuitAndReopen(); openOnlyNote(p)
+        p.expect(strokes: 3, nil, "After the erase.")
+        p.tap("Write")
+        p.draw(0.2, 0.75, 0.7, 0.75); p.expect(strokes: 4)
+        p.tap("Undo"); p.expect(strokes: 3)
+        p.wait(1.5)
+        p.forceQuitAndReopen(); openOnlyNote(p)
+        p.expect(strokes: 3, nil, "After the undo.")
+    }
+    /// W45: a dot keeps a quick note. One whose only stroke was undone goes.
+    func testADotKeepsAQuickNote() {
+        let p = Person(), notes = p.app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Options for'"))
+        p.newNote()
+        p.draw(0.5, 0.5, 0.503, 0.502)
+        p.expect(strokes: 1)
+        p.library()
+        XCTAssertEqual(notes.count, 1, "The dot was lost with its note")
+        p.newNote()
+        p.draw(0.2, 0.5, 0.7, 0.5); p.expect(strokes: 1)
+        p.tap("Undo"); p.expect(strokes: 0)
+        p.library()
+        p.wait(1)
+        XCTAssertEqual(notes.count, 1, "W45: a note with nothing on it stayed")
+    }
+}

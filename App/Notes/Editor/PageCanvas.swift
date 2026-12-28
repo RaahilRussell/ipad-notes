@@ -5,7 +5,7 @@ import UIKit
 /// The writing surface. The drawing is always in page units, and zoom scales it to the screen.
 /// Turning the iPad therefore never changes the ink. The layering follows OpenLeaf's canvas (GPL-3.0).
 final class PageCanvas: PKCanvasView {
-    let paper = PaperView(), pictures = PicturesView(), items = ItemsView()
+    let paper = PaperView(), pictures = PicturesView(), items = ItemsView(), lasso = LassoLayer(), lassoGesture = LassoGesture()
     var pageSize = PageSize.letter { didSet { if pageSize != oldValue { fitted = .zero; setNeedsLayout() } } }
     /// Room kept clear for the floating tool menu.
     var topRoom: CGFloat = 64 {
@@ -33,6 +33,14 @@ final class PageCanvas: PKCanvasView {
         pictures.isUserInteractionEnabled = false
         addSubview(items)
         items.layer.zPosition = 1
+        lasso.canvas = self
+        lasso.layer.zPosition = 2
+        addSubview(lasso)
+        addInteraction(lasso.menu)
+        lassoGesture.addTarget(lasso, action: #selector(LassoLayer.dragged))
+        lassoGesture.isEnabled = false
+        addGestureRecognizer(lassoGesture)
+        panGestureRecognizer.require(toFail: lassoGesture)
         // A drag on the chosen item moves it, and does not draw or scroll.
         drawingGestureRecognizer.require(toFail: items.move)
         panGestureRecognizer.require(toFail: items.move)
@@ -45,7 +53,7 @@ final class PageCanvas: PKCanvasView {
 
     /// PencilKit describes only the ink, so VoiceOver would never find typed text and math.
     override var accessibilityElements: [Any]? {
-        get { (super.accessibilityElements ?? []) + pictures.subviews + items.spoken }
+        get { (super.accessibilityElements ?? []) + pictures.subviews + items.spoken + (lasso.isAccessibilityElement ? [lasso] : []) }
         set { super.accessibilityElements = newValue }
     }
 
@@ -53,6 +61,8 @@ final class PageCanvas: PKCanvasView {
     var relativeZoom: CGFloat { zoomScale / fit }
     /// Hands over ink that has not reached the document yet.
     var flush: (() -> Void)?
+    /// Drops a stroke that is still being drawn, and hands over the finished ones.
+    var settle: (() -> Void)?
     /// Call before leaving a page, a document or the app.
     func finishEditing() { items.finishEditing(); flush?() }
 
@@ -69,7 +79,7 @@ final class PageCanvas: PKCanvasView {
         let page = pageSize.cg
         fit = min((bounds.width - 40) / page.width, 1000 / page.width)
         let whole = min(fit, (bounds.height - topRoom - 20) / page.height)
-        minimumZoomScale = max(0.1, min(fit, whole) * 0.9)
+        minimumZoomScale = max(0.1, min(fit, whole))
         maximumZoomScale = fit * 4
         paper.fit = fit
         zoomScale = min(max(fit * relative, minimumZoomScale), maximumZoomScale)
@@ -88,7 +98,7 @@ final class PageCanvas: PKCanvasView {
         if subviews.first !== paper || subviews[1] !== pictures { sendSubviewToBack(pictures); sendSubviewToBack(paper) }
         guard z != placed else { return }
         placed = z
-        for v in [paper, pictures, items] as [UIView] {
+        for v in [paper, pictures, items, lasso] as [UIView] {
             v.transform = .identity
             v.bounds = CGRect(origin: .zero, size: page)
             v.center = CGPoint(x: page.width * z / 2, y: page.height * z / 2)
@@ -98,6 +108,7 @@ final class PageCanvas: PKCanvasView {
         let side = max(20, (bounds.width - contentSize.width) / 2)
         contentInset = UIEdgeInsets(top: topRoom, left: side, bottom: 80, right: side)
         paper.zoom = z
+        lasso.zoom = z
         onZoom?(relativeZoom)
     }
     func zoomEnded() { items.sharpen(zoom: zoomScale) }
@@ -146,7 +157,6 @@ extension ToolState {
             if eraser == .stroke { return PKEraserTool(.vector) }
             let r = PKEraserTool.EraserType.fixedWidthBitmap.validWidthRange
             return PKEraserTool(.fixedWidthBitmap, width: min(max(eraserWidth, r.lowerBound), r.upperBound))
-        case .lasso: return PKLassoTool()
         default:
             let type: PKInkingTool.InkType = switch kind {
             case .pencil: .pencil
@@ -161,10 +171,15 @@ extension ToolState {
                 }
             }
             let r = type.validWidthRange
-            return PKInkingTool(type, color: style.color.ui, width: min(max(style.width, r.lowerBound), r.upperBound))
+            // The brush and crayon start much wider, so their three widths are scaled up. Otherwise all three would look the same.
+            let k = max(1, r.lowerBound / (Self.defaultStyles[kind]?.widths.first ?? 1))
+            return PKInkingTool(type, color: style.color.ui, width: min(max(style.width * k, r.lowerBound), r.upperBound))
         }
     }
-    var draws: Bool { tool == .writing || tool == .eraser || tool == .lasso }
+    /// The Pencil draws something, so one finger must not turn the page while fingers draw too.
+    var draws: Bool { leavesInk || tool == .lasso }
+    /// PencilKit's own tools. The lasso is ours.
+    var leavesInk: Bool { tool == .writing || tool == .eraser }
 }
 
 extension PKStroke {
@@ -195,6 +210,29 @@ enum InkRules {
         }
         // It covered nothing, so it was only drawing.
         return kept.count < d.strokes.count - 1 ? PKDrawing(strokes: kept) : nil
+    }
+
+    /// Clean shapes that the last stroke scratches out.
+    static func scribbled(_ d: PKDrawing, _ items: [Item]) -> Set<ItemID> {
+        guard let p = d.strokes.last?.points(every: 6), Geometry.isScribble(p), let area = Rect(around: p)?.grown(by: 4) else { return [] }
+        return Set(items.filter { i in
+            guard case .shape(let s) = i else { return false }
+            let q = s.outline(every: 4)
+            return Double(q.filter(area.contains).count) >= 0.6 * Double(max(q.count, 1))
+        }.map(\.id))
+    }
+    /// Clean shapes that the eraser went over. A see-through one was drawn with the highlighter.
+    static func erased(_ track: [Point], _ t: ToolState, _ items: [Item]) -> Set<ItemID> {
+        let reach = (t.eraser == .precise ? t.eraserWidth / 2 : 4)
+        return Set(items.filter { i in
+            guard case .shape(let s) = i, t.erases.contains(s.color.alpha < 1 ? .highlighter : .pen) else { return false }
+            return s.isTouched(by: track, reach: reach + s.width / 2)
+        }.map(\.id))
+    }
+    /// True if every stroke the eraser may touch is just as it was.
+    static func isSame(_ a: PKDrawing, _ b: PKDrawing, _ kinds: Set<WritingKind>) -> Bool {
+        let x = a.strokes.filter { kinds.contains($0.kind) }, y = b.strokes.filter { kinds.contains($0.kind) }
+        return x.count == y.count && zip(x, y).allSatisfy { $0.path.creationDate == $1.path.creationDate && $0.path.count == $1.path.count && $0.renderBounds == $1.renderBounds && $0.mask?.bounds == $1.mask?.bounds }
     }
 
     /// Puts back strokes the eraser was not allowed to touch.

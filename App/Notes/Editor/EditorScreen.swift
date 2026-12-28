@@ -50,7 +50,7 @@ struct EditorScreen: View {
                 Spacer(minLength: 0)
                 group(bar.center, hidden: bar.hidden)
                 Spacer(minLength: 0)
-                group(bar.right)
+                group(bar.right, missing: missing(bar))
             }
             .padding(.horizontal, BarLayout.margin)
             .frame(height: 48)
@@ -73,17 +73,20 @@ struct EditorScreen: View {
                     Spacer(minLength: 0)
                     group(bar.center, hidden: bar.hidden, tint: Theme.text).card()
                     Spacer(minLength: 0)
-                    group(bar.right, tint: Theme.text).card()
+                    group(bar.right, missing: missing(bar), tint: Theme.text).card()
                 }
                 .padding(.horizontal, 12).padding(.top, 8)
             }
     }
 
-    private func group(_ buttons: [BarLayout.Button], hidden: [Tool] = [], tint: Color = Theme.barIcon) -> some View {
-        HStack(spacing: 0) { ForEach(buttons, id: \.self) { button($0, hidden, tint) } }
+    private func group(_ buttons: [BarLayout.Button], hidden: [Tool] = [], missing: [BarLayout.Button] = [], tint: Color = Theme.barIcon) -> some View {
+        HStack(spacing: 0) { ForEach(buttons, id: \.self) { button($0, hidden, missing, tint) } }
     }
+    /// Buttons that do not fit in a narrow window. They go in the Options menu.
+    private func missing(_ bar: BarLayout) -> [BarLayout.Button] { [.search, .readOnly, .addPage, .share].filter { !bar.left.contains($0) && !bar.right.contains($0) } }
+    private var locked: Bool { session.isReadOnly || app.isReading }
 
-    @ViewBuilder private func button(_ b: BarLayout.Button, _ hidden: [Tool], _ tint: Color) -> some View {
+    @ViewBuilder private func button(_ b: BarLayout.Button, _ hidden: [Tool], _ missing: [BarLayout.Button], _ tint: Color) -> some View {
         switch b {
         case .pages: IconButton(name: "Pages", symbol: "sidebar.left", selected: showsPages, tint: tint) { withAnimation(.easeOut(duration: 0.2)) { showsPages.toggle() } }
         case .search:
@@ -96,45 +99,53 @@ struct EditorScreen: View {
                 ForEach(hidden, id: \.self) { t in Button(t.name, systemImage: t.symbol) { app.isReading = false; app.tools.pick(t) } }
             } label: { menuIcon("chevron.down", tint) }.accessibilityLabel("More tools")
         case .addPage:
-            Menu {
+            Menu { addPageButtons } label: { menuIcon("doc.badge.plus", tint) }.accessibilityLabel("Add Page").disabled(locked)
+        case .share:
+            Menu { shareButtons } label: { menuIcon("square.and.arrow.up", tint) }.accessibilityLabel("Share")
+        case .options: options(missing, tint)
+        }
+    }
+    @ViewBuilder private var addPageButtons: some View {
                 Button("Before This Page") { addPage(at: session.pageNumber - 1) }
                 Button("After This Page") { addPage(at: session.pageNumber) }
                 Button("At the End") { addPage(at: session.editor.order.count) }
-            } label: { menuIcon("doc.badge.plus", tint) }.accessibilityLabel("Add Page").disabled(session.isReadOnly)
-        case .share:
-            Menu {
+    }
+    @ViewBuilder private var shareButtons: some View {
                 Button("This Page as PDF") { share([session.current]) }
                 Button("Whole Document as PDF") { share(session.editor.order) }
-            } label: { menuIcon("square.and.arrow.up", tint) }.accessibilityLabel("Share")
-        case .options: options(tint)
-        }
     }
     private func menuIcon(_ s: String, _ tint: Color) -> some View {
         Image(systemName: s).font(.system(size: 18, weight: .medium)).foregroundStyle(tint).frame(width: Theme.button, height: Theme.button).contentShape(Rectangle())
     }
 
-    private func options(_ tint: Color) -> some View {
+    private func options(_ missing: [BarLayout.Button], _ tint: Color) -> some View {
         let page = session.editor.page(session.current), marked = session.editor.bookmark(session.current) != nil
         return Menu {
-            Button("Rename", systemImage: "pencil") { name = session.editor.title; asksName = true }.disabled(session.isReadOnly)
+            if missing.contains(.search) { Button("Search", systemImage: "magnifyingglass") { showsFind = true } }
+            if missing.contains(.readOnly) { Toggle("Read Only", systemImage: "book", isOn: Binding { app.isReading } set: { app.isReading = $0 }) }
+            if missing.contains(.addPage) { Menu("Add Page", systemImage: "doc.badge.plus") { addPageButtons }.disabled(locked) }
+            if missing.contains(.share) { Menu("Share", systemImage: "square.and.arrow.up") { shareButtons } }
+            if !missing.isEmpty { Divider() }
+            Button("Rename", systemImage: "pencil") { name = session.editor.title; asksName = true }.disabled(locked)
             Button(marked ? "Remove Bookmark" : "Bookmark This Page", systemImage: marked ? "bookmark.slash" : "bookmark") {
                 let label = marked ? nil : "Page \(session.pageNumber)"
                 session.change { $0.setBookmark(session.current, label) }
-            }.disabled(session.isReadOnly)
+            }.disabled(locked)
             if let page, page.background == nil {
                 Menu("Change Paper", systemImage: "doc.plaintext") {
                     Picker("Lines", selection: paper(\.style, page)) { ForEach(PaperStyle.allCases, id: \.self) { Text($0.rawValue.capitalized) } }
                     Picker("Color", selection: paper(\.color, page)) { ForEach(PaperColor.allCases, id: \.self) { Text($0.rawValue.capitalized) } }
-                }.disabled(session.isReadOnly)
+                }.disabled(locked)
             }
             Toggle("Angles in Degrees", isOn: Binding { app.tools.degrees } set: { app.tools.degrees = $0 })
             Toggle("Compact Mode", isOn: Binding { app.tools.isCompact } set: { app.tools.isCompact = $0 })
             Divider()
             Button("Move Page to Trash", systemImage: "trash", role: .destructive) { session.change { $0.trash(session.current, date: Date()) }; showCurrent() }
-                .disabled(session.isReadOnly || session.editor.order.count < 2)
+                .disabled(locked || session.editor.order.count < 2)
             Divider()
             Button("Settings", systemImage: "gearshape") { showsSettings = true }
         } label: { menuIcon("ellipsis", tint) }.accessibilityLabel("Options")
+            .popover(isPresented: Binding { showsFind && missing.contains(.search) } set: { showsFind = $0 }) { FindPanel { showsFind = false }.frame(minWidth: 300, idealWidth: 360, minHeight: 420) }
     }
     private func paper<T>(_ key: WritableKeyPath<Paper, T>, _ page: Page) -> Binding<T> {
         Binding { page.paper[keyPath: key] } set: { v in session.change { $0.edit(page.id) { $0.paper[keyPath: key] = v } } }
@@ -142,8 +153,8 @@ struct EditorScreen: View {
 
     private var shortcuts: some View {
         Group {
-            Button("Undo") { session.undo() }.keyboardShortcut("z")
-            Button("Redo") { session.redo() }.keyboardShortcut("z", modifiers: [.command, .shift])
+            Button("Undo") { app.undo(session) }.keyboardShortcut("z")
+            Button("Redo") { app.redo(session) }.keyboardShortcut("z", modifiers: [.command, .shift])
             Button("Zoom In") { app.canvas.step(0.25) }.keyboardShortcut("=")
             Button("Zoom Out") { app.canvas.step(-0.25) }.keyboardShortcut("-")
             Button("Fit Page") { app.canvas.fit() }.keyboardShortcut("0")
@@ -174,7 +185,7 @@ struct EditorScreen: View {
     }
     private var pageCount: some View {
         HStack(spacing: 0) {
-            SaveLabel(state: session.saveState).padding(.leading, 12)
+            SaveLabel(session: session).padding(.leading, 12)
             IconButton(name: "Previous Page", symbol: "chevron.left", tint: Theme.text) { turn(-1) }.disabled(session.neighbor(-1) == nil)
             Button { number = ""; asksPage = true } label: {
                 Text("\(session.pageNumber) of \(session.editor.order.count)").font(.footnote.monospacedDigit()).foregroundStyle(Theme.text).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
@@ -221,9 +232,9 @@ extension Tool {
 // MARK: - Pieces
 
 struct SaveLabel: View {
-    let state: SaveState
+    let session: Session      // read here, so that saving does not redraw the whole editor
     var body: some View {
-        switch state {
+        switch session.saveState {
         case .saved: label("Saved", "checkmark", Theme.small)
         case .waiting, .saving: label("Saving", "ellipsis", Theme.small)
         case .failed(let why): label("Not saved", "exclamationmark.triangle.fill", Theme.danger).help(why).accessibilityHint(why)
@@ -311,12 +322,14 @@ struct ToolMenu: View {
     var body: some View {
         HStack(spacing: 10) {
             HStack(spacing: 0) {
-                IconButton(name: "Undo", symbol: "arrow.uturn.backward", tint: Theme.text) { session.undo() }.disabled(!session.editor.canUndo).opacity(session.editor.canUndo ? 1 : 0.35)
-                IconButton(name: "Redo", symbol: "arrow.uturn.forward", tint: Theme.text) { session.redo() }.disabled(!session.editor.canRedo).opacity(session.editor.canRedo ? 1 : 0.35)
+                IconButton(name: "Undo", symbol: "arrow.uturn.backward", tint: Theme.text) { app.undo(session) }.disabled(!session.editor.canUndo).opacity(session.editor.canUndo ? 1 : 0.35)
+                IconButton(name: "Redo", symbol: "arrow.uturn.forward", tint: Theme.text) { app.redo(session) }.disabled(!session.editor.canRedo).opacity(session.editor.canRedo ? 1 : 0.35)
             }.card()
             if app.tools.tool == .writing {
                 ScrollView(.horizontal, showsIndicators: false) { writing }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: 760).card()
-            } else if app.tools.tool == .eraser { eraser.card() } else if app.tools.tool == .image { PictureMenu(session: session).card() }
+            } else if app.tools.tool == .eraser {
+                ScrollView(.horizontal, showsIndicators: false) { eraser }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: 500).card()
+            } else if app.tools.tool == .image { PictureMenu(session: session).card() }
         }
         .frame(height: 48).padding(.horizontal, 12)
     }
@@ -437,7 +450,7 @@ struct PagesPanel: View {
                     Button("Put Back") { session.change { $0.putBack(p) } }
                     Button("Delete Forever…", role: .destructive) { toDelete = p }
                 }
-            } label: { Label(n.map { "\($0 + 1)" } ?? "Options", systemImage: "chevron.down").labelStyle(.titleAndIcon).font(.footnote).foregroundStyle(Theme.small).frame(minHeight: 32) }.disabled(session.isReadOnly)
+            } label: { Label(n.map { "\($0 + 1)" } ?? "Options", systemImage: "chevron.down").labelStyle(.titleAndIcon).font(.footnote).foregroundStyle(Theme.small).frame(minHeight: 32) }.disabled(session.isReadOnly || app.isReading)
         }.id(p)
     }
 }

@@ -32,6 +32,26 @@ public struct Shape: Hashable, Codable, Sendable {
         let f = frame, c = corners?.count == 3 ? corners! : [Point(0.5, 0), Point(1, 1), Point(0, 1)]
         return c.map { Point(f.x + $0.x * f.width, f.y + $0.y * f.height) }
     }
+    /// Points along the line as drawn, for erasing.
+    public func outline(every step: Double) -> [Point] {
+        let f = frame, c: [Point]
+        switch kind {
+        case .line, .arrow: c = [start, end]
+        case .rectangle: c = [Point(f.x, f.y), Point(f.maxX, f.y), Point(f.maxX, f.maxY), Point(f.x, f.maxY), Point(f.x, f.y)]
+        case .triangle: c = triangle + [triangle[0]]
+        case .oval: c = (0...48).map { let a = Double($0) / 24 * .pi; return Point(f.center.x + cos(a) * f.width / 2, f.center.y + sin(a) * f.height / 2) }
+        }
+        return zip(c, c.dropFirst()).flatMap { a, b -> [Point] in
+            let n = max(1, Int(a.distance(to: b) / step))
+            return (0..<n).map { Point(a.x + (b.x - a.x) * Double($0) / Double(n), a.y + (b.y - a.y) * Double($0) / Double(n)) }
+        } + [c.last!]
+    }
+    /// True if something moving along `track` came within `reach` of the line.
+    public func isTouched(by track: [Point], reach: Double) -> Bool {
+        guard let around = Rect(around: track), !track.isEmpty else { return false }
+        let near = around.grown(by: reach)
+        return outline(every: 3).contains { near.contains($0) && Geometry.distance($0, toPath: track) <= max(reach, 2) }
+    }
 }
 public struct StickyNote: Hashable, Codable, Sendable {
     public var id = ItemID(), frame: Rect, text: String, color = RGBA(hex: 0xFFE9A8)

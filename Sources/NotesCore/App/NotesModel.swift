@@ -30,6 +30,8 @@ public final class NotesModel<Drawing> {
     @ObservationIgnored private var libraryRetry: Task<Void, Never>?
     @ObservationIgnored private var libraryWait = 2.0
     @ObservationIgnored private var lastLibrary: Data?
+    private struct Left { weak var session: Session? }
+    @ObservationIgnored private var closed: [DocumentID: Left] = [:]
     /// Counts changes made to documents that were not open.
     @ObservationIgnored private var edits: [DocumentID: Int] = [:]
     @ObservationIgnored private var index = SearchIndex()
@@ -157,6 +159,8 @@ public final class NotesModel<Drawing> {
 
     @discardableResult
     public func open(_ id: DocumentID, page: PageID? = nil) async -> Session? {
+        // A tab closed a moment ago may still be saving its last stroke.
+        if sessions[id] == nil, let old = closed[id]?.session, old.editor.hasUnsaved { _ = await old.finish() }
         if sessions[id] == nil {
             let store = DocumentStore(disk: disk, id: id), mayClean = backupState != .running
             do {
@@ -236,6 +240,8 @@ public final class NotesModel<Drawing> {
     private func remove(tab id: DocumentID) {
         let place = tabs.firstIndex(of: id)
         tabs.removeAll { $0 == id }
+        closed = closed.filter { $0.value.session != nil }
+        closed[id] = Left(session: sessions[id])
         sessions[id] = nil
         if current == id { current = place.flatMap { i in tabs.isEmpty ? nil : tabs[min(i, tabs.count - 1)] } }
     }
