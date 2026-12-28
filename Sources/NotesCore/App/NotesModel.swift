@@ -65,6 +65,7 @@ public final class NotesModel<Drawing> {
             let (l, p) = try await worker.run { try store.open() }
             library = l
             problems = p
+            await removeUnusedQuickNotes()
             isReady = true
             if !p.isEmpty { notice = "\(p.count) document\(p.count == 1 ? "" : "s") could not be read just now. Nothing was changed." }
         } catch {
@@ -76,6 +77,21 @@ public final class NotesModel<Drawing> {
         if let i = try? await indexer.run({ try Coding.decode(SearchIndex.self, try disk.read(path)) }) { index = i }
         waiting = Set(library.entries.keys)
         startIndexing(after: 1)
+    }
+
+    /// One-tap notes that were open and still blank when the app last quit. Leaving them would have removed them.
+    private func removeUnusedQuickNotes() async {
+        // Only the few that were never saved again are looked at, so that starting stays fast.
+        for e in library.entries.values where e.pages == 1 && !e.isFavorite && e.trashed == nil && abs(e.modified.timeIntervalSince(e.created)) < 5 {
+            let store = DocumentStore(disk: disk, id: e.id), libraryStore = libraryStore
+            let gone = (try? await worker.run { () -> Bool in
+                guard store.isUnusedQuickNote() else { return false }
+                try libraryStore.delete(e.id)
+                return true
+            }) ?? false
+            if gone { library.forget(e.id); libraryChanged = true }
+        }
+        if libraryChanged { Task { await writeLibrary() } }
     }
 
     private func saveLibrary() {
@@ -144,7 +160,9 @@ public final class NotesModel<Drawing> {
         do {
             m = try await worker.run {
                 for f in files { try store.disk.writeChecked(f.data, to: store.filePath(f.ref)) }
-                return try store.save(first, changed: changed, inkChanged: [], now: Date())
+                let saved = try store.save(first, changed: changed, inkChanged: [], now: Date())
+                if quick { store.markQuick() }
+                return saved
             }
         } catch {
             notice = "The document could not be made: \(error)"

@@ -83,6 +83,30 @@ private typealias Ink = [String]
         #expect(m.library.entries.count == 1 && m.tabs == [s.id] && m.current == nil)
     }
 
+    /// Decided on 28 December 2026: a one-tap note left blank by quitting goes at the next start. Nothing else may.
+    @Test func quittingOnABlankQuickNoteRemovesOnlyThat() async throws {
+        let d = MemoryDisk(), m = await model(d)
+        let blank = try #require(await m.create(title: "blank", quick: true)).id
+        let book = try #require(await m.create(title: "book")).id
+        let written = try #require(await m.create(title: "written", quick: true)); written.setDrawing(["x"], on: written.current)
+        let undone = try #require(await m.create(title: "undone", quick: true)); undone.setDrawing(["x"], on: undone.current); _ = await undone.save(); undone.undo()
+        let named = try #require(await m.create(title: "named", quick: true)).id; await m.rename(named, "Keep")
+        let star = try #require(await m.create(title: "star", quick: true)).id; m.changeLibrary { $0.setFavorite(star, true) }
+        // Ink reached the disk, but the app was killed before the page list did. The ink can still be rescued.
+        let half = try #require(await m.create(title: "half", quick: true)), folder = "Documents/\(half.id)/pages/\(half.current)"
+        await m.saveAll()
+        d.files[folder + "/2.ink"] = Sealed.close(Data("saved".utf8))
+        // The newest list is damaged, and the one before it says "blank".
+        let hurt = try #require(await m.create(title: "hurt", quick: true)); hurt.setDrawing(["y"], on: hurt.current); await m.saveAll()
+        d.files["Documents/\(hurt.id)/manifest.json"] = Data("{".utf8)
+        let again = await model(d)
+        #expect(Set(again.library.entries.keys) == [book, written.id, undone.id, named, star, half.id, hurt.id])
+        #expect(!d.files.keys.contains { $0.contains("\(blank)") })
+        #expect(try LibraryStore(disk: d).open().library.entries[blank] == nil)
+        let more = await model(d)
+        #expect(more.library.entries.count == 7)
+    }
+
     @Test func badInkLocksThePage() async throws {
         let d = MemoryDisk(), m = await model(d)
         let s = try #require(await m.create(title: "x")), p = s.current

@@ -283,7 +283,8 @@ import XCTest
         p.drag(0.6, 0.6, 0.4, 0.6); XCTAssertEqual(p.page, "1 of 2", "Zoomed in, a drag moves the page")
         p.tap(p.zoom)
         p.swipe(left: true); XCTAssertEqual(p.page, "2 of 2")
-        p.swipe(left: true); XCTAssertEqual(p.page, "2 of 2", "W39: past the last page there is nothing")
+        p.swipe(left: true); XCTAssertEqual(p.page, "3 of 3", "W39, decided on 28 December 2026: past a written last page, a page is added")
+        p.swipe(left: true); XCTAssertEqual(p.page, "3 of 3", "Past an empty last page there is nothing")
     }
 
     /// W40: turning the iPad keeps the page, the tool and redo.

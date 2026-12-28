@@ -226,11 +226,13 @@ import XCTest
         XCTAssertEqual(p.page, before, "a drag inside a zoomed page moves the page")
     }
 
-    func testCase24_Unclear_SwipingPastAWrittenLastPageAddsNothing() {
+    /// Decided on 28 December 2026: it adds a page and says so.
+    func testCase24_SwipingPastAWrittenLastPageAddsOne() {
         let p = Person(.pencilOnly)
         p.newNote(); p.write("Text", "full", 0.3, 0.4); p.tap("Write"); p.wait(1)
         p.swipe(left: true)
-        XCTAssertEqual(p.page, "1 of 1", "a page was added without saying so")
+        XCTAssertEqual(p.page, "2 of 2")
+        XCTAssertTrue(p.sees("Page added", within: 1), "a page was added without saying so")
     }
 
     // MARK: Read Only

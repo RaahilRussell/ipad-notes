@@ -404,7 +404,7 @@ struct PageView: UIViewRepresentable {
             let s = v.session
             guard let next = s.neighbor(g.direction == .left ? 1 : -1) else {
                 // Past the last page: a new one, unless the last is still empty.
-                if g.direction == .left, canEdit, let page = v.page, !page.items.isEmpty || page.background != nil || s.drawing(page.id) != nil { v.app.addPage(to: s, at: s.editor.order.count) }
+                if g.direction == .left, canEdit, let page = v.page, !page.items.isEmpty || page.background != nil || s.drawing(page.id) != nil { v.app.addPage(to: s, at: s.editor.order.count); v.app.tell("Page added") }
                 return
             }
             Task { await s.show(next) }

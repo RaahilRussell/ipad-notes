@@ -619,19 +619,24 @@ import XCTest
             if let w = await d.agree() { return XCTFail("W38 round \(i): \(w)") }
         }
     }
-    /// W39: at both ends the page stays, with ink on it or not.
+    /// W39, with the owner's decision of 28 December 2026: past a written last page, one page is added. Past an empty one, nothing.
     func testSwipingPastTheEnds() async {
         for written in [false, true] {
             guard let d = await desk() else { return }
-            if written {
-                await go(d, "W39", Act(.draw, 1, 1))
-                // Open question for the owner: the app adds a page here on purpose.
-                XCTExpectFailure("Swiping past a written last page adds one")
-            }
+            if written { await go(d, "W39", Act(.draw, 1, 1)) }
             d.swipe(.right)
             d.swipe(.left)
             await Self.pause(150)
-            XCTAssertEqual(d.s.editor.order.count, 1, "W39: swiping past the last page\(written ? ", which has ink," : "") made a page")
+            XCTAssertEqual(d.s.editor.order.count, written ? 2 : 1, "W39: pages after swiping past the last one\(written ? ", which has ink" : "")")
+            guard written else { continue }
+            XCTAssertEqual(d.s.pageNumber, 2)
+            XCTAssertEqual(app.hint, "Page added", "The app says so")
+            d.swipe(.left)
+            await Self.pause(150)
+            XCTAssertEqual(d.s.editor.order.count, 2, "The new page is empty, so there is no third")
+            d.tapUndo()
+            XCTAssertEqual(d.s.editor.order.count, 1, "One step")
+            XCTAssertEqual(d.s.drawing(d.s.current)?.strokes.count, 1, "The ink is still there")
         }
     }
     /// W37 and W40: zoom ends and turning the iPad change nothing on the page.

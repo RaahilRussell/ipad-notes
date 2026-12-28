@@ -122,6 +122,19 @@ public struct DocumentStore: Sendable {
 
     private func number(_ file: String) -> Int? { file.split(separator: ".").first.flatMap { Int($0) } }
 
+    /// Made with one tap. The mark stays out of backups, so a note that was restored on purpose is never taken for one.
+    private var quickMark: String { folder + "/quick" }
+    func markQuick() { try? disk.write(Data(), to: quickMark) }
+    /// True only for a one-tap note that is exactly as it was made. Any doubt, or any other file in its folder, means no.
+    func isUnusedQuickNote() -> Bool {
+        guard case .good(let m)? = try? look(main), m.revision == 1, m.pages.count == 1, m.trashed.isEmpty, m.files.isEmpty, m.pages[0].ink == nil,
+              let page = try? readPage(m.pages[0].id, 1), page.items.isEmpty, page.background == nil,
+              let all = try? disk.listIfPresent(folder), Set(all) == ["manifest.json", "pages", "quick"],
+              let kept = try? disk.listIfPresent(folder + "/pages"), kept == ["\(page.id)"],
+              let files = try? disk.listIfPresent(pages(page.id)), files == ["1.json"] else { return false }
+        return true
+    }
+
     // MARK: Pages
 
     private func readPage(_ p: PageID, _ n: Int) throws -> Page? {

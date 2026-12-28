@@ -56,7 +56,7 @@ private struct Act: Sendable, CustomStringConvertible {
 private let names = ["a", "A", "a", "Week 2", "é", "👩‍👩‍👧", "a/b\\c:d", "..", ".hidden", "مرحبا", "\"quotes\" & <b>", String(repeating: "a", count: 300)]
 
 private struct Note: Equatable {
-    var seen: Seen, starred = false, folder: FolderID?, inTrash = false, isQuick = false, isNamed = false, edited: Int, made: Int
+    var seen: Seen, starred = false, folder: FolderID?, inTrash = false, isQuick = false, isNamed = false, isUsed = false, edited: Int, made: Int
     var isBlank: Bool { seen.pages.count == 1 && seen.trash.isEmpty && seen.pages[0].ink.isEmpty && seen.pages[0].items.isEmpty }
 }
 private struct Shelf0: Equatable { var name: String, parent: FolderID? }
@@ -166,7 +166,7 @@ private struct Shelf0: Equatable { var name: String, parent: FolderID? }
                 guard let k = s.editor.order.firstIndex(of: t) else { return "a page put back is not there" }
                 d.trash.removeLast(); d.pages.insert(back, at: k); d.marks.insert(nil, at: k)
             }
-            if d != n.seen { notes[s.id]!.seen = d; notes[s.id]!.edited = clock }
+            if d != n.seen { notes[s.id]!.seen = d; notes[s.id]!.isUsed = true; notes[s.id]!.edited = clock }
         case .close:
             guard let id = app.tabs.isEmpty ? nil : app.tabs[x.a % app.tabs.count] else { return nil }
             guard await app.close(id) else { return "a tab does not close" }
@@ -179,7 +179,8 @@ private struct Shelf0: Equatable { var name: String, parent: FolderID? }
         case .relaunch:
             await app.saveAll()
             app = await launch(disk)
-            // The plan does not say if a blank quick note goes when the app was quit while it was open. The app keeps it.
+            // The owner decided: a one-tap note that was never changed goes at the next start. A star says that it is wanted.
+            for (id, n) in notes where n.isQuick && !n.isNamed && !n.isUsed && !n.starred && !n.inTrash { notes[id] = nil; order.removeAll { $0 == id } }
             for id in notes.keys { notes[id]!.isQuick = false }
         case .backUp:
             await app.backUp(to: box)
@@ -191,7 +192,7 @@ private struct Shelf0: Equatable { var name: String, parent: FolderID? }
             await app.restore(snap, from: box)
             for (id, n) in saved where notes[id] == nil {
                 guard let e = app.library.entries[id] else { return "a deleted note did not come back" }
-                notes[id] = n; notes[id]!.isQuick = false
+                notes[id] = n; notes[id]!.isQuick = false      // brought back on purpose
                 // It may come back to its folder or to the top level, but it must be somewhere.
                 if n.folder != nil, e.folder != n.folder, e.folder != nil { return "a note came back to another folder" }
                 notes[id]!.folder = e.folder

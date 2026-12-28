@@ -129,6 +129,16 @@ final class AppState {
         Task { await s.show(new.id) }
     }
 
+    /// A few words that go away by themselves.
+    private(set) var hint: String?
+    func tell(_ s: String) {
+        hint = s
+        hinting?.cancel()
+        hinting = Task { try? await Task.sleep(for: .seconds(2)); if !Task.isCancelled { hint = nil } }
+        UIAccessibility.post(notification: .announcement, argument: s)
+    }
+    @ObservationIgnored private var hinting: Task<Void, Never>?
+
     func importPDF(_ url: URL, into folder: FolderID?) async {
         let allowed = url.startAccessingSecurityScopedResource()
         defer { if allowed { url.stopAccessingSecurityScopedResource() } }
@@ -172,6 +182,10 @@ struct RootView: View {
                 .transition(.opacity)
             }
         }
+        .overlay(alignment: .bottom) {
+            if let h = app.hint { Text(h).font(.callout).foregroundStyle(Theme.text).padding(.horizontal, 16).padding(.vertical, 10).card().padding(20).allowsHitTesting(false).transition(.opacity) }
+        }
         .animation(.easeOut(duration: 0.2), value: app.model.notice)
+        .animation(.easeOut(duration: 0.2), value: app.hint)
     }
 }

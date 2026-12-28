@@ -234,12 +234,14 @@ import XCTest
         continueAfterFailure = true
         let app = await makeApp()
         for paper in PaperColor.allCases {
-            // Open question for the owner: on dark paper, ink is lightened so that it can be read, on screen and in the PDF.
-            if paper == .dark { XCTExpectFailure("Ink on dark paper is lightened on purpose") }
             let made = await app.model.create(title: "Ink", pages: [Page(paper: Paper(style: .blank, color: paper))]), s = try XCTUnwrap(made)
             s.setDrawing(PKDrawing(strokes: [stroke(CGPoint(x: 100, y: 200), CGPoint(x: 700, y: 200), .black, width: 20), stroke(CGPoint(x: 100, y: 400), CGPoint(x: 700, y: 400), .white, width: 20)]), on: s.current)
             let p = Pixels(try await pdf(app, s, [s.current]).page(at: 0)!), black = p.at(300, 150), white = p.at(300, 300)
-            XCTAssertLessThan(black.r + black.g + black.b, 150, "black ink on \(paper) paper is \(black)")
+            // The owner decided on 28 December 2026: on dark paper, black ink must be light enough to read. The stored color stays.
+            if paper == .dark {
+                XCTAssertGreaterThan(black.r + black.g + black.b, 450, "black ink on dark paper is \(black)")
+                XCTAssertEqual(s.drawing(s.current)?.strokes.first?.ink.color, .black)
+            } else { XCTAssertLessThan(black.r + black.g + black.b, 150, "black ink on \(paper) paper is \(black)") }
             XCTAssertGreaterThan(white.r + white.g + white.b, 700, "white ink on \(paper) paper is \(white)")
         }
     }

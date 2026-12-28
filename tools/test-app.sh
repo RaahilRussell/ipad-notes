@@ -3,7 +3,7 @@
 #   tools/test-app.sh inside [-only-testing:SpeedTests/LassoPatterns ...]    tests inside the app, about 5 minutes
 #   tools/test-app.sh screens [-only-testing:UITests/ChecklistTests ...]     tests that tap the screens, 20 minutes or more
 #   tools/test-app.sh speed                                                  speed measurements
-# DEVICE picks another simulator. The full log is in build/.
+# DEVICE picks another simulator. PART gives the log a name of its own. The full log is in build/.
 set -o pipefail
 cd "$(dirname "$0")/.."
 kind=$1; shift
@@ -16,8 +16,10 @@ case "$kind" in
 esac
 extra=(); [ $scheme = Speed ] && extra=(ENABLE_TESTABILITY=YES)      # the Speed scheme builds for release
 mkdir -p build
-log="build/test-$kind.log"
-xcodebuild test -project App/Notes.xcodeproj -scheme $scheme -destination "$to" -derivedDataPath "build/$scheme" \
+log="build/test-$kind${PART:+-$PART}.log"
+# BUILT=1 uses the last build, so that the tests can be run in parts.
+action=test; [ -n "$BUILT" ] && action=test-without-building
+xcodebuild $action -project App/Notes.xcodeproj -scheme $scheme -destination "$to" -derivedDataPath "build/$scheme" \
   -parallel-testing-enabled NO "$@" ${extra[@]+"${extra[@]}"} > "$log" 2>&1
 result=$?
 grep -E "Test Case.*(passed|failed)|error:|^SPEED|^PATTERN.*fail|BUILD FAILED" "$log" | cut -c1-400
