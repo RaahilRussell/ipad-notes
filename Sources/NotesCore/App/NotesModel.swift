@@ -38,6 +38,8 @@ public final class NotesModel<Drawing> {
     @ObservationIgnored private var index = SearchIndex()
     @ObservationIgnored private var indexing: Task<Void, Never>?
     @ObservationIgnored private var waiting: Set<DocumentID> = []
+    /// The index has something its file does not.
+    @ObservationIgnored private var indexChanged = false
     /// Text of one PDF page, given the file's path in the library.
     @ObservationIgnored private let pdfText: @Sendable (_ path: String, _ page: Int) -> String?
     /// Reads handwriting, given a page's ink as bytes.
@@ -426,23 +428,21 @@ public final class NotesModel<Drawing> {
         indexing?.cancel()
         indexing = Task(priority: .utility) { [weak self] in
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
-            var did = false
             while let self, let id = self.waiting.first, !Task.isCancelled {
                 await self.indexOne(id)
-                did = true
             }
-            if did, !Task.isCancelled { await self?.saveIndex() }
+            if self?.indexChanged == true, !Task.isCancelled { await self?.saveIndex() }
         }
     }
     private func indexOne(_ id: DocumentID) async {
         waiting.remove(id)
-        guard library.entries[id] != nil else { index.remove(id); return }
+        guard library.entries[id] != nil else { index.remove(id); indexChanged = true; return }
         let store = DocumentStore(disk: disk, id: id), pdfText = pdfText, inkText = inkText
         // A few pages at a time, so that writing can go on and a long document is not started over.
         while !Task.isCancelled {
             while session?.isDrawing == true { do { try await Task.sleep(for: .seconds(0.5)) } catch { break } }
             let before = index.only(id)
-            let step = try? await indexer.run { () -> (index: SearchIndex, isDone: Bool, list: Manifest) in
+            let step = try? await indexer.run { () -> (index: SearchIndex, isNew: Bool, isDone: Bool, list: Manifest) in
                 var i = before
                 let m = try store.open().manifest, stale = i.update(m)
                 for r in stale.prefix(6) {
@@ -453,10 +453,10 @@ public final class NotesModel<Drawing> {
                     extra[.handwriting] = c.ink.flatMap { inkText($0, c.page) }
                     i.add(c.page, ref: r, extra: extra, in: id)
                 }
-                return (i, stale.count <= 6, m)
+                return (i, i != before, stale.count <= 6, m)
             }
             guard let step, library.entries[id] != nil else { return }
-            index.take(id, from: step.index)
+            if step.isNew { index.take(id, from: step.index); indexChanged = true }
             // If the app was stopped between saving a document and the library, the library is behind.
             if let e = library.entries[id], e.modified < step.list.modified { changeLibrary { $0.update(step.list) } }
             if step.isDone { return }
@@ -466,6 +466,7 @@ public final class NotesModel<Drawing> {
     }
     private func saveIndex() async {
         let i = index, disk = disk, path = Self.indexPath
+        indexChanged = false
         // Only a cache, so a failure does not matter.
         try? await indexer.run { try disk.swapIn(try Coding.encode(i), at: path) }
     }

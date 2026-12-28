@@ -81,10 +81,13 @@ public final class DocumentSession<Drawing> {
         for n in near { await load(n) }
         // A running save may not be on disk yet, so wait for "saved" before freeing anything.
         guard saveState == .saved, !editor.hasUnsaved else { return }
-        for far in states.keys where !near.contains(far) && far != current && states[far]?.canEdit == true {
-            editor.unload(far)
-            if editor.page(far) == nil { states[far] = nil }
+        // On a copy, so that the screens hear of it once, and only if something went.
+        var e = editor, gone: [PageID] = []
+        for (far, state) in states where !near.contains(far) && far != current && state.canEdit {
+            e.unload(far)
+            if e.page(far) == nil { gone.append(far) }
         }
+        if !gone.isEmpty { editor = e; gone.forEach { states[$0] = nil } }
         dropUnusedInk()
     }
     public func retry(_ p: PageID) async {
@@ -141,7 +144,8 @@ public final class DocumentSession<Drawing> {
         var e = editor
         body(&e)
         editor = e
-        for p in editor.order where states[p] == nil && editor.page(p) != nil { states[p] = .ready }
+        let known = states      // read once, because this runs for every page after every stroke
+        for p in e.order where known[p] == nil && e.page(p) != nil { states[p] = .ready }
         if !editor.order.contains(current), !editor.order.isEmpty {
             // The page shown was removed: show the one now in its place.
             let next = editor.order[min(place, editor.order.count - 1)]
@@ -224,7 +228,8 @@ public final class DocumentSession<Drawing> {
         guard editor.hasUnsaved else { return saveState == .saved }
         guard clock.begin() else { return false }
         saveState = clock.state
-        guard let p = editor.takeUnsaved() else { clock.succeeded(); saveState = clock.state; return true }
+        // `_editor`, here and below: what is saved shows nowhere on the page, so the screens need not be drawn again.
+        guard let p = _editor.takeUnsaved() else { clock.succeeded(); saveState = clock.state; return true }
         do {
             var drawings: [PageID: Drawing] = [:]
             for id in p.pages.keys {
@@ -241,14 +246,14 @@ public final class DocumentSession<Drawing> {
                 for (id, page) in pages { changed[id] = PageContent(page: page, ink: ink.value[id].map(encode.value)) }
                 return try store.save(list, changed: changed, inkChanged: inkChanged, now: Date())
             }
-            editor.saved(m)
+            _editor.saved(m)
             clock.succeeded()
             saveState = clock.state
             onSave?(m)
             schedule()
             return !editor.hasUnsaved
         } catch {
-            editor.saveFailed(p)
+            _editor.saveFailed(p)
             clock.failed(Self.reason(error), at: Self.time())
             saveState = clock.state
             schedule()

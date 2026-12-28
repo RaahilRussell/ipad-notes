@@ -53,7 +53,7 @@ import XCTest
         w.makeKeyAndVisible()
         return w
     }
-    private static func pdf(pages: Int) -> URL {
+    static func pdf(pages: Int) -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("long.pdf")
         try! UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).writePDF(to: url) { c in
             for p in 0..<pages {

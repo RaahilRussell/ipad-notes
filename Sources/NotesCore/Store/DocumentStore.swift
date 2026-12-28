@@ -298,13 +298,14 @@ public struct DocumentStore: Sendable {
             lists.append(m)
         }
         let needed = Set(lists.flatMap(files))
+        let refs = Dictionary((current.pages + current.trashed.map(\.page)).map { ($0.id.description, $0) }, uniquingKeysWith: { a, _ in a })
         var extra: [String] = []
         for p in try disk.listIfPresent(folder + "/pages") {
             let all = try disk.listIfPresent("\(folder)/pages/\(p)")
             var spare: Set<String> = []
-            if whileOpen, !(current.pages + current.trashed.map(\.page)).contains(where: { $0.id.description == p }) { continue }
+            if whileOpen, refs[p] == nil { continue }
             // Also keep the copy before the current one, in case the current one is damaged.
-            if let r = (current.pages + current.trashed.map(\.page)).first(where: { $0.id.description == p }) {
+            if let r = refs[p] {
                 for (end, n) in [(".json", r.revision), (".ink", r.ink ?? Int.max)] {
                     if let k = all.filter({ $0.hasSuffix(end) }).compactMap(number).filter({ $0 < n }).max() { spare.insert("\(k)\(end)") }
                 }

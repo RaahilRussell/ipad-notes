@@ -252,6 +252,28 @@ import XCTest
     // MARK: Pages, zoom, turning
 
     /// W38: five fast rounds of write and turn.
+    /// 1 + 1 = by hand is answered, the answer follows the ink, and a tap can make it typed.
+    func testAHandwrittenSumIsAnswered() {
+        let p = Person()
+        p.newNote()
+        func pen(_ x: Double, _ y: Double, _ x2: Double, _ y2: Double) { p.at(x, y).press(forDuration: 0.02, thenDragTo: p.at(x2, y2), withVelocity: .default, thenHoldForDuration: 0) }
+        pen(0.25, 0.40, 0.25, 0.44)
+        pen(0.29, 0.42, 0.33, 0.42)
+        pen(0.31, 0.405, 0.31, 0.435)
+        pen(0.37, 0.40, 0.37, 0.44)
+        pen(0.41, 0.415, 0.45, 0.415)
+        pen(0.41, 0.427, 0.45, 0.427)
+        XCTAssertTrue(p.sees("answer 2", within: 15))
+        let shot = XCTAttachment(screenshot: p.app.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        p.tap("Undo")
+        XCTAssertTrue(p.doesNotSee("answer 2"), "Half an = sign asks for nothing.")
+        p.tap("Redo")
+        XCTAssertTrue(p.sees("answer 2"))
+        p.forceQuitAndReopen()
+        XCTAssertTrue(p.sees("answer 2", within: 15))
+    }
     func testWriteAndTurnFast() {
         let p = Person()
         p.newNote()

@@ -12,7 +12,15 @@ private final class InstantTiledLayer: CATiledLayer {
 private final class PDFTiles: NSObject, CALayerDelegate {
     private let lock = NSLock()
     private var page: PDFPage?, size = CGSize.zero
-    func set(_ p: PDFPage?, _ s: CGSize) { lock.lock(); page = p; size = s; lock.unlock() }
+    /// True if that is something else than before.
+    func set(_ p: PDFPage?, _ s: CGSize) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if p === page, s == size { return false }
+        page = p
+        size = s
+        return true
+    }
     func draw(_ layer: CALayer, in ctx: CGContext) {
         lock.lock()
         let p = page, s = size
@@ -146,7 +154,8 @@ final class PaperView: UIView {
     }
     private func updateTiles() {
         let on = pdf != nil && zoom > fit * 1.01
-        tileSource.set(on ? pdf : nil, bounds.size)
+        // The layer itself makes sharper tiles when zooming. Starting over at every step of a pinch would draw the PDF again and again.
+        guard tileSource.set(on ? pdf : nil, bounds.size) else { return }
         quietly { tiles.isHidden = !on }
         if on { tiles.setNeedsDisplay() } else { tiles.contents = nil }
     }

@@ -11,8 +11,6 @@ struct EditorScreen: View {
     @State private var showsSettings = false
     @State private var asksName = false
     @State private var name = ""
-    @State private var asksPage = false
-    @State private var number = ""
     @State private var showsVersions = false
 
     var body: some View {
@@ -26,16 +24,6 @@ struct EditorScreen: View {
             TextField("Name", text: $name)
             Button("Cancel", role: .cancel) {}
             Button("Done") { let n = name.trimmingCharacters(in: .whitespaces); if !n.isEmpty { session.change { $0.rename(n) } } }
-        }
-        .alert("Go to Page", isPresented: $asksPage) {
-            TextField("1 to \(session.editor.order.count)", text: $number).keyboardType(.numberPad)
-            Button("Cancel", role: .cancel) {}
-            Button("Go") {
-                guard let n = Int(number) else { return }
-                app.canvas.canvas?.finishEditing()
-                let p = session.editor.order[min(max(n, 1), session.editor.order.count) - 1]
-                Task { await session.show(p) }
-            }
         }
         .background { shortcuts }
         .task { await session.show(session.current) }
@@ -121,38 +109,25 @@ struct EditorScreen: View {
     }
 
     private func options(_ missing: [BarLayout.Button], _ tint: Color) -> some View {
-        let page = session.editor.page(session.current), marked = session.editor.bookmark(session.current) != nil
-        return Menu {
+        Menu {
             if missing.contains(.search) { Button("Search", systemImage: "magnifyingglass") { showsFind = true } }
             if missing.contains(.readOnly) { Toggle("Read Only", systemImage: "book", isOn: Binding { app.isReading } set: { app.isReading = $0 }) }
             if missing.contains(.addPage) { Menu("Add Page", systemImage: "doc.badge.plus") { addPageButtons }.disabled(locked) }
             if missing.contains(.share) { Menu("Share", systemImage: "square.and.arrow.up") { shareButtons } }
             if !missing.isEmpty { Divider() }
             Button("Rename", systemImage: "pencil") { name = session.editor.title; asksName = true }.disabled(locked)
-            Button(marked ? "Remove Bookmark" : "Bookmark This Page", systemImage: marked ? "bookmark.slash" : "bookmark") {
-                let label = marked ? nil : "Page \(session.pageNumber)"
-                session.change { $0.setBookmark(session.current, label) }
-            }.disabled(locked)
-            if let page, page.background == nil {
-                Menu("Change Paper", systemImage: "doc.plaintext") {
-                    Picker("Lines", selection: paper(\.style, page)) { ForEach(PaperStyle.allCases, id: \.self) { Text($0.rawValue.capitalized) } }
-                    Picker("Color", selection: paper(\.color, page)) { ForEach(PaperColor.allCases, id: \.self) { Text($0.rawValue.capitalized) } }
-                }.disabled(locked)
-            }
+            BookmarkButton(session: session, locked: locked)
+            PaperMenu(session: session, locked: locked)
             Toggle("Answer Handwritten Math", isOn: Binding { app.tools.answersInk } set: { app.tools.answersInk = $0 })
             Toggle("Angles in Degrees", isOn: Binding { app.tools.degrees } set: { app.tools.degrees = $0 })
             Toggle("Compact Mode", isOn: Binding { app.tools.isCompact } set: { app.tools.isCompact = $0 })
             Divider()
-            Button("Move Page to Trash", systemImage: "trash", role: .destructive) { session.change { $0.trash(session.current, date: Date()) }; showCurrent() }
-                .disabled(locked || session.editor.order.count < 2)
+            TrashPageButton(session: session, locked: locked)
             Divider()
             Button("Earlier Versions", systemImage: "clock.arrow.circlepath") { app.canvas.canvas?.finishEditing(); showsVersions = true }
             Button("Settings", systemImage: "gearshape") { showsSettings = true }
         } label: { menuIcon("ellipsis", tint) }.accessibilityLabel("Options")
             .popover(isPresented: Binding { showsFind && missing.contains(.search) } set: { showsFind = $0 }) { FindPanel { showsFind = false }.frame(minWidth: 300, idealWidth: 360, minHeight: 420) }
-    }
-    private func paper<T>(_ key: WritableKeyPath<Paper, T>, _ page: Page) -> Binding<T> {
-        Binding { page.paper[keyPath: key] } set: { v in session.change { $0.edit(page.id) { $0.paper[keyPath: key] = v } } }
     }
 
     private var shortcuts: some View {
@@ -168,41 +143,18 @@ struct EditorScreen: View {
     // MARK: Page area
 
     private func page(topRoom: CGFloat) -> some View {
-        let p = session.current, state = session.states[p]
-        return ZStack {
-            Theme.background
-            PageView(app: app, session: session, pageID: p, page: session.editor.page(p), ink: session.editor.ink(p), state: state,
-                     tools: app.tools, isReading: app.isReading, topRoom: topRoom)
-                .opacity(session.editor.page(p) == nil ? 0 : 1)
-            if let state { PageProblem(session: session, page: p, state: state) }
-        }
-        .overlay(alignment: .top) {
-            if !app.isReading, !session.isReadOnly { ToolMenu(session: session).padding(.top, app.tools.isCompact ? 72 : 8) }
-        }
-        .overlay(alignment: .bottomLeading) { ZoomControl().padding(16) }
-        .overlay(alignment: .bottomTrailing) { pageCount.padding(16) }
-        .overlay(alignment: .leading) {
-            if showsPages { PagesPanel(session: session).transition(.move(edge: .leading)).padding(.top, app.tools.isCompact ? 72 : 0) }
-        }
-        .clipped()
-        .ignoresSafeArea(.container, edges: .bottom)      // the keyboard still makes room
+        PageArea(session: session, topRoom: topRoom)
+            .overlay(alignment: .top) {
+                if !app.isReading, !session.isReadOnly { ToolMenu(session: session).padding(.top, app.tools.isCompact ? 72 : 8) }
+            }
+            .overlay(alignment: .bottomLeading) { ZoomControl().padding(16) }
+            .overlay(alignment: .bottomTrailing) { PageCount(session: session).padding(16) }
+            .overlay(alignment: .leading) {
+                if showsPages { PagesPanel(session: session).transition(.move(edge: .leading)).padding(.top, app.tools.isCompact ? 72 : 0) }
+            }
+            .clipped()
+            .ignoresSafeArea(.container, edges: .bottom)      // the keyboard still makes room
     }
-    private var pageCount: some View {
-        HStack(spacing: 0) {
-            SaveLabel(session: session).padding(.leading, 12)
-            IconButton(name: "Previous Page", symbol: "chevron.left", tint: Theme.text) { turn(-1) }.disabled(session.neighbor(-1) == nil)
-            Button { number = ""; asksPage = true } label: {
-                Text("\(session.pageNumber) of \(session.editor.order.count)").font(.footnote.monospacedDigit()).foregroundStyle(Theme.text).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityHint("Goes to a page number")
-            IconButton(name: "Next Page", symbol: "chevron.right", tint: Theme.text) { turn(1) }.disabled(session.neighbor(1) == nil)
-        }.card()
-    }
-
-    private func turn(_ n: Int) {
-        app.canvas.canvas?.finishEditing()
-        if let p = session.neighbor(n) { Task { await session.show(p) } }
-    }
-    private func showCurrent() { Task { await session.show(session.current) } }
     private func addPage(at i: Int) {
         app.addPage(to: session, at: i)
     }
@@ -275,6 +227,103 @@ struct VersionsScreen: View {
 
 // MARK: - Pieces
 
+// The document changes with every stroke, and then every view that reads it is made again.
+// So the views below read it themselves, and the bars and menus around them stay as they are.
+
+/// The page, or why it cannot be shown.
+struct PageArea: View {
+    @Environment(AppState.self) private var app
+    let session: Session, topRoom: CGFloat
+    var body: some View {
+        let p = session.current, state = session.states[p]
+        ZStack {
+            Theme.background
+            PageView(app: app, session: session, pageID: p, page: session.editor.page(p), ink: session.editor.ink(p), state: state,
+                     tools: app.tools, isReading: app.isReading, topRoom: topRoom)
+                .opacity(session.editor.page(p) == nil ? 0 : 1)
+            if let state { PageProblem(session: session, page: p, state: state) }
+        }
+    }
+}
+
+struct PageCount: View {
+    @Environment(AppState.self) private var app
+    let session: Session
+    @State private var asksPage = false
+    @State private var number = ""
+    var body: some View {
+        HStack(spacing: 0) {
+            SaveLabel(session: session).padding(.leading, 12)
+            IconButton(name: "Previous Page", symbol: "chevron.left", tint: Theme.text) { turn(-1) }.disabled(session.neighbor(-1) == nil)
+            Button { number = ""; asksPage = true } label: {
+                Text("\(session.pageNumber) of \(session.editor.order.count)").font(.footnote.monospacedDigit()).foregroundStyle(Theme.text).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityHint("Goes to a page number")
+            IconButton(name: "Next Page", symbol: "chevron.right", tint: Theme.text) { turn(1) }.disabled(session.neighbor(1) == nil)
+        }.card()
+        .alert("Go to Page", isPresented: $asksPage) {
+            TextField("1 to \(session.editor.order.count)", text: $number).keyboardType(.numberPad)
+            Button("Cancel", role: .cancel) {}
+            Button("Go") {
+                guard let n = Int(number) else { return }
+                app.canvas.canvas?.finishEditing()
+                let p = session.editor.order[min(max(n, 1), session.editor.order.count) - 1]
+                Task { await session.show(p) }
+            }
+        }
+    }
+    private func turn(_ n: Int) {
+        app.canvas.canvas?.finishEditing()
+        if let p = session.neighbor(n) { Task { await session.show(p) } }
+    }
+}
+
+struct BookmarkButton: View {
+    let session: Session, locked: Bool
+    var body: some View {
+        let marked = session.editor.bookmark(session.current) != nil
+        Button(marked ? "Remove Bookmark" : "Bookmark This Page", systemImage: marked ? "bookmark.slash" : "bookmark") {
+            let label = marked ? nil : "Page \(session.pageNumber)"
+            session.change { $0.setBookmark(session.current, label) }
+        }.disabled(locked)
+    }
+}
+
+struct PaperMenu: View {
+    let session: Session, locked: Bool
+    var body: some View {
+        if let page = session.editor.page(session.current), page.background == nil {
+            Menu("Change Paper", systemImage: "doc.plaintext") {
+                Picker("Lines", selection: paper(\.style, page)) { ForEach(PaperStyle.allCases, id: \.self) { Text($0.rawValue.capitalized) } }
+                Picker("Color", selection: paper(\.color, page)) { ForEach(PaperColor.allCases, id: \.self) { Text($0.rawValue.capitalized) } }
+            }.disabled(locked)
+        }
+    }
+    private func paper<T>(_ key: WritableKeyPath<Paper, T>, _ page: Page) -> Binding<T> {
+        Binding { page.paper[keyPath: key] } set: { v in session.change { $0.edit(page.id) { $0.paper[keyPath: key] = v } } }
+    }
+}
+
+struct TrashPageButton: View {
+    let session: Session, locked: Bool
+    var body: some View {
+        Button("Move Page to Trash", systemImage: "trash", role: .destructive) {
+            session.change { $0.trash(session.current, date: Date()) }
+            Task { await session.show(session.current) }
+        }.disabled(locked || session.editor.order.count < 2)
+    }
+}
+
+struct UndoButtons: View {
+    @Environment(AppState.self) private var app
+    let session: Session
+    var body: some View {
+        HStack(spacing: 0) {
+            IconButton(name: "Undo", symbol: "arrow.uturn.backward", tint: Theme.text) { app.undo(session) }.disabled(!session.editor.canUndo).opacity(session.editor.canUndo ? 1 : 0.35)
+            IconButton(name: "Redo", symbol: "arrow.uturn.forward", tint: Theme.text) { app.redo(session) }.disabled(!session.editor.canRedo).opacity(session.editor.canRedo ? 1 : 0.35)
+        }.card()
+    }
+}
+
 struct SaveLabel: View {
     let session: Session      // read here, so that saving does not redraw the whole editor
     var body: some View {
@@ -320,12 +369,17 @@ struct TabStrip: View {
         HStack(spacing: 4) {
             IconButton(name: "Library", symbol: "house") { app.canvas.canvas?.finishEditing(); Task { await app.model.goHome() } }
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) { ForEach(app.model.tabs, id: \.self) { tab($0) } }
+                HStack(spacing: 4) { ForEach(app.model.tabs, id: \.self) { EditorTab(id: $0) } }
             }
         }
         .padding(.horizontal, 8).frame(height: 40).background(Theme.strip)
     }
-    private func tab(_ id: DocumentID) -> some View {
+}
+
+struct EditorTab: View {
+    @Environment(AppState.self) private var app
+    let id: DocumentID
+    var body: some View {
         let on = id == app.model.current, title = app.model.sessions[id]?.editor.title ?? ""
         return HStack(spacing: 4) {
             Button { app.canvas.canvas?.finishEditing(); Task { await app.model.open(id) } } label: {
@@ -365,10 +419,7 @@ struct ToolMenu: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            HStack(spacing: 0) {
-                IconButton(name: "Undo", symbol: "arrow.uturn.backward", tint: Theme.text) { app.undo(session) }.disabled(!session.editor.canUndo).opacity(session.editor.canUndo ? 1 : 0.35)
-                IconButton(name: "Redo", symbol: "arrow.uturn.forward", tint: Theme.text) { app.redo(session) }.disabled(!session.editor.canRedo).opacity(session.editor.canRedo ? 1 : 0.35)
-            }.card()
+            UndoButtons(session: session)
             if app.tools.tool == .writing {
                 ScrollView(.horizontal, showsIndicators: false) { writing }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: 760).card()
             } else if app.tools.tool == .eraser {

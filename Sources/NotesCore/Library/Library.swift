@@ -163,7 +163,7 @@ public struct LibraryStore: Sendable {
                 found = true
             }
             var problems: [Problem] = []
-            let here = try disk.listIfPresent("Documents").compactMap { DocumentID($0) }
+            let here = Set(try disk.listIfPresent("Documents").compactMap { DocumentID($0) })
             for d in here where library.entries[d] == nil {
                 do { library.update(try DocumentStore(disk: disk, id: d).open().manifest) }
                 catch StoreError.notFound { continue }

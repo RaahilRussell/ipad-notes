@@ -133,10 +133,10 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
     private func pick() {
         let path = loop.map(Point.init)
         loop = []
-        guard path.count > 2, let now = read?() else { outline(); return }
+        guard path.count > 2, let around = Rect(around: path)?.cg, let now = read?() else { outline(); return }
         // Most of a stroke must be inside, so a loop that only brushes past does not take it.
         let strokes = Set(now.drawing.strokes.enumerated().filter { _, s in
-            guard s.renderBounds.intersects(Rect(around: path)!.cg) else { return false }
+            guard s.renderBounds.intersects(around) else { return false }
             let q = s.points(every: 4)
             return Double(q.filter { Geometry.contains(path, $0) }.count) >= 0.5 * Double(max(q.count, 1))
         }.map(\.offset))

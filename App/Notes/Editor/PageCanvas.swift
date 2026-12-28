@@ -254,11 +254,14 @@ extension PKStroke {
 }
 
 enum InkRules {
+    /// What a stroke covers if it is a scribble. Otherwise nil.
+    static func scribbleArea(_ s: PKStroke?) -> Rect? {
+        guard let p = s?.points(every: 6), Geometry.isScribble(p) else { return nil }
+        return Rect(around: p)?.grown(by: 4)
+    }
     /// If the last stroke scratches out others, returns the drawing without them. Otherwise nil.
     static func scribble(_ d: PKDrawing) -> PKDrawing? {
-        guard let last = d.strokes.last else { return nil }
-        let p = last.points(every: 6)
-        guard Geometry.isScribble(p), let area = Rect(around: p)?.grown(by: 4) else { return nil }
+        guard let area = scribbleArea(d.strokes.last) else { return nil }
         let kept = d.strokes.dropLast().filter { s in
             guard s.renderBounds.intersects(area.cg) else { return true }
             let q = s.points(every: 4)
@@ -271,7 +274,7 @@ enum InkRules {
 
     /// Clean shapes that the last stroke scratches out.
     static func scribbled(_ d: PKDrawing, _ items: [Item]) -> Set<ItemID> {
-        guard let p = d.strokes.last?.points(every: 6), Geometry.isScribble(p), let area = Rect(around: p)?.grown(by: 4) else { return [] }
+        guard let area = scribbleArea(d.strokes.last) else { return [] }
         return Set(items.filter { i in
             guard case .shape(let s) = i else { return false }
             let q = s.outline(every: 4)

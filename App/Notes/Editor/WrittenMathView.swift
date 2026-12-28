@@ -58,7 +58,16 @@ actor PageMath {
     private let math: WrittenMath
     /// Turning ink into points is slow on a full page, so it is done once for each stroke.
     private var known: [Key: [InkStroke]] = [:]
-    private struct Key: Hashable { var date: Date, seed: UInt32, count: Int, bounds: [CGFloat] }
+    private struct Key: Hashable {
+        var date: Date, seed: UInt32, count: Int, bounds: [CGFloat]
+        init(_ s: PKStroke) {
+            let b = s.renderBounds, t = s.transform
+            date = s.path.creationDate
+            seed = s.randomSeed
+            count = s.path.count
+            bounds = [b.minX, b.minY, b.width, b.height, t.a, t.b, t.c, t.d]
+        }
+    }
 
     init?() {
         guard let r = try? ModelReader<MathModel>(bundle: .main) else { return nil }
@@ -68,7 +77,7 @@ actor PageMath {
     private func ink(_ d: PKDrawing) -> [InkStroke] {
         var used: [Key: [InkStroke]] = [:], out: [InkStroke] = []
         for s in d.strokes where s.kind != .highlighter {
-            let b = s.renderBounds, k = Key(date: s.path.creationDate, seed: s.randomSeed, count: s.path.count, bounds: [b.minX, b.minY, b.width, b.height, s.transform.a, s.transform.b, s.transform.c, s.transform.d])
+            let k = Key(s)
             let made = used[k] ?? known[k] ?? Self.points(s)
             used[k] = made
             out += made
@@ -119,7 +128,7 @@ actor PageMath {
     func without(_ ids: Set<StrokeID>, _ d: PKDrawing) -> PKDrawing {
         PKDrawing(strokes: d.strokes.filter { s in
             guard s.kind != .highlighter else { return true }
-            let mine = ink(PKDrawing(strokes: [s])).map(\.id)
+            let mine = (known[Key(s)] ?? []).map(\.id)
             return mine.isEmpty || !mine.allSatisfy(ids.contains)
         })
     }
@@ -206,7 +215,7 @@ final class WrittenMathView: UIView, UIEditMenuInteractionDelegate {
         var all: [UIMenuElement] = [UIAction(title: "Read as " + (l.source.isEmpty ? "nothing" : l.source), attributes: .disabled) { _ in }]
         if case .trouble(let why) = l.show { all.append(UIAction(title: why, attributes: .disabled) { _ in }) }
         if !l.text.isEmpty { all.append(UIAction(title: "Copy Answer") { _ in UIPasteboard.general.string = l.text }) }
-        all.append(UIAction(title: "Change to Typed Math") { [weak self] _ in self?.retype?(l) })
+        if !l.source.isEmpty { all.append(UIAction(title: "Change to Typed Math") { [weak self] _ in self?.retype?(l) }) }
         return UIMenu(children: all)
     }
 }
