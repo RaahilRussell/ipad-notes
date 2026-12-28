@@ -206,6 +206,8 @@ final class FingerWatch: UIGestureRecognizer {
 @MainActor @Observable final class CanvasLink {
     @ObservationIgnored weak var canvas: PageCanvas?
     var zoom: CGFloat = 1
+    /// Insert Space is on, for one drag.
+    var addsSpace = false
     func step(_ by: CGFloat) { canvas?.setRelativeZoom((zoom * 100 + by * 100).rounded() / 100) }
     func fit() { canvas?.setRelativeZoom(1); canvas?.showTop() }
 }

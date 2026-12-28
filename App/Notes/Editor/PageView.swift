@@ -57,6 +57,10 @@ struct PageView: UIViewRepresentable {
             c.lasso.write = { [weak self] d, items in self?.write(d, items) }
             c.lasso.preview = { [weak self] d in self?.quietly { $0.drawing = d } }
             c.lasso.hasFile = { [weak self] f in self?.view?.session.editor.files.contains { $0.id == f } == true }
+            c.lasso.addsSpace = { [weak self] in self?.view?.app.canvas.addsSpace == true }
+            c.lasso.spaceAdded = { [weak self] in self?.view?.app.canvas.addsSpace = false }
+            c.lasso.tell = { [weak self] in self?.view?.app.tell($0) }
+            c.items.colors = { [weak self] in self?.view?.app.tools.styles[.pen]?.colors ?? [] }
             c.addInteraction(UIPencilInteraction(delegate: self))
             c.onZoom = { [weak self] z in
                 // Not during a SwiftUI update.
@@ -266,7 +270,10 @@ struct PageView: UIViewRepresentable {
         }
         private func showItems() {
             guard let v = view, let p = shown, let page = v.session.editor.page(p) else { return }
-            defer { readMath(page) }
+            defer {
+                canvas?.lasso.refresh(last, page)
+                readMath(page)
+            }
             // Most changes are ink, and then the items and answers are the same as before.
             if solved?.page.items == page.items, solved?.page.id == page.id, solved?.degrees == v.tools.degrees {
                 if canvas?.items.isShowing(page, dark: dark) == true { return }
