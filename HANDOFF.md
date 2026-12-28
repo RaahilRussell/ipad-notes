@@ -4,6 +4,14 @@
 
 **The app is not ready for real notes yet.** It builds and the main parts work in the simulator, but most tests that tap the screens have not been run, speed has not been measured, and nothing has been tried on a real iPad or with a Pencil. Until then, use only test notes. Deleting the app deletes its notes.
 
+## State on 2026-12-28, evening (read this first)
+
+Branch `claude/all-features` holds everything meant for the first install: handwritten math, graphs, scrolling through pages, search marks and near matches, PDFs in notes, insert space, restyling selected ink, and nine speed fixes. `claude/ready-for-ipad` is older: only handwritten math and the speed fixes.
+
+- Core tests: 246 of 246 pass. Screen tests of the new features: 6 pass, `testInsertSpace` and `testAnEquationBecomesAGraph` fail (cause not looked at), and `testSearchMarksTheWordsOnThePage` gave no result.
+- Next: fix those two, run the search test, then one short check of the combined app (writing, erasing, undo, force quit, page turns, landscape, `tools/test-app.sh inside`), a separate reviewer, timing (`tools/test-app.sh speed`, before = 809211a), then `tools/make-ipa.sh`.
+- Not timed yet: none of the speed fixes is proven faster.
+
 ## Where it stands
 
 | Check | Result |
