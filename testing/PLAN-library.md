@@ -88,7 +88,7 @@ Written from APP.md only. No code, existing test or other plan was opened.
 ### Notebooks, paper, pages
 18. **Every paper with every colour.**
     Steps: make all 24 pairs of {blank, lined, grid, dotted, cornell, music} x {cream, white, grey, dark}, on at least two page sizes. Write a black and a white stroke and a word on each.
-    Expect: each page shows its own pattern and colour, pattern reaches the page edges, still right after relaunch, in the cover, and in the shared PDF. Ink keeps its chosen colour.
+    Expect: each page shows its own pattern and colour, pattern reaches the page edges, still right after relaunch, in the cover, and in the shared PDF. Ink keeps its chosen colour. **Owner's decision, 28 December 2026** (asked to follow what Goodnotes and Notability do): on dark paper, black ink is shown light enough to read, on screen and in the PDF. The stored colour does not change.
     Promise: "Paper: …; …"; notebook options; covers.
 19. **Changing options cancels cleanly.**
     Steps: hold New > notebook, fill in name, cover, music paper, dark, unusual size, cancel. Repeat and create.
@@ -112,7 +112,7 @@ Written from APP.md only. No code, existing test or other plan was opened.
     Promise: Bookmarks; page trash; no crash.
 24. **Page swipe at the ends and while zoomed.**
     Steps: 3 pages. Swipe back on page 1, forward on page 3, 20 fast swipes back and forth, then zoom to 400% and drag sideways inside the page, then return to whole page and swipe once.
-    Expect: ends do not wrap, crash or silently add a page [A: an app that offers a new page at the end must show that it does]. Dragging inside a zoomed page moves the page. Zoom never goes below whole page or above 400%. One swipe = one page.
+    Expect: ends do not wrap, crash or silently add a page [A: an app that offers a new page at the end must show that it does]. **Owner's decision, 28 December 2026** (asked to follow what Goodnotes and Notability do): swiping on past a last page that has something on it adds one page and says so; past an empty one, nothing. Dragging inside a zoomed page moves the page. Zoom never goes below whole page or above 400%. One swipe = one page.
     Promise: "Swiping sideways turns the page. Zoom from the whole page to 400%".
 25. **Read Only is a wall.**
     Steps: note with ink, text, math, object, 3 pages. Turn on Read Only. Try: draw, erase, scribble, lasso-delete, type, edit math, move a text box, paste, add/trash/reorder a page, undo, redo, Pencil double-tap then draw. Turn pages and zoom. Relaunch. Turn it off and draw.

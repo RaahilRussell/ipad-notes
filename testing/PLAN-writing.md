@@ -220,7 +220,7 @@ Promise: swiping turns the page; must not lose anything.
 
 **W39. Swiping when zoomed, and at the first and last page**
 Steps: 3 pages. At 300% drag sideways inside page 2. At whole page swipe back from page 1 and forward from page 3. Swipe with pen, eraser and lasso active.
-Expected: the drag inside the page moves the view and leaves page 2 showing while there is more page in that direction. At the ends the same page stays showing, with no crash and no blank view. The number of pages is still 3 and the active tool is unchanged. [READING: swiping past the last page does not create a page.]
+Expected: the drag inside the page moves the view and leaves page 2 showing while there is more page in that direction. At the ends the same page stays showing, with no crash and no blank view. The number of pages is still 3 and the active tool is unchanged. [READING: swiping past the last page does not create a page.] **Owner's decision, 28 December 2026** (asked to follow what Goodnotes and Notability do): this reading no longer holds when the last page has something on it. Then one page with the same paper is added, as one undo step, and the app says so. An empty last page still adds nothing.
 Promise: swiping sideways turns the page; fingers move the page; one page at a time.
 
 **W40. Rotate during everything**

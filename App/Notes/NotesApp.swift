@@ -31,7 +31,7 @@ final class AppState {
     let thumbnails = Thumbnails()
     let backup = BackupFolder()
     let canvas = CanvasLink()
-    var tools: ToolState { didSet { if tools != oldValue { store(tools) } } }
+    var tools: ToolState { didSet { if tools != oldValue { store(tools); canvas.canvas?.toolChosen?(tools) } } }
     /// Read Only. Whatever is being typed or drawn is finished first.
     var isReading = false { willSet { if newValue, !isReading { canvas.canvas?.settle?(); canvas.canvas?.finishEditing() } } }
     private let isTest: Bool
@@ -100,8 +100,8 @@ final class AppState {
     // MARK: Undo
 
     /// A stroke still being drawn is dropped first, or it would come back with the ink that was undone.
-    func undo(_ s: Session) { guard !isReading else { return }; canvas.canvas?.settle?(); s.undo() }
-    func redo(_ s: Session) { guard !isReading else { return }; canvas.canvas?.settle?(); s.redo() }
+    func undo(_ s: Session) { guard !isReading else { return }; canvas.canvas?.settle?(); s.undo(); canvas.canvas?.catchUp?() }
+    func redo(_ s: Session) { guard !isReading else { return }; canvas.canvas?.settle?(); s.redo(); canvas.canvas?.catchUp?() }
 
     // MARK: Opening and making
 

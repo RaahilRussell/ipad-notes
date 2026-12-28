@@ -30,7 +30,7 @@ struct PageView: UIViewRepresentable {
         private var shown: PageID?, shownInk: InkID?, last = PKDrawing()
         private var solved: (page: Page, degrees: Bool, results: [ItemID: LineResult])?
         private var isSetting = false, changed = false, commitWaiting = false, penDown = false
-        private var tool: ToolState?, dark = false
+        private var tool: ToolState?, dark = false, isAppDark = false
         /// The tool of the stroke being drawn, even if another is chosen before it ends.
         private var strokeTool: ToolState?, erasedShapes: Set<ItemID> = []
         private var track: [Point] = [], hold: Timer?
@@ -41,6 +41,8 @@ struct PageView: UIViewRepresentable {
             c.delegate = self
             c.flush = { [weak self] in self?.commit() }
             c.settle = { [weak self] in self?.settle() }
+            c.catchUp = { [weak self] in self?.catchUp() }
+            c.toolChosen = { [weak self] in self?.applyTool($0) }
             c.lassoGesture.delegate = self
             c.lasso.read = { [weak self] in
                 guard let self, self.mayChange, let v = self.view, let p = self.shown, let page = v.session.editor.page(p) else { return nil }
@@ -99,6 +101,7 @@ struct PageView: UIViewRepresentable {
 
         func update(_ v: PageView, dark app: Bool) {
             guard let c = canvas else { return }
+            isAppDark = app
             view = v
             if shown != v.pageID, shown != nil {
                 // Keep what was just written on the old page before showing the new one.
@@ -124,16 +127,24 @@ struct PageView: UIViewRepresentable {
             if v.isReading { c.items.select(nil); c.lasso.clear() }
             applyTool()
         }
-        private func applyTool() {
+        private func catchUp() {
+            guard let v = view else { return }
+            let s = v.session, p = s.current
+            update(PageView(app: v.app, session: s, pageID: p, page: s.editor.page(p), ink: s.editor.ink(p), state: s.states[p],
+                            tools: v.app.tools, isReading: v.app.isReading, topRoom: v.topRoom), dark: isAppDark)
+        }
+        /// The app's own tools are always the newest. This view hears of them a moment later.
+        private func applyTool(_ chosen: ToolState? = nil) {
             // A stroke keeps the tool it began with.
             guard !penDown, let c = canvas, let v = view else { return }
-            if tool != v.tools {
-                if tool?.tool != v.tools.tool { c.finishEditing(); c.items.select(nil); c.lasso.clear() }
-                tool = v.tools
-                c.tool = v.tools.pencilKitTool
+            let t = chosen ?? v.app.tools
+            if tool != t {
+                if tool?.tool != t.tool { c.finishEditing(); c.items.select(nil); c.lasso.clear() }
+                tool = t
+                c.tool = t.pencilKitTool
             }
-            c.isDrawingEnabled = v.tools.leavesInk && canEdit
-            c.lassoGesture.isEnabled = v.tools.tool == .lasso && canEdit
+            c.isDrawingEnabled = t.leavesInk && canEdit
+            c.lassoGesture.isEnabled = t.tool == .lasso && canEdit
         }
         /// The page on the canvas can be changed, even while the next one is on its way.
         private var mayChange: Bool {
@@ -248,7 +259,7 @@ struct PageView: UIViewRepresentable {
             // A quick writer can begin again before the last stroke was handed over.
             if changed { commit() }
             penDown = true
-            strokeTool = view?.tools
+            strokeTool = tool ?? view?.tools
             view?.session.isDrawing = true
             canvas?.items.select(nil)
         }
@@ -277,7 +288,7 @@ struct PageView: UIViewRepresentable {
             changed = false
             erasedShapes = []
             var d = c.drawing
-            let t = strokeTool ?? v.tools
+            let t = strokeTool ?? tool ?? v.tools
             if !penDown { strokeTool = nil }
             var gone = shapes.intersection(v.session.editor.page(p)?.items.map(\.id) ?? [])
             if d != last, t.tool == .eraser, InkRules.isSame(last, d, t.erases) {
@@ -346,13 +357,13 @@ struct PageView: UIViewRepresentable {
             }
         }
         private func held() {
-            guard penDown, track.count > 6, let c = canvas, let v = view, let p = shown,
-                  let s = Geometry.shape(from: track, width: v.tools.style.width, color: v.tools.style.color) else { return }
+            guard penDown, track.count > 6, let c = canvas, let v = view, let p = shown, let t = strokeTool ?? tool,
+                  let s = Geometry.shape(from: track, width: t.style.width, color: t.style.color) else { return }
             track = []
             dropStroke()
             // A highlighter line stays see-through.
             var shape = s
-            if v.tools.kind == .highlighter { shape.color.alpha = 0.4 }
+            if t.kind == .highlighter { shape.color.alpha = 0.4 }
             v.session.change { $0.edit(p) { $0.items.append(.shape(shape)) } }
             showItems()
             UIImpactFeedbackGenerator(style: .light).impactOccurred()

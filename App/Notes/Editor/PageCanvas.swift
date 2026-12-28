@@ -61,6 +61,10 @@ final class PageCanvas: PKCanvasView {
     var relativeZoom: CGFloat { zoomScale / fit }
     /// Hands over ink that has not reached the document yet.
     var flush: (() -> Void)?
+    /// Hears of a new tool at once. SwiftUI passes it on a moment later, and a quick writer could begin with the old one.
+    var toolChosen: ((ToolState) -> Void)?
+    /// Shows what the document holds now, without waiting for SwiftUI. Ink drawn before that would go to a page that is gone.
+    var catchUp: (() -> Void)?
     /// Drops a stroke that is still being drawn, and hands over the finished ones.
     var settle: (() -> Void)?
     /// Call before leaving a page, a document or the app.

@@ -373,7 +373,10 @@ import XCTest
             if t.tool != tool { return "X7: the tool is \(t.tool), should be \(tool)" }
             if c.isDrawingEnabled != (draws && !app.isReading) { return app.isReading ? "X8: the page takes ink in Read Only" : "The page does \(draws ? "not " : "")take ink with \(tool)" }
             if c.lassoGesture.isEnabled != (tool == .lasso && !app.isReading) { return "X7: the lasso is \(c.lassoGesture.isEnabled ? "on" : "off") with \(tool)" }
-            if tool == .eraser, ((c.tool as? PKEraserTool)?.eraserType == .vector) != whole { return "X7: the canvas has another eraser" }
+            if tool == .eraser {
+                guard let e = c.tool as? PKEraserTool else { return "X7: the canvas has no eraser" }
+                if (e.eraserType == .vector) != whole { return "X7: the canvas has another eraser" }
+            }
             guard tool == .writing else { return nil }
             guard let k = c.tool as? PKInkingTool else { return "X7: the canvas has no pen" }
             let pens: [PenType: PKInkingTool.InkType] = [.ball: .pen, .fountain: .fountainPen, .brush: .watercolor, .crayon: .crayon, .monoline: .monoline]
