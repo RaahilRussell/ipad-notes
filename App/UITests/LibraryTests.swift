@@ -226,7 +226,21 @@ import XCTest
         XCTAssertEqual(p.page, before, "a drag inside a zoomed page moves the page")
     }
 
+    func testCase24_Unclear_SwipingPastAWrittenLastPageAddsNothing() {
+        let p = Person(.pencilOnly)
+        p.newNote(); p.write("Text", "full", 0.3, 0.4); p.tap("Write"); p.wait(1)
+        p.swipe(left: true)
+        XCTAssertEqual(p.page, "1 of 1", "a page was added without saying so")
+    }
+
     // MARK: Read Only
+
+    func testCase25_ReadOnlyStopsKeyboardUndo() {
+        let p = Person()
+        p.newNote(); p.marks(2); p.tap("Read Only")
+        p.app.typeKey("z", modifierFlags: .command); p.wait(0.6)
+        p.expect(strokes: 2, nil, "Command-Z undid a stroke in Read Only.")
+    }
 
     func testCase25_ReadOnlyStopsDrawingTypingAndUndo() {
         let p = Person()

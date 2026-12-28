@@ -61,6 +61,8 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
     private var views: [ItemID: ItemView] = [:]
     let box = SelectionBox(), move = UIPanGestureRecognizer()
     private var editor: UITextView?, editing: ItemID?
+    /// A box just opened. It joins the page with its first letter, so an empty one leaves no trace.
+    private var draft: Item?
     private var start: (item: Item, resizing: Bool)?
     private lazy var menu = UIEditMenuInteraction(delegate: self)
 
@@ -112,7 +114,7 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
             v.setNeedsDisplay()
         }
         if let s = selected, !ids.contains(s) { select(nil) }
-        if let e = editing, !ids.contains(e) { closeEditor() }
+        if let e = editing, !ids.contains(e), draft?.id != e { closeEditor() }
         placeBox()
         placeEditor()
     }
@@ -155,6 +157,9 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         placeBox()
     }
     private var selectedItem: Item? { page.items.first { $0.id == selected } }
+    func frame(of i: Item) -> CGRect { ItemDrawing.frame(i, results[i.id]) }
+    /// Shows items elsewhere for now, while they are dragged.
+    func slide(_ ids: Set<ItemID>, _ t: CGAffineTransform) { for i in ids { views[i]?.transform = t } }
     private func placeBox() {
         guard let i = selectedItem, editing == nil else { box.isHidden = true; return }
         box.isHidden = false
@@ -212,15 +217,7 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         change?(nil) { $0.items.removeAll { $0.id == id } }
     }
     private func duplicateSelected() {
-        guard let i = selectedItem else { return }
-        var copy = i.moved(20, 20)
-        switch copy {
-        case .text(var t): t.id = ItemID(); copy = .text(t)
-        case .math(var m): m.id = ItemID(); copy = .math(m)
-        case .shape(var s): s.id = ItemID(); copy = .shape(s)
-        case .image(var p): p.id = ItemID(); copy = .image(p)
-        default: return
-        }
+        guard let copy = selectedItem?.moved(20, 20).copied else { return }
         change?(nil) { $0.items.append(copy) }
         select(copy.id)
     }
@@ -244,12 +241,14 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         finishEditing()
         let w = Double(page.size.width), x = min(max(Double(p.x), 8), w - 60), y = min(max(Double(p.y) - 14, 0), Double(page.size.height) - 30)
         let i: Item = math ? .math(MathLine(frame: Rect(x: x, y: y, width: 200, height: 30), source: "")) : .text(TextBox(frame: Rect(x: x, y: y, width: min(360, w - x - 8), height: 0), text: ""))
-        change?("type \(i.id)") { $0.items.append(i) }
+        draft = i
         edit(i.id)
     }
     func edit(_ id: ItemID) {
+        let new = draft?.id == id ? draft : nil
         finishEditing()
-        guard let i = page.items.first(where: { $0.id == id }) else { return }
+        draft = new
+        guard let i = typed(id) else { return }
         let v = UITextView()
         v.backgroundColor = .clear
         v.textContainerInset = .zero
@@ -288,7 +287,7 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         v.becomeFirstResponder()
     }
     private func placeEditor() {
-        guard let v = editor, let i = page.items.first(where: { $0.id == editing }) else { return }
+        guard let v = editor, let i = typed(editing) else { return }
         switch i {
         case .text(let t):
             if v.text != t.text { v.text = t.text }      // after an undo
@@ -304,16 +303,20 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         bringSubviewToFront(v)
     }
     func textViewDidChange(_ v: UITextView) {
-        guard let id = editing, var i = page.items.first(where: { $0.id == id }) else { return }
+        guard let id = editing, var i = typed(id) else { return }
         switch i {
         case .text(var t): t.text = v.text; i = .text(t)
         case .math(var m): m.source = v.text; i = .math(m)
         default: return
         }
-        replace(i, group: "type \(id)")
+        if draft?.id == id {
+            draft = nil
+            change?("type \(id)") { $0.items.append(i) }
+        } else { replace(i, group: "type \(id)") }
     }
+    private func typed(_ id: ItemID?) -> Item? { page.items.first { $0.id == id } ?? (draft?.id == id ? draft : nil) }
     func textView(_ v: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-        if case .math? = page.items.first(where: { $0.id == editing }), text.contains("\n") {
+        if case .math? = typed(editing), text.contains("\n") {
             finishEditing()
             return false
         }
@@ -342,6 +345,7 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         let v = editor, id = editing
         editor = nil
         editing = nil
+        draft = nil
         selected = nil
         v?.resignFirstResponder()
         v?.removeFromSuperview()
@@ -350,7 +354,7 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
     }
     /// What VoiceOver can reach, in page order, with the box being typed in.
     var spoken: [UIView] {
-        page.items.compactMap { i in i.id == editing ? editor : views[i.id] } + (box.isHidden || box.handle.isHidden ? [] : [box.handle])
+        page.items.compactMap { i in i.id == editing ? editor : views[i.id] } + (draft != nil ? [editor].compactMap { $0 } : []) + (box.isHidden || box.handle.isHidden ? [] : [box.handle])
     }
     var isEditing: Bool { editing != nil }
 }

@@ -187,9 +187,11 @@ import XCTest
         let c = try XCTUnwrap(app.canvas.canvas), clean = Pixels(try await pdf(app, s, [s.current]).page(at: 0)!)
         // A chosen box and an open keyboard leave no trace in the PDF.
         c.items.select(pages[1].items[0].id)
-        XCTAssertEqual(Pixels(try await pdf(app, s, [s.current]).page(at: 0)!).data, clean.data, "the selection is in the PDF")
+        let chosen = Pixels(try await pdf(app, s, [s.current]).page(at: 0)!)
+        XCTAssertEqual(chosen.data, clean.data, "the selection is in the PDF")
         c.items.edit(pages[1].items[0].id)
-        XCTAssertEqual(Pixels(try await pdf(app, s, [s.current]).page(at: 0)!).data, clean.data, "the typing cursor is in the PDF")
+        let typing = Pixels(try await pdf(app, s, [s.current]).page(at: 0)!)
+        XCTAssertEqual(typing.data, clean.data, "the typing cursor is in the PDF")
         // Drawn, then shared with no wait.
         c.delegate?.canvasViewDidBeginUsingTool?(c)
         c.drawing = PKDrawing(strokes: [stroke(CGPoint(x: 200, y: 400), CGPoint(x: 600, y: 400), UIColor(red: 0, green: 0, blue: 1, alpha: 1))])

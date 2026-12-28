@@ -34,7 +34,7 @@ import XCTest
         return a
     }
     static func pause(_ ms: Int) async { try? await Task.sleep(for: .milliseconds(ms)) }
-    static func until(_ ms: Int = 1000, _ what: () -> Bool) async -> Bool {
+    static func until(_ ms: Int = 1000, _ what: @escaping @MainActor () -> Bool) async -> Bool {
         for _ in 0..<(ms / 5) { if what() { return true }; await pause(5) }
         return what()
     }
@@ -179,7 +179,12 @@ import XCTest
         }
         static func zigzag(_ number: Int, cell: Int, with t: PKInkingTool) -> PKStroke {
             let x = Double(cell % 6) * 120 + 6, y = Double(cell / 6 % 8) * 120 + 18
-            return make(number, (0...10).flatMap { i in (0..<10).map { k in CGPoint(x: x + (i % 2 == 0 ? Double(k) : 9 - Double(k)) * 12, y: y + Double(i) * 8.4) } }, t)
+            var p: [CGPoint] = []
+            for i in 0...10 { for k in 0..<10 {
+                let across = Double(i % 2 == 0 ? k : 9 - k) * 12
+                p.append(CGPoint(x: x + across, y: y + Double(i) * 8.4))
+            } }
+            return make(number, p, t)
         }
         static func make(_ number: Int, _ p: [CGPoint], _ t: PKInkingTool) -> PKStroke {
             PKStroke(ink: t.ink, path: PKStrokePath(controlPoints: p.enumerated().map { i, q in
@@ -223,7 +228,7 @@ import XCTest
             let g = Hold(), before = s.editor.page(s.current)?.items.count ?? 0
             down()
             for (i, q) in p.enumerated() { g.place = q; g.now = i == 0 ? .began : .changed; hand.perform(NSSelectorFromString("watched:"), with: g) }
-            _ = await until(900) { s.editor.page(s.current)?.items.count != before }
+            _ = await until(900) { [s] in s.editor.page(s.current)?.items.count != before }
             g.now = .ended
             hand.perform(NSSelectorFromString("watched:"), with: g)
             guard let items = s.editor.page(s.current)?.items, items.count > before, case .shape(let made)? = items.last else { return nil }
@@ -320,7 +325,7 @@ import XCTest
                 guard let to = s.neighbor(x.kind == .swipeOn ? 1 : -1) else { return nil }
                 c.setRelativeZoom(1)
                 swipe(x.kind == .swipeOn ? .left : .right)
-                if !(await until { s.current == to }) { return "The swipe did not turn the page" }
+                if !(await until { self.s.current == to }) { return "The swipe did not turn the page" }
                 await pause(20)
             case .addPage:
                 guard d.order.count < 4 else { return nil }
@@ -331,7 +336,7 @@ import XCTest
                 d.order.insert(new, at: place)
                 d.sheets[new] = Sheet()
                 then(d)
-                if !(await until { s.current == new }) { return "The new page is not shown" }
+                if !(await until { self.s.current == new }) { return "The new page is not shown" }
                 await pause(20)
             case .trashPage:
                 guard d.order.count > 1 else { return nil }
@@ -350,7 +355,7 @@ import XCTest
 
         /// Gives the screen up to a second to show what it should.
         func agree() async -> String? {
-            _ = await until { wrong() == nil }
+            _ = await until { self.wrong() == nil }
             return wrong()
         }
         private func wrong() -> String? {

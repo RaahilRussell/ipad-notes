@@ -18,7 +18,8 @@ struct PagePicture: @unchecked Sendable {
         UIGraphicsPopContext()
         if let drawing {
             UITraitCollection(userInterfaceStyle: dark ? .dark : .light).performAsCurrent {
-                let image = drawing.image(from: area, scale: inkScale)
+                // The system cannot make a picture with a side over 8192 dots.
+                let image = drawing.image(from: area, scale: min(inkScale, 8000 / max(area.width, area.height)))
                 UIGraphicsPushContext(ctx)
                 image.draw(in: area)
                 UIGraphicsPopContext()
@@ -75,7 +76,7 @@ extension AppState {
         let missing = pages.count - list.count
         if missing > 0 { model.notice = "\(missing) page\(missing == 1 ? "" : "s") could not be read and \(missing == 1 ? "is" : "are") not in this PDF." }
         guard !list.isEmpty else { return nil }
-        let name = s.editor.title.components(separatedBy: CharacterSet(charactersIn: "/\\:?%*|\"<>")).joined(separator: " ")
+        let name = s.editor.title.components(separatedBy: CharacterSet(charactersIn: "/\\:?%*|\"<>")).joined(separator: " ").shortened(to: 200)
         let all = list
         return await Task.detached { () -> URL? in
             let k = 72.0 / 96
@@ -116,6 +117,15 @@ extension AppState {
         let i = await Task.detached(priority: .utility) { x.image(width: 130) }.value
         cache.setObject(i, forKey: key, cost: Int(i.size.width * i.size.height * 16))
         return i
+    }
+}
+
+private extension String {
+    /// A file name can hold 255 bytes, and one letter can be several.
+    func shortened(to bytes: Int) -> String {
+        var s = self
+        while s.utf8.count > bytes { s.removeLast() }
+        return s
     }
 }
 

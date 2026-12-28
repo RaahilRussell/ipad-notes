@@ -8,6 +8,7 @@ struct LibraryScreen: View {
     @AppStorage("sort") private var sort = SortOrder.edited.rawValue
     @State private var query = ""
     @State private var showsSidebar = true
+    @State private var overlaysSidebar = false
     @State private var sheet: Sheet?
     @State private var importing = false
     @State private var isBusy = false
@@ -22,9 +23,19 @@ struct LibraryScreen: View {
     private var folder: FolderID? { if case .folder(let f) = shelf { f } else { nil } }
 
     var body: some View {
-        HStack(spacing: 0) {
-            if showsSidebar { sidebar.frame(width: Theme.sidebar).background(Theme.panel) }
-            main
+        GeometryReader { g in
+            // In a narrow window the sidebar lies over the notes, and choosing something puts it away.
+            let narrow = g.size.width < 700
+            ZStack(alignment: .leading) {
+                HStack(spacing: 0) {
+                    if showsSidebar, !narrow { sidebar.frame(width: Theme.sidebar).background(Theme.panel) }
+                    main(narrow)
+                }
+                if overlaysSidebar, narrow {
+                    Color.black.opacity(0.25).ignoresSafeArea().onTapGesture { overlaysSidebar = false }.accessibilityLabel("Close Sidebar").accessibilityAddTraits(.isButton)
+                    sidebar.frame(width: min(Theme.sidebar, g.size.width - 60)).background(Theme.panel).transition(.move(edge: .leading))
+                }
+            }
         }
         .foregroundStyle(Theme.text)
         .sheet(item: $sheet) { s in
@@ -75,7 +86,7 @@ struct LibraryScreen: View {
         library.folders(in: parent).flatMap { [($0, depth)] + tree($0.id, depth + 1) }
     }
     private func row(_ name: String, _ symbol: String, _ s: Shelf, color: Color = Theme.text, indent: Int = 0) -> some View {
-        Button { shelf = s; query = "" } label: {
+        Button { shelf = s; query = ""; overlaysSidebar = false } label: {
             HStack { Image(systemName: symbol).foregroundStyle(color).frame(width: 26); Text(name).lineLimit(1); Spacer() }
                 .padding(.leading, 12 + CGFloat(min(indent, 6)) * 16).frame(minHeight: 44)
                 .background(shelf == s ? Theme.accent.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: Theme.corner)).contentShape(Rectangle())
@@ -109,12 +120,12 @@ struct LibraryScreen: View {
 
     // MARK: Main
 
-    private var main: some View {
+    private func main(_ narrow: Bool) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
-                IconButton(name: "Sidebar", symbol: "sidebar.left", tint: Theme.text) { withAnimation(.easeOut(duration: 0.2)) { showsSidebar.toggle() } }
-                Spacer()
-                TextField("Search", text: $query).textFieldStyle(.roundedBorder).frame(maxWidth: 280)
+                IconButton(name: "Sidebar", symbol: "sidebar.left", tint: Theme.text) { withAnimation(.easeOut(duration: 0.2)) { if narrow { overlaysSidebar.toggle() } else { showsSidebar.toggle() } } }
+                if !narrow { Spacer() }
+                TextField("Search", text: $query).textFieldStyle(.roundedBorder).frame(maxWidth: narrow ? .infinity : 280)
                 Menu { Picker("Sort", selection: $sort) { Text("Last Edited").tag(SortOrder.edited.rawValue); Text("Created").tag(SortOrder.created.rawValue); Text("Name").tag(SortOrder.name.rawValue) } } label: {
                     Image(systemName: "arrow.up.arrow.down").frame(width: 44, height: 44)
                 }.accessibilityLabel("Sort")
@@ -123,11 +134,11 @@ struct LibraryScreen: View {
                     Button("Notebook…", systemImage: "book.closed") { sheet = .notebook }
                     Button("Import PDF…", systemImage: "doc.richtext") { importing = true }
                     Button("Folder…", systemImage: "folder.badge.plus") { ask(.folder(folder), "") }
-                } label: { Label("New", systemImage: "plus").bold().padding(.horizontal, 6).frame(minHeight: 32) } primaryAction: { Task { await app.quickNote(in: folder) } }
+                } label: { Label("New", systemImage: "plus").bold().padding(.horizontal, 6).frame(minHeight: 32).fixedSize() } primaryAction: { Task { await app.quickNote(in: folder) } }
                     .menuStyle(.button).buttonStyle(.borderedProminent)
             }
             if query.trimmingCharacters(in: .whitespaces).isEmpty { shelfView } else { SearchResults(query: query) }
-        }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }.padding(narrow ? 14 : 20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
     private var title: String {
         switch shelf {

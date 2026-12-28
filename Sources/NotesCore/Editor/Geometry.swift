@@ -28,16 +28,16 @@ public enum Geometry {
         guard p.count >= 12, let box = Rect(around: p) else { return false }
         // Up and down must be bigger and go on for longer, or a tall "m" would match.
         let upright = box.height >= 50 && box.height >= 1.15 * box.width
-        return box.width >= 18 && turns(p.map(\.x), box.width) >= 4 && length(p) > 3.5 * box.diagonal
-            || upright && turns(p.map(\.y), box.height) >= 6 && length(p) > 3.5 * box.diagonal
+        return box.width >= 18 && turns(p.map(\.x), over: max(6, box.width * 0.2)) >= 4 && length(p) > 3.5 * box.diagonal
+            || upright && turns(p.map(\.y), over: max(6, box.height * 0.2)) >= 6 && length(p) > 3.5 * box.diagonal
     }
     private static func length(_ p: [Point]) -> Double { zip(p, p.dropFirst()).reduce(0) { $0 + $1.0.distance(to: $1.1) } }
-    /// How often a hand moving over `size` turned back.
-    private static func turns(_ v: [Double], _ size: Double) -> Int {
+    /// How often the hand turned back, not counting moves smaller than `least`.
+    private static func turns(_ v: [Double], over least: Double) -> Int {
         var turns = 0, direction = 0.0, last = v[0]
         for b in v.dropFirst() {
             let dx = b - last
-            guard abs(dx) > max(6, size * 0.2) else { continue }
+            guard abs(dx) > least else { continue }
             let sign = dx < 0 ? -1.0 : 1.0
             if direction != 0, sign != direction { turns += 1 }
             direction = sign
@@ -50,7 +50,10 @@ public enum Geometry {
     public static func shape(from p: [Point], width: Double, color: RGBA) -> Shape? {
         guard let a = p.first, let z = p.last, let box = Rect(around: p), box.diagonal >= 24 else { return nil }
         let size = box.diagonal
+        // A long flat word is close to a line too, but it goes up and down all the way.
+        let long = max(a.distance(to: z), 1), across = p.map { (($0.x - a.x) * (z.y - a.y) - ($0.y - a.y) * (z.x - a.x)) / long }
         if p.allSatisfy({ distance($0, a, z) < size * 0.07 }) {
+            guard turns(across, over: size * 0.035) <= 2 else { return nil }
             return Shape(kind: .line, start: a, end: z, width: width, color: color)
         }
         guard a.distance(to: z) <= size * 0.3, box.width > 12, box.height > 12 else { return nil }
