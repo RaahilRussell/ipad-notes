@@ -138,7 +138,8 @@ struct PageView: UIViewRepresentable {
         /// The page on the canvas can be changed, even while the next one is on its way.
         private var mayChange: Bool {
             guard let v = view, let p = shown else { return false }
-            return !v.isReading && !v.session.isReadOnly && v.session.states[p]?.canEdit == true
+            // Asks the app itself: this view hears of Read Only a moment later.
+            return !v.app.isReading && !v.session.isReadOnly && v.session.states[p]?.canEdit == true
         }
         private func quietly(_ body: (PageCanvas) -> Void) {
             guard let c = canvas else { return }
@@ -169,7 +170,7 @@ struct PageView: UIViewRepresentable {
         }
         private var canEdit: Bool {
             guard let v = view else { return false }
-            return shown == v.pageID && v.page != nil && v.state?.canEdit == true && !v.session.isReadOnly && !v.isReading
+            return shown == v.pageID && v.page != nil && v.state?.canEdit == true && !v.session.isReadOnly && !v.app.isReading
         }
 
         private func clear(_ c: PageCanvas) {

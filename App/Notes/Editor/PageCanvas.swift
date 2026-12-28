@@ -171,8 +171,8 @@ extension ToolState {
                 }
             }
             let r = type.validWidthRange
-            // The brush and crayon start much wider, so their three widths are scaled up. Otherwise all three would look the same.
-            let k = max(1, r.lowerBound / (Self.defaultStyles[kind]?.widths.first ?? 1))
+            // The brush and crayon start much wider, so their widths are scaled up. Otherwise all three would look the same.
+            let usual = Self.defaultStyles[kind]?.widths ?? [1, 1], k = r.lowerBound > usual[1] ? r.lowerBound / usual[0] : 1
             return PKInkingTool(type, color: style.color.ui, width: min(max(style.width * k, r.lowerBound), r.upperBound))
         }
     }
