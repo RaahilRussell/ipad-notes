@@ -133,6 +133,52 @@ private typealias Ink = [String]
         #expect(s.editor.order == pages.map(\.id))
     }
 
+    @Test func removingAPageShowsTheOneInItsPlace() async throws {
+        let m = await model(MemoryDisk()), pages = (0..<20).map { _ in Page() }
+        let s = try #require(await m.create(title: "x", pages: pages))
+        await s.show(pages[9].id)
+        s.change { $0.trash(pages[9].id, date: Date()) }
+        #expect(s.current == pages[10].id)
+        #expect(await until { s.states[pages[10].id] == .ready })
+        // Undoing an added page must show a page that is loaded.
+        let extra = Page()
+        s.change { $0.insert([extra], at: 19) }
+        await s.show(extra.id)
+        s.undo()
+        #expect(s.current == pages[19].id)
+        #expect(await until { s.editor.page(s.current) != nil })
+    }
+
+    @Test func writingWhileATabClosesIsKept() async throws {
+        let d = MemoryDisk(), m = await model(d)
+        let s = try #require(await m.create(title: "x"))
+        s.setDrawing(["first"], on: s.current)
+        d.hold(writesTo: "history")
+        let closing = Task { await m.close(s.id) }
+        #expect(await until { d.isHolding })
+        s.setDrawing(["first", "late"], on: s.current)
+        d.letGo()
+        #expect(await closing.value)
+        #expect(try #require(await model(d).open(s.id)).drawing(s.current) == ["first", "late"])
+    }
+
+    @Test func aNamedBlankNoteIsKept() async throws {
+        let m = await model(MemoryDisk())
+        let s = try #require(await m.create(title: "Note", quick: true))
+        s.change { $0.rename("Physics") }
+        await m.goHome()
+        #expect(m.library.documents(on: .all).map(\.title) == ["Physics"])
+    }
+
+    @Test func aChangeMayReadTheSession() async throws {
+        let m = await model(MemoryDisk())
+        let s = try #require(await m.create(title: "x"))
+        s.change { $0.setBookmark(s.current, "Page \(s.pageNumber)") }
+        #expect(s.editor.bookmark(s.current) == "Page 1")
+        m.changeLibrary { $0.setFavorite(s.id, m.library.entries.count == 1) }
+        #expect(m.library.entries[s.id]?.isFavorite == true)
+    }
+
     @Test func searchTrashAndDelete() async throws {
         let d = MemoryDisk(), m = await model(d)
         var p = Page()

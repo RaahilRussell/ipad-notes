@@ -36,6 +36,7 @@ struct PageView: UIViewRepresentable {
         func attach(_ c: PageCanvas) {
             canvas = c
             c.delegate = self
+            c.flush = { [weak self] in self?.commit() }
             c.addInteraction(UIPencilInteraction(delegate: self))
             c.onZoom = { [weak self] z in
                 // Not during a SwiftUI update.
@@ -125,6 +126,12 @@ struct PageView: UIViewRepresentable {
         }
         private func turn(_ c: PageCanvas, animated: Bool) {
             guard let v = view, let page = v.page else { return }
+            if penDown {
+                // A page button was tapped mid-stroke. The stroke must not end up on the next page.
+                c.cancelStroke()
+                penDown = false
+                v.session.isDrawing = false
+            }
             let old = animated ? c.snapshotView(afterScreenUpdates: false) : nil
             let order = v.session.editor.order
             let forward = shown.flatMap { order.firstIndex(of: $0) }.map { $0 < (order.firstIndex(of: v.pageID) ?? 0) } ?? true
@@ -221,6 +228,10 @@ struct PageView: UIViewRepresentable {
             hold?.invalidate()
             canvas?.finishEditing()
             commit()
+            // Holds the session until its ink is on disk, even if its tab has gone.
+            guard let s = view?.session else { return }
+            s.isDrawing = false
+            if s.editor.hasUnsaved { Task { _ = await s.finish() } }
         }
 
         // MARK: Hold for a clean shape

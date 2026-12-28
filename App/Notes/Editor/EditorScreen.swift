@@ -106,7 +106,8 @@ struct EditorScreen: View {
         return Menu {
             Button("Rename", systemImage: "pencil") { name = session.editor.title; asksName = true }.disabled(session.isReadOnly)
             Button(marked ? "Remove Bookmark" : "Bookmark This Page", systemImage: marked ? "bookmark.slash" : "bookmark") {
-                session.change { $0.setBookmark(session.current, marked ? nil : "Page \(session.pageNumber)") }
+                let label = marked ? nil : "Page \(session.pageNumber)"
+                session.change { $0.setBookmark(session.current, label) }
             }.disabled(session.isReadOnly)
             if let page, page.background == nil {
                 Menu("Change Paper", systemImage: "doc.plaintext") {
@@ -157,7 +158,7 @@ struct EditorScreen: View {
             if showsPages { PagesPanel(session: session).transition(.move(edge: .leading)).padding(.top, app.tools.isCompact ? 72 : 0) }
         }
         .clipped()
-        .ignoresSafeArea(edges: .bottom)
+        .ignoresSafeArea(.container, edges: .bottom)      // the keyboard still makes room
     }
     private var pageCount: some View {
         HStack(spacing: 0) {

@@ -26,6 +26,9 @@ Use test notes until all of these pass.
 - [ ] Turn off Pen in the eraser's options and erase over pen and highlighter. The pen stays.
 - [ ] Draw a rough circle and hold still. It becomes a clean oval, without the rough one under it.
 - [ ] Scratch out a word. Only that word goes. Normal writing never disappears.
+- [ ] Zoom in, then choose Math. The page stays where it was.
+- [ ] Type at the bottom of a page. The keyboard does not cover it.
+- [ ] Tap Next while still writing a stroke. Nothing lands on the next page.
 - [ ] Drag a text box. It moves, and nothing is drawn.
 - [ ] Import a long PDF, write on page 3, and share it as a PDF.
 - [ ] Choose a backup folder, back up, and restore into a fresh copy of the app.

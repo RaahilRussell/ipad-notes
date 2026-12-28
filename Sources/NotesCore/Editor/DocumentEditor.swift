@@ -47,6 +47,8 @@ public struct DocumentEditor: Sendable {
     private var pages: [PageID: Page] = [:]
     private var inks: [PageID: InkID] = [:]
     private var undoList: [Change] = [], redoList: [Change] = []
+    /// Given a name or cover by hand, so it is wanted even if blank.
+    private var isNamed = false
     private var dirtyPages: Set<PageID> = [], dirtyInk: Set<PageID> = [], dirtyList = false
 
     public init(_ m: Manifest) {
@@ -174,8 +176,8 @@ public struct DocumentEditor: Sendable {
         redoList = []
         dirtyList = true
     }
-    public mutating func rename(_ title: String) { manifest.title = title; dirtyList = true }
-    public mutating func setCover(_ cover: Cover) { manifest.cover = cover; dirtyList = true }
+    public mutating func rename(_ title: String) { manifest.title = title; dirtyList = true; isNamed = true }
+    public mutating func setCover(_ cover: Cover) { manifest.cover = cover; dirtyList = true; isNamed = true }
     public mutating func addFile(_ f: FileRef) { manifest.files.append(f); dirtyList = true }
 
     private mutating func arrange(_ change: (inout Arrangement) -> Void) {
@@ -296,7 +298,7 @@ public struct DocumentEditor: Sendable {
 
     /// True for a new note nobody has written on. It can be removed when you leave.
     public var isUntouched: Bool {
-        guard arrangement.order.count == 1, arrangement.trashed.isEmpty, manifest.files.isEmpty, undoList.isEmpty, redoList.isEmpty,
+        guard !isNamed, arrangement.order.count == 1, arrangement.trashed.isEmpty, manifest.files.isEmpty, undoList.isEmpty, redoList.isEmpty,
               let p = arrangement.order.first, let page = pages[p] else { return false }
         return page.items.isEmpty && inks[p] == nil && refs[p]?.ink == nil && page.background == nil
     }

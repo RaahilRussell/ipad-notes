@@ -34,7 +34,24 @@ final class MemoryDisk: Disk, @unchecked Sendable {
         guard let d = files[path] else { throw DiskError.missing(path) }
         return d
     }
+    /// Holds the next write to a path containing this text until `letGo` is called.
+    private var holdText: String?
+    private var holding = false
+    private let gate = DispatchSemaphore(value: 0)
+    var isHolding: Bool { lock.withLock { holding } }
+    func hold(writesTo text: String) { lock.withLock { holdText = text } }
+    func letGo() { gate.signal() }
+    private func waitIfHeld(_ path: String) {
+        let stop = lock.withLock {
+            guard let t = holdText, path.contains(t) else { return false }
+            holdText = nil
+            holding = true
+            return true
+        }
+        if stop { gate.wait(); lock.withLock { holding = false } }
+    }
     func write(_ data: Data, to path: String) throws {
+        waitIfHeld(path)
         lock.lock(); defer { lock.unlock() }
         if try change() {
             files[path] = data.prefix(data.count / 2)      // a half-written file

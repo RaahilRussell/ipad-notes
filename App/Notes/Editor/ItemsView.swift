@@ -69,6 +69,7 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         move.addTarget(self, action: #selector(moved))
         move.maximumNumberOfTouches = 1
         box.addGestureRecognizer(move)
+        box.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(boxTapped)))
         addInteraction(menu)
     }
     required init?(coder: NSCoder) { nil }
@@ -95,7 +96,7 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
             v.dark = d
             v.hidesSource = i.id == editing
             v.frame = ItemDrawing.frame(i, r[i.id])
-            v.contentScaleFactor = sharpness
+            v.contentScaleFactor = sharpness(for: v.bounds.size)
             v.isAccessibilityElement = true
             v.accessibilityLabel = Self.spoken(i, r[i.id])
             insertSubview(v, at: n)
@@ -121,11 +122,13 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
     }
 
     private var sharpness: CGFloat { max(1, traitCollection.displayScale) * min(max(zoom, 1), 4) }
+    /// Big items are drawn a little softer when zoomed, or a few of them could use up the memory.
+    private func sharpness(for s: CGSize) -> CGFloat { max(1, min(sharpness, (6_000_000 / max(1, s.width * s.height)).squareRoot())) }
     /// Call when zooming ends. Redrawing during a pinch would stutter.
     func sharpen(zoom z: CGFloat) {
         zoom = z
         box.zoom = z
-        for v in views.values { v.contentScaleFactor = sharpness; v.setNeedsDisplay() }
+        for v in views.values { v.contentScaleFactor = sharpness(for: v.bounds.size); v.setNeedsDisplay() }
         editor?.contentScaleFactor = sharpness
         placeBox()
     }
@@ -152,6 +155,8 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         box.fit(zoom: max(zoom, 0.1))
         bringSubviewToFront(box)
     }
+    @objc private func boxTapped() { showMenu() }
+    var editorFrame: CGRect? { editor?.frame }
     func showMenu() {
         guard selectedItem != nil else { return }
         menu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: CGPoint(x: box.frame.midX, y: box.frame.minY)))
@@ -270,9 +275,11 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         guard let v = editor, let i = page.items.first(where: { $0.id == editing }) else { return }
         switch i {
         case .text(let t):
+            if v.text != t.text { v.text = t.text }      // after an undo
             let h = v.sizeThatFits(CGSize(width: t.frame.width, height: .greatestFiniteMagnitude)).height
             v.frame = CGRect(x: t.frame.x, y: t.frame.y, width: t.frame.width, height: max(h, 24))
         case .math(let m):
+            if v.text != m.source { v.text = m.source }
             // Just past the typed part, so the answer beside it stays in view.
             let s = ItemDrawing.measure(NSAttributedString(string: m.source.isEmpty ? " " : m.source, attributes: [.font: ItemDrawing.font(m)]))
             v.frame = CGRect(x: m.frame.x, y: m.frame.y, width: max(s.width + 12, 60), height: max(s.height, 26))

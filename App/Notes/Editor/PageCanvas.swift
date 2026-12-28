@@ -8,7 +8,15 @@ final class PageCanvas: PKCanvasView {
     let paper = PaperView(), items = ItemsView()
     var pageSize = PageSize.letter { didSet { if pageSize != oldValue { fitted = .zero; setNeedsLayout() } } }
     /// Room kept clear for the floating tool menu.
-    var topRoom: CGFloat = 64 { didSet { if topRoom != oldValue { fitted = .zero; setNeedsLayout() } } }
+    var topRoom: CGFloat = 64 {
+        didSet {
+            // Keeps the zoom and place when another tool is chosen.
+            guard topRoom != oldValue else { return }
+            let atTop = contentOffset.y <= -contentInset.top + 1
+            contentInset.top = topRoom
+            if atTop { contentOffset.y = -topRoom }
+        }
+    }
     var onZoom: ((CGFloat) -> Void)?
     private(set) var fit: CGFloat = 1
     private var fitted = CGSize.zero, placed: CGFloat = 0
@@ -22,6 +30,7 @@ final class PageCanvas: PKCanvasView {
         bouncesZoom = true
         addSubview(paper)
         addSubview(items)
+        items.layer.zPosition = 1
         // A drag on the chosen item moves it, and does not draw or scroll.
         drawingGestureRecognizer.require(toFail: items.move)
         panGestureRecognizer.require(toFail: items.move)
@@ -34,7 +43,10 @@ final class PageCanvas: PKCanvasView {
 
     /// How big the page looks: 1 means it fills the width.
     var relativeZoom: CGFloat { zoomScale / fit }
-    func finishEditing() { items.finishEditing() }
+    /// Hands over ink that has not reached the document yet.
+    var flush: (() -> Void)?
+    /// Call before leaving a page, a document or the app.
+    func finishEditing() { items.finishEditing(); flush?() }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -56,13 +68,16 @@ final class PageCanvas: PKCanvasView {
         placed = 0
         place()
         if first { contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top) }
+        // Not in every layout: scroll indicators also want to be in front, and the two would never settle.
+        bringSubviewToFront(items)
         zoomEnded()
+        // The keyboard may have covered what is being typed.
+        if let r = items.editorFrame { scrollRectToVisible(convert(r, from: items).insetBy(dx: -20, dy: -20), animated: false) }
     }
 
     private func place() {
         let z = zoomScale, page = pageSize.cg
         if subviews.first !== paper { sendSubviewToBack(paper) }
-        if subviews.last !== items { bringSubviewToFront(items) }
         guard z != placed else { return }
         placed = z
         for v in [paper, items] as [UIView] {

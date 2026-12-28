@@ -72,7 +72,10 @@ public final class NotesModel<Drawing> {
         }
     }
     public func changeLibrary(_ body: (inout Library) -> Void) {
-        body(&library)
+        // On a copy, so that `body` may also read the library.
+        var l = library
+        body(&l)
+        library = l
         saveLibrary()
     }
 
@@ -163,6 +166,8 @@ public final class NotesModel<Drawing> {
         guard let s = sessions[id] else { return true }
         if s.isQuickNote, s.editor.isUntouched {
             _ = await s.finish()
+            // Something may have been written meanwhile.
+            guard s.editor.isUntouched else { return await close(id) }
             remove(tab: id)
             await delete(id)
             return true
@@ -175,6 +180,8 @@ public final class NotesModel<Drawing> {
             let store = s.store
             try? await worker.run { try store.keepVersion() }
         }
+        // Something may have been written while the version was kept.
+        if s.editor.hasUnsaved { return await close(id) }
         remove(tab: id)
         return true
     }

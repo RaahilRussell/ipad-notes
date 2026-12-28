@@ -125,17 +125,19 @@ public final class DocumentSession<Drawing> {
     /// Every change goes through here, so every change is saved.
     public func change(_ body: (inout DocumentEditor) -> Void) {
         guard !isReadOnly else { return }
-        body(&editor)
+        let place = pageNumber - 1
+        // On a copy, so that `body` may also read the session.
+        var e = editor
+        body(&e)
+        editor = e
         for p in editor.order where states[p] == nil && editor.page(p) != nil { states[p] = .ready }
-        if !editor.order.contains(current) {
+        if !editor.order.contains(current), !editor.order.isEmpty {
             // The page shown was removed: show the one now in its place.
-            let place = min(lastPlace, editor.order.count - 1)
-            if editor.order.indices.contains(place) { current = editor.order[place] }
+            let next = editor.order[min(place, editor.order.count - 1)]
+            go(to: next)
         }
-        lastPlace = pageNumber - 1
         noteChange()
     }
-    @ObservationIgnored private var lastPlace = 0
 
     public func setDrawing(_ d: Drawing?, on p: PageID, items: ((inout Page) -> Void)? = nil) {
         guard !isReadOnly, states[p]?.canEdit == true else { return }
@@ -149,7 +151,12 @@ public final class DocumentSession<Drawing> {
     private func step(_ body: (inout DocumentEditor) -> PageID?) {
         var place: PageID?
         change { place = body(&$0) }
-        if let place, place != current { Task { await show(place) } }
+        if let place, place != current { go(to: place) }
+    }
+    /// Changes page at once, then loads it, unless the person has moved on by then.
+    private func go(to p: PageID) {
+        current = p
+        Task { if current == p { await show(p) } }
     }
 
     private func noteChange() {
