@@ -106,7 +106,10 @@ public struct SearchIndex: Hashable, Codable, Sendable {
         let words = Self.fold(query).split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty else { return [] }
         let plain = words.map { Array($0.utf8) }
-        let list = docs.filter { allowed?.contains($0.key) ?? true }.sorted { ($0.value.modified, $0.key.description) > ($1.value.modified, $1.key.description) }
+        let list = docs.filter { allowed?.contains($0.key) ?? true }.sorted { a, b in
+            // The names are only made for a tie. Making them for every pair took most of a search.
+            a.value.modified != b.value.modified ? a.value.modified > b.value.modified : a.key.description > b.key.description
+        }
         var titles: [SearchHit] = [], rest: [SearchHit] = []
         for (id, d) in list {
             if plain.allSatisfy({ Self.has(d.plainTitle, $0) }) { titles.append(SearchHit(document: id, page: nil, source: .title, snippet: d.title)) }
