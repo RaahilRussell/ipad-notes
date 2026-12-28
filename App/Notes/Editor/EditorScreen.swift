@@ -13,6 +13,7 @@ struct EditorScreen: View {
     @State private var name = ""
     @State private var asksPage = false
     @State private var number = ""
+    @State private var showsVersions = false
 
     var body: some View {
         GeometryReader { g in
@@ -20,6 +21,7 @@ struct EditorScreen: View {
         }
         .sheet(item: $shared) { ShareSheet(url: $0) }
         .sheet(isPresented: $showsSettings) { SettingsScreen() }
+        .sheet(isPresented: $showsVersions) { VersionsScreen(session: session) }
         .alert("Rename", isPresented: $asksName) {
             TextField("Name", text: $name)
             Button("Cancel", role: .cancel) {}
@@ -143,6 +145,7 @@ struct EditorScreen: View {
             Button("Move Page to Trash", systemImage: "trash", role: .destructive) { session.change { $0.trash(session.current, date: Date()) }; showCurrent() }
                 .disabled(locked || session.editor.order.count < 2)
             Divider()
+            Button("Earlier Versions", systemImage: "clock.arrow.circlepath") { app.canvas.canvas?.finishEditing(); showsVersions = true }
             Button("Settings", systemImage: "gearshape") { showsSettings = true }
         } label: { menuIcon("ellipsis", tint) }.accessibilityLabel("Options")
             .popover(isPresented: Binding { showsFind && missing.contains(.search) } set: { showsFind = $0 }) { FindPanel { showsFind = false }.frame(minWidth: 300, idealWidth: 360, minHeight: 420) }
@@ -225,6 +228,43 @@ extension Tool {
         case .shape: "square.on.circle"
         case .sticky: "note.text"
         case .laser: "rays"
+        }
+    }
+}
+
+/// Versions kept on closing or leaving a document. One opens as a copy, so nothing can be lost by looking.
+struct VersionsScreen: View {
+    @Environment(AppState.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    let session: Session
+    @State private var list: [NotesModel<PKDrawing>.Version]?
+    @State private var isOpening = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let list, list.isEmpty { Text("No earlier versions yet. One is kept when you close or leave a note you have changed.").foregroundStyle(Theme.small) }
+                if let list, !list.isEmpty {
+                    Section {
+                        ForEach(list) { v in
+                            Button { open(v) } label: { LabeledContent(v.date.formatted(date: .abbreviated, time: .shortened), value: "\(v.pages) page\(v.pages == 1 ? "" : "s")") }
+                        }
+                    } footer: { Text("Opens as a new note. This one stays as it is.") }
+                }
+                if list == nil || isOpening { ProgressView() }
+            }
+            .disabled(isOpening)
+            .navigationTitle("Earlier Versions").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .task { list = await app.model.versions(of: session.id) }
+        }
+    }
+    private func open(_ v: NotesModel<PKDrawing>.Version) {
+        isOpening = true
+        Task {
+            _ = await session.save()
+            _ = await app.model.openCopy(of: session.id, version: v.id)
+            dismiss()
         }
     }
 }

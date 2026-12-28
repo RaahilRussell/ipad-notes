@@ -107,6 +107,47 @@ private typealias Ink = [String]
         #expect(more.library.entries.count == 7)
     }
 
+    /// Decided on 28 December 2026: an older version opens as a copy, and the document itself does not change.
+    @Test func anOlderVersionOpensAsACopy() async throws {
+        let d = MemoryDisk(), m = await model(d)
+        let s = try #require(await m.create(title: "Bio")), id = s.id, p = s.current
+        s.setDrawing(["one"], on: p)
+        let f = try #require(await s.addFile(Data("picture".utf8), type: "png", name: "pic"))
+        #expect(await m.close(id))
+        var t = try #require(await m.open(id))
+        #expect(await m.versions(of: id).isEmpty)      // the only one is the same as now
+        t.setDrawing(["two"], on: p); let q = Page(); t.change { $0.insert([q], at: 1) }
+        #expect(await m.close(id))
+        t = try #require(await m.open(id))
+        t.setDrawing(["three"], on: p); _ = await t.save()
+        let list = await m.versions(of: id)
+        #expect(list.map(\.pages) == [2, 1])
+        let before = d.files.filter { $0.key.contains("\(id)") }
+        let copy = try #require(await m.openCopy(of: id, version: list[1].id))
+        #expect(copy.id != id && copy.drawing(copy.current) == ["one"] && copy.editor.order.count == 1 && copy.editor.title.hasPrefix("Bio ("))
+        #expect(try copy.store.readFile(f) == Data("picture".utf8))
+        #expect(d.files.filter { $0.key.contains("\(id)") } == before)
+        copy.setDrawing(["changed"], on: copy.current)
+        await m.saveAll()
+        let again = await model(d)
+        #expect(again.library.entries.count == 2)
+        #expect(try #require(await again.open(id)).drawing(p) == ["three"])
+        #expect(try #require(await again.open(copy.id)).drawing(copy.current) == ["changed"])
+        // A damaged page is said, and nothing half made is left.
+        for k in d.files.keys where k.contains("\(id)/pages/\(p)/") && k.hasSuffix(".ink") { d.files[k] = Data([1]) }
+        let n = again.library.entries.count
+        #expect(await again.openCopy(of: id, version: list[1].id) == nil && again.notice != nil)
+        let folders = try d.list("Documents")
+        #expect(again.library.entries.count == n && folders.count == n)
+    }
+    /// Versions are also kept on leaving, but not every time.
+    @Test func leavingKeepsAVersionAtMostOnceAnHour() async throws {
+        let d = MemoryDisk(), m = await model(d)
+        let s = try #require(await m.create(title: "x"))
+        for i in 0..<5 { s.setDrawing(["\(i)"], on: s.current); await m.saveAll() }
+        #expect(try s.store.versions().count == 1)
+    }
+
     @Test func badInkLocksThePage() async throws {
         let d = MemoryDisk(), m = await model(d)
         let s = try #require(await m.create(title: "x")), p = s.current

@@ -233,7 +233,13 @@ public final class NotesModel<Drawing> {
     public func goHome() async {
         guard let s = session else { return }
         current = nil
-        if s.isQuickNote, s.editor.isUntouched { await close(s.id) } else { await s.save() }
+        if s.isQuickNote, s.editor.isUntouched { await close(s.id) } else { if await s.save() { await keepVersions([s]) } }
+    }
+    /// A tab can stay open for days, so versions are also kept on leaving, at most one an hour.
+    private func keepVersions(_ list: [Session]) async {
+        let stores = list.filter { !$0.isReadOnly && $0.saveState == .saved && !($0.isQuickNote && $0.editor.isUntouched) }.map(\.store)
+        guard !stores.isEmpty else { return }
+        try? await worker.run { for s in stores { try? s.keepVersion(apart: 3600) } }
     }
     /// Keeps the tab if its changes cannot be saved.
     @discardableResult public func close(_ id: DocumentID) async -> Bool {
@@ -274,6 +280,7 @@ public final class NotesModel<Drawing> {
     public func saveAll() async {
         for s in sessions.values { _ = await s.finish() }
         await writeLibrary()
+        await keepVersions(Array(sessions.values))
     }
 
     public func rename(_ id: DocumentID, _ title: String) async { await edit(id) { $0.rename(title) } }
@@ -296,6 +303,58 @@ public final class NotesModel<Drawing> {
             changeLibrary { $0.update(m) }
             queueIndex(id)
         } catch { notice = "That change could not be saved. \(error)" }
+    }
+
+    // MARK: Older versions
+
+    public struct Version: Hashable, Sendable, Identifiable { public var id: Int, date: Date, pages: Int }
+    /// Newest first, without the one that is the same as now.
+    public func versions(of id: DocumentID) async -> [Version] {
+        let store = DocumentStore(disk: disk, id: id), now = sessions[id]?.editor.currentManifest.revision
+        return (try? await worker.run {
+            try store.versions().reversed().compactMap { n in
+                guard n != now, let m = try? store.version(n) else { return nil }
+                return Version(id: n, date: m.modified, pages: m.pages.count)
+            }
+        }) ?? []
+    }
+    /// Opens an older version as a new document. The one it came from is not touched.
+    @discardableResult public func openCopy(of id: DocumentID, version n: Int) async -> Session? {
+        guard isReady else { return nil }
+        let from = DocumentStore(disk: disk, id: id), disk = disk
+        do {
+            let (m, older, lost) = try await worker.run { () -> (Manifest, Int, Int) in
+                guard var m = try from.version(n) else { throw StoreError.notFound }
+                let date = m.modified.formatted(date: .abbreviated, time: .shortened)
+                m.id = DocumentID()
+                m.revision = 0
+                m.title += " (\(date))"
+                m.created = Date()
+                m.trashed = []
+                let to = DocumentStore(disk: disk, id: m.id)
+                do {
+                    var changed: [PageID: PageContent] = [:], older = 0, lost = 0
+                    for r in m.pages {
+                        switch from.load(r) {
+                        case .ready(let c): changed[r.id] = c
+                        case .older(let c): changed[r.id] = c; older += 1
+                        case .damaged: lost += 1
+                        case .unreadable(let why): throw StoreError.unreadable(why)
+                        }
+                    }
+                    m.pages.removeAll { changed[$0.id] == nil }
+                    guard !m.pages.isEmpty else { throw StoreError.unreadable("None of its pages could be read") }
+                    for f in m.files { try disk.writeChecked(try from.readFile(f), to: to.filePath(f)) }
+                    return (try to.save(m, changed: changed, inkChanged: Set(changed.keys), now: Date()), older, lost)
+                } catch { try? disk.remove(to.folder); throw error }
+            }
+            let folder = library.entries[id]?.folder
+            changeLibrary { $0.update(m); $0.move(m.id, to: folder) }
+            queueIndex(m.id)
+            let s = await open(m.id)
+            if older + lost > 0 { notice = "\(older + lost) page\(older + lost == 1 ? "" : "s") of that version \(older + lost == 1 ? "was" : "were") damaged. \(lost > 0 ? "\(lost) could not be read and \(lost == 1 ? "is" : "are") left out." : "An even older copy is shown for those.")" }
+            return s
+        } catch { notice = "That version could not be opened. Nothing was changed. \(error)"; return nil }
     }
 
     public func trash(_ id: DocumentID) async {

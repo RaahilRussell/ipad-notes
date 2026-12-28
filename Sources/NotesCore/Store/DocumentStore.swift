@@ -228,10 +228,12 @@ public struct DocumentStore: Sendable {
         return nil
     }
     /// Keeps the saved document as a version you can go back to. The oldest go once there are more than `limit`.
-    public func keepVersion(limit: Int = 30) throws {
+    /// With `apart`, only if the last one is at least that many seconds older.
+    public func keepVersion(limit: Int = 30, apart: TimeInterval = 0) throws {
         guard case .good(let m) = try look(main) else { return }
         var all = try versions()
         guard all.last != m.revision else { return }
+        if apart > 0, let n = all.last, let last = try version(n), abs(m.modified.timeIntervalSince(last.modified)) < apart { return }
         try disk.swapIn(try Coding.file(m), at: "\(history)/\(m.revision).json")
         all.append(m.revision)
         for n in all.dropLast(limit) { try removeVersion(n) }
