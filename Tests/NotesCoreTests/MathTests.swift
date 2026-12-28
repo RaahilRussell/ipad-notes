@@ -28,10 +28,12 @@ private func at(_ source: String, x: Double = 2) throws -> Double {
     func arithmetic(line: String, expected: String) { #expect(last(line) == expected) }
 
     @Test func functionsReadTheWayTheyAreWritten() throws {
-        for (source, expected) in [
+        // Its type is written out, or the Linux compiler gives up.
+        let cases: [(String, Double)] = [
             ("sin(x)^2", pow(sin(2), 2)), ("sin²x", pow(sin(2), 2)), ("sin 2x", sin(4)), ("sin -x", sin(-2)),
             ("√(x)^2", 2), ("√2x", 2 * 2.0.squareRoot()), ("sin x cos x", sin(2) * cos(2)), ("ln(x)^2", pow(log(2), 2)),
-        ] { #expect(abs(try at(source) - expected) < 1e-12, "\(source)") }
+        ]
+        for (source, expected) in cases { #expect(abs(try at(source) - expected) < 1e-12, "\(source)") }
         #expect(last("log2(8)=").hasPrefix("error"))
         #expect(last("sin⁻¹(1)=").hasPrefix("error"))
     }
