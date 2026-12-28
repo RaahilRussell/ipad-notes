@@ -1,5 +1,16 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+# Notes
 
-# notes
+A private iPad notes app: Goodnotes' layout, typed math that solves itself, and saving that is hard to break.
 
-Created in [T3 Code](https://t3.codes).
+**On the Mac, start with [MAC.md](MAC.md).**
+
+| Folder | What it is |
+|---|---|
+| `App/` | The iPad app: screens, PencilKit and PDF |
+| `Sources/NotesCore/` | All the rules: saving, undo, math, search, backup. Runs on Windows too |
+| `Tests/` | Tests for the core |
+| `mini/` | The browser model used to try the design. Open `index.html` |
+| `design/` | Design document (`index.html`) and `code-spec.md` |
+| `audit/` | The research on Goodnotes, Notability and OpenLeaf, and the full product spec |
+
+**Run the tests:** `swift test` on a Mac, or `powershell -File tools/test-windows.ps1` on Windows.

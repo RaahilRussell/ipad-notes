@@ -1,0 +1,176 @@
+import Foundation
+import Testing
+@testable import NotesCore
+
+/// Stands in for Apple's ink: a list of strokes as text.
+private typealias Ink = [String]
+@MainActor private func model(_ d: MemoryDisk) async -> NotesModel<Ink> {
+    let codec = InkCodec<Ink>(decode: { $0.first == 0 ? nil : String(decoding: $0, as: UTF8.self).components(separatedBy: "|") },
+                              encode: { Data($0.joined(separator: "|").utf8) })
+    let m = NotesModel(disk: d, codec: codec, pdfText: { _, page in "pdf words \(page)" })
+    m.indexDelay = 0.01
+    await m.start()
+    return m
+}
+@MainActor private func until(_ what: () -> Bool) async -> Bool {
+    for _ in 0..<400 { if what() { return true }; try? await Task.sleep(for: .milliseconds(10)) }
+    return false
+}
+
+@MainActor @Suite struct ModelTests {
+    @Test func writeLeaveAndReopen() async throws {
+        let d = MemoryDisk(), m = await model(d)
+        let s = try #require(await m.create(title: "Bio")), p = s.current
+        s.setDrawing(["one"], on: p)
+        s.setDrawing(["one", "two"], on: p)
+        #expect(s.saveState == .waiting)
+        // It saves by itself.
+        #expect(await until { s.saveState == .saved })
+        let again = await model(d)
+        #expect(again.library.documents(on: .all).map(\.title) == ["Bio"])
+        let t = try #require(await again.open(s.id))
+        #expect(t.drawing(p) == ["one", "two"] && t.states[p] == .ready)
+    }
+
+    @Test func leavingAtOnceStillSaves() async throws {
+        let d = MemoryDisk(), m = await model(d)
+        let s = try #require(await m.create(title: "x"))
+        s.setDrawing(["last stroke"], on: s.current)
+        await m.saveAll()
+        let t = try #require(await model(d).open(s.id))
+        #expect(t.drawing(s.current) == ["last stroke"])
+    }
+
+    @Test func changesDuringASaveAreSavedToo() async throws {
+        let d = MemoryDisk(), m = await model(d)
+        let s = try #require(await m.create(title: "x"))
+        for i in 0..<30 {
+            s.setDrawing(["\(i)"], on: s.current)
+            async let a = s.save()
+            async let b = s.save()
+            s.change { $0.rename("\(i)") }
+            _ = await (a, b)
+        }
+        #expect(await s.finish())
+        let t = try #require(await model(d).open(s.id))
+        #expect(t.drawing(s.current) == ["29"] && t.editor.title == "29")
+    }
+
+    @Test func aFullDiskKeepsTheTabOpenAndTriesAgain() async throws {
+        let d = MemoryDisk(), m = await model(d)
+        let s = try #require(await m.create(title: "x"))
+        d.failWrites = true
+        s.setDrawing(["precious"], on: s.current)
+        let closed = await m.close(s.id)
+        #expect(!closed && m.tabs == [s.id] && m.notice != nil)
+        guard case .failed = s.saveState else { Issue.record("should show the failure"); return }
+        d.failWrites = false
+        #expect(await until { s.saveState == .saved })
+        #expect(await m.close(s.id) && m.tabs.isEmpty)
+        let t = try #require(await m.open(s.id))
+        #expect(t.drawing(s.current) == ["precious"])
+    }
+
+    @Test func unusedQuickNotesGoAwayAndUsedOnesStay() async throws {
+        let d = MemoryDisk(), m = await model(d)
+        _ = await m.create(title: "a", quick: true)
+        await m.goHome()
+        #expect(m.library.entries.isEmpty && m.tabs.isEmpty)
+        #expect(try LibraryStore(disk: d).open().library.entries.isEmpty)
+        let s = try #require(await m.create(title: "b", quick: true))
+        s.setDrawing(["x"], on: s.current)
+        await m.goHome()
+        #expect(m.library.entries.count == 1 && m.tabs == [s.id] && m.current == nil)
+    }
+
+    @Test func badInkLocksThePage() async throws {
+        let d = MemoryDisk(), m = await model(d)
+        let s = try #require(await m.create(title: "x")), p = s.current
+        s.setDrawing(["a"], on: p)
+        #expect(await m.close(s.id))
+        let ink = d.files.keys.first { $0.hasSuffix(".ink") }!, good = d.files[ink]!
+        d.files[ink] = Sealed.close(Data([0]))     // whole, but not ink
+        var t = try #require(await m.open(s.id))
+        #expect(t.states[p] == .damaged)
+        t.setDrawing(["over it"], on: p)
+        #expect(!t.editor.hasUnsaved)
+        #expect(await m.close(s.id))
+        d.files[ink] = good
+        d.unreadable = [ink]
+        t = try #require(await m.open(s.id))
+        guard case .unreadable = t.states[p] else { Issue.record("should offer to try again"); return }
+        d.unreadable = []
+        await t.retry(p)
+        #expect(t.drawing(p) == ["a"])
+    }
+
+    @Test func undoAcrossManyPagesAndUnloading() async throws {
+        let m = await model(MemoryDisk()), pages = (0..<12).map { _ in Page() }
+        let s = try #require(await m.create(title: "long", pages: pages))
+        for (i, p) in pages.enumerated() { await s.show(p.id); s.setDrawing(["\(i)"], on: p.id) }
+        #expect(await s.finish())
+        await s.show(pages[0].id)
+        for _ in 0..<6 { s.undo() }
+        #expect(await until { s.current == pages[6].id })
+        #expect(await s.finish())
+        #expect(await m.close(s.id))
+        let t = try #require(await m.open(s.id))
+        for (i, p) in pages.enumerated() {
+            await t.show(p.id)
+            #expect(t.drawing(p.id) == (i < 6 ? ["\(i)"] : nil))
+        }
+        #expect(t.states.count <= 3)
+    }
+
+    @Test func removingTheShownPageShowsAnother() async throws {
+        let m = await model(MemoryDisk()), pages = (0..<3).map { _ in Page() }
+        let s = try #require(await m.create(title: "x", pages: pages))
+        await s.show(pages[1].id)
+        s.change { $0.move(pages[1].id, to: 1) }
+        s.change { $0.trash(pages[1].id, date: Date()) }
+        #expect(s.editor.order.contains(s.current))
+        s.undo()
+        #expect(s.editor.order == pages.map(\.id))
+    }
+
+    @Test func searchTrashAndDelete() async throws {
+        let d = MemoryDisk(), m = await model(d)
+        var p = Page()
+        p.items = [.text(TextBox(frame: Rect(x: 0, y: 0, width: 1, height: 1), text: "Photosynthesis"))]
+        let f = FileRef(type: "pdf", name: "book")
+        var q = Page()
+        q.background = PDFBackground(file: f.id, page: 4)
+        let s = try #require(await m.create(title: "Plants", pages: [p, q], files: [(f, Data("%PDF".utf8))]))
+        #expect(await until { m.search("photo").count == 1 })
+        #expect(m.search("words 4").first?.page == q.id)
+        await m.rename(s.id, "Green things")
+        #expect(await until { m.search("green").count == 1 })
+        await m.trash(s.id)
+        #expect(m.search("photo").isEmpty && m.tabs.isEmpty)
+        await m.deleteForever(s.id)
+        #expect(!d.files.keys.contains { $0.hasPrefix("Documents") })
+    }
+
+    @Test func backUpAndRestoreIntoANewApp() async throws {
+        let m = await model(MemoryDisk()), box = MemoryDisk()
+        let s = try #require(await m.create(title: "Keep me"))
+        s.setDrawing(["ink"], on: s.current)
+        await m.backUp(to: box)
+        #expect(m.backupState == .idle && m.lastBackup != nil)
+        let fresh = await model(MemoryDisk())
+        let list = await fresh.readBackups(in: box)
+        await fresh.restore(try #require(list.last), from: box)
+        #expect(fresh.library.documents(on: .all).map(\.title) == ["Keep me"])
+        #expect(try #require(await fresh.open(s.id)).drawing(s.current) == ["ink"])
+    }
+
+    @Test func anUnreadableLibraryIsNotShownAsEmpty() async throws {
+        let d = MemoryDisk(), m = await model(d)
+        _ = await m.create(title: "x")
+        await m.saveAll()
+        d.unreadable = ["Documents"]
+        let n = await model(d)
+        #expect(!n.isReady && n.notice != nil)
+        #expect(await n.create(title: "y") == nil)
+    }
+}

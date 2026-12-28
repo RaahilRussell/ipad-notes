@@ -1,0 +1,116 @@
+import NotesCore
+import PDFKit
+import PencilKit
+import SwiftUI
+import UIKit
+
+/// Everything needed to draw a page away from the screen.
+struct PagePicture: @unchecked Sendable {
+    var page: Page, drawing: PKDrawing?, pdf: PDFPage?, dark = false
+
+    func draw(in ctx: CGContext, inkScale: CGFloat) {
+        let area = CGRect(origin: .zero, size: page.size.cg)
+        PaperDrawing.draw(page.paper, size: page.size, dark: dark, isPDF: page.background != nil, in: ctx)
+        if let pdf { PDFRender.draw(pdf, in: area, ctx) }
+        if let drawing {
+            UITraitCollection(userInterfaceStyle: dark ? .dark : .light).performAsCurrent {
+                let image = drawing.image(from: area, scale: inkScale)
+                UIGraphicsPushContext(ctx)
+                image.draw(in: area)
+                UIGraphicsPopContext()
+            }
+        }
+        let results = page.solved(degrees: degrees)
+        for i in page.items { ItemDrawing.draw(i, results[i.id], dark: dark, in: ctx) }
+    }
+    var degrees = false
+
+    func image(width: CGFloat) -> UIImage {
+        let s = page.size.cg, k = width / s.width, f = UIGraphicsImageRendererFormat()
+        f.scale = 2
+        return UIGraphicsImageRenderer(size: CGSize(width: width, height: s.height * k), format: f).image { c in
+            c.cgContext.scaleBy(x: k, y: k)
+            draw(in: c.cgContext, inkScale: max(1, k * 2))
+        }
+    }
+}
+
+extension AppState {
+    /// A page from memory, or from disk if it is not loaded. Nil if it cannot be read.
+    func picture(_ p: PageID, in s: Session, dark: Bool = false) async -> PagePicture? {
+        if let page = s.editor.page(p) {
+            return PagePicture(page: page, drawing: s.drawing(p), pdf: pdfs.page(page.background, in: s), dark: page.isDark(app: dark), degrees: tools.degrees)
+        }
+        guard let ref = s.editor.ref(p) else { return nil }
+        let store = s.store
+        let load = await Task.detached(priority: .utility) { store.load(ref) }.value
+        switch load {
+        case .ready(let c), .older(let c):
+            var d: PKDrawing?
+            if let data = c.ink {
+                d = try? PKDrawing(data: data)
+                if d == nil { return nil }
+            }
+            return PagePicture(page: c.page, drawing: d, pdf: pdfs.page(c.page.background, in: s), dark: c.page.isDark(app: dark), degrees: tools.degrees)
+        case .damaged, .unreadable: return nil
+        }
+    }
+
+    /// Makes a PDF of some pages. Says so if any page could not be included.
+    func makePDF(_ s: Session, pages: [PageID]) async -> URL? {
+        canvas.canvas?.finishEditing()
+        var list: [PagePicture] = []
+        for p in pages { if let x = await picture(p, in: s) { list.append(x) } }
+        let missing = pages.count - list.count
+        if missing > 0 { model.notice = "\(missing) page\(missing == 1 ? "" : "s") could not be read and \(missing == 1 ? "is" : "are") not in this PDF." }
+        guard !list.isEmpty else { return nil }
+        let name = s.editor.title.components(separatedBy: CharacterSet(charactersIn: "/\\:?%*|\"<>")).joined(separator: " ")
+        let all = list
+        return await Task.detached { () -> URL? in
+            let k = 72.0 / 96
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            let url = folder.appendingPathComponent((name.isEmpty ? "Notes" : name) + ".pdf")
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).writePDF(to: url) { c in
+                    for x in all {
+                        autoreleasepool {
+                            c.beginPage(withBounds: CGRect(x: 0, y: 0, width: x.page.size.width * k, height: x.page.size.height * k), pageInfo: [:])
+                            c.cgContext.scaleBy(x: k, y: k)
+                            x.draw(in: c.cgContext, inkScale: 3)
+                        }
+                    }
+                }
+                return url
+            } catch { return nil }
+        }.value
+    }
+}
+
+/// Small page pictures for the Pages panel, kept in memory.
+@MainActor final class Thumbnails {
+    private let cache = NSCache<NSString, UIImage>()
+    init() { cache.totalCostLimit = 50_000_000 }
+
+    /// Changes whenever the page looks different.
+    static func key(_ p: PageID, _ s: Session, dark: Bool) -> String {
+        let r = s.editor.ref(p)
+        if let page = s.editor.page(p) { return "\(p) \(s.editor.ink(p).map(\.description) ?? "-") \(page.hashValue) \(dark)" }
+        return "\(p) \(r?.revision ?? 0) \(r?.ink ?? 0) \(dark)"
+    }
+    func image(_ p: PageID, _ s: Session, dark: Bool, app: AppState) async -> UIImage? {
+        let key = Self.key(p, s, dark: dark) as NSString
+        if let i = cache.object(forKey: key) { return i }
+        guard let x = await app.picture(p, in: s, dark: dark), !Task.isCancelled else { return nil }
+        let i = await Task.detached(priority: .utility) { x.image(width: 130) }.value
+        cache.setObject(i, forKey: key, cost: Int(i.size.width * i.size.height * 16))
+        return i
+    }
+}
+
+struct ShareSheet: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: [url], applicationActivities: nil) }
+    func updateUIViewController(_ v: UIActivityViewController, context: Context) {}
+}
+extension URL: @retroactive Identifiable { public var id: String { absoluteString } }

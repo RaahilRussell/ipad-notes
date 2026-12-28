@@ -1,0 +1,329 @@
+import NotesCore
+import UIKit
+
+/// Draws one item, and stays sharp when zoomed.
+private final class ItemView: UIView {
+    var item: Item, result: LineResult?, dark: Bool, hidesSource = false
+    init(_ i: Item) {
+        item = i
+        dark = false
+        super.init(frame: .zero)
+        isOpaque = false
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+        contentMode = .redraw
+    }
+    required init?(coder: NSCoder) { nil }
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        ctx.translateBy(x: -frame.minX, y: -frame.minY)
+        ItemDrawing.draw(item, result, dark: dark, hideSource: hidesSource, in: ctx)
+    }
+}
+
+/// The box around a chosen item. Drag it to move; drag the corner to resize.
+final class SelectionBox: UIView {
+    let handle = UIView()
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        layer.borderColor = Theme.accentUI.cgColor
+        layer.cornerRadius = 3
+        handle.backgroundColor = Theme.accentUI
+        handle.isAccessibilityElement = true
+        handle.accessibilityLabel = "Resize"
+        addSubview(handle)
+        isAccessibilityElement = false
+    }
+    required init?(coder: NSCoder) { nil }
+    /// Keeps the line and handle the same size on screen at any zoom.
+    func fit(zoom: CGFloat) {
+        layer.borderWidth = 1.5 / zoom
+        let n = 14 / zoom
+        handle.frame = CGRect(x: bounds.maxX - n / 2, y: bounds.maxY - n / 2, width: n, height: n)
+        handle.layer.cornerRadius = n / 2
+    }
+    var zoom: CGFloat = 1
+    func isOnHandle(_ p: CGPoint) -> Bool { !handle.isHidden && hypot(p.x - bounds.maxX, p.y - bounds.maxY) < 26 / zoom }
+    override func point(inside p: CGPoint, with event: UIEvent?) -> Bool { bounds.insetBy(dx: -10 / zoom, dy: -10 / zoom).contains(p) || isOnHandle(p) }
+}
+
+/// Typed text, math and shapes, above the ink. Its bounds are in page units.
+final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate {
+    /// Changes the page. The group makes a run of changes one undo step.
+    var change: ((_ group: String?, _ body: (inout Page) -> Void) -> Void)?
+    var endGroup: (() -> Void)?
+    private(set) var page = Page()
+    private(set) var selected: ItemID?
+    private var results: [ItemID: LineResult] = [:], dark = false, zoom: CGFloat = 1
+    private var views: [ItemID: ItemView] = [:]
+    let box = SelectionBox(), move = UIPanGestureRecognizer()
+    private var editor: UITextView?, editing: ItemID?
+    private var start: (item: Item, resizing: Bool)?
+    private lazy var menu = UIEditMenuInteraction(delegate: self)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        box.isHidden = true
+        addSubview(box)
+        move.addTarget(self, action: #selector(moved))
+        move.maximumNumberOfTouches = 1
+        box.addGestureRecognizer(move)
+        addInteraction(menu)
+    }
+    required init?(coder: NSCoder) { nil }
+
+    // Touches go through to the canvas unless they land on the box or the text being typed.
+    override func hitTest(_ p: CGPoint, with event: UIEvent?) -> UIView? {
+        let v = super.hitTest(p, with: event)
+        return v === self ? nil : v
+    }
+
+    func show(_ p: Page, results r: [ItemID: LineResult], dark d: Bool) {
+        if p.id != page.id { finishEditing(); select(nil) }
+        page = p
+        results = r
+        dark = d
+        let ids = Set(p.items.map(\.id))
+        for (id, v) in views where !ids.contains(id) { v.removeFromSuperview(); views[id] = nil }
+        for (n, i) in p.items.enumerated() {
+            if case .unknown = i { continue }
+            let v = views[i.id] ?? ItemView(i)
+            views[i.id] = v
+            v.item = i
+            v.result = r[i.id]
+            v.dark = d
+            v.hidesSource = i.id == editing
+            v.frame = ItemDrawing.frame(i, r[i.id])
+            v.contentScaleFactor = sharpness
+            v.isAccessibilityElement = true
+            v.accessibilityLabel = Self.spoken(i, r[i.id])
+            insertSubview(v, at: n)
+            v.setNeedsDisplay()
+        }
+        if let s = selected, !ids.contains(s) { select(nil) }
+        if let e = editing, !ids.contains(e) { closeEditor() }
+        placeBox()
+        placeEditor()
+    }
+    private static func spoken(_ i: Item, _ r: LineResult?) -> String {
+        switch i {
+        case .text(let t): return t.text
+        case .math(let m):
+            switch r {
+            case .answer(let q, _): return "\(m.source) \(q.text())"
+            case .error(let e): return "\(m.source). \(e.message)"
+            default: return m.source
+            }
+        case .shape(let s): return s.kind.rawValue
+        default: return ""
+        }
+    }
+
+    private var sharpness: CGFloat { max(1, traitCollection.displayScale) * min(max(zoom, 1), 4) }
+    /// Call when zooming ends. Redrawing during a pinch would stutter.
+    func sharpen(zoom z: CGFloat) {
+        zoom = z
+        box.zoom = z
+        for v in views.values { v.contentScaleFactor = sharpness; v.setNeedsDisplay() }
+        editor?.contentScaleFactor = sharpness
+        placeBox()
+    }
+
+    // MARK: Choosing and moving
+
+    func item(at p: CGPoint) -> Item? {
+        // The answer counts as part of its line.
+        page.items.last { i in if case .math = i { ItemDrawing.frame(i, results[i.id]).insetBy(dx: -6, dy: -6).contains(p) } else { false } }
+            ?? page.item(at: Point(p), slack: 8 / Double(max(zoom, 0.5)))
+    }
+    func select(_ id: ItemID?) {
+        selected = id
+        if id == nil { menu.dismissMenu() }
+        placeBox()
+    }
+    private var selectedItem: Item? { page.items.first { $0.id == selected } }
+    private func placeBox() {
+        guard let i = selectedItem, editing == nil else { box.isHidden = true; return }
+        box.isHidden = false
+        box.frame = ItemDrawing.frame(i, results[i.id]).insetBy(dx: -4, dy: -4)
+        if case .math = i { box.handle.isHidden = true } else { box.handle.isHidden = false }
+        box.zoom = zoom
+        box.fit(zoom: max(zoom, 0.1))
+        bringSubviewToFront(box)
+    }
+    func showMenu() {
+        guard selectedItem != nil else { return }
+        menu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: CGPoint(x: box.frame.midX, y: box.frame.minY)))
+    }
+    @objc private func moved(_ g: UIPanGestureRecognizer) {
+        switch g.state {
+        case .began:
+            guard let i = selectedItem else { return }
+            start = (i, box.isOnHandle(g.location(in: box)))
+            menu.dismissMenu()
+        case .changed:
+            guard let s = start else { return }
+            let d = g.translation(in: self), new = s.resizing ? Self.resized(s.item, d) : s.item.moved(Double(d.x), Double(d.y))
+            replace(new, group: "move \(new.id)")
+        default:
+            start = nil
+            endGroup?()
+        }
+    }
+    private static func resized(_ i: Item, _ d: CGPoint) -> Item {
+        switch i {
+        case .text(var t):
+            t.frame.width = max(40, t.frame.width + Double(d.x))
+            t.frame.height = 0       // as tall as its text
+            return .text(t)
+        case .shape(var s):
+            s.end = Point(s.end.x + Double(d.x), s.end.y + Double(d.y))
+            return .shape(s)
+        default: return i
+        }
+    }
+    private func replace(_ i: Item, group: String?) {
+        change?(group) { p in if let n = p.items.firstIndex(where: { $0.id == i.id }) { p.items[n] = i } }
+    }
+    func deleteSelected() {
+        guard let id = selected else { return }
+        select(nil)
+        change?(nil) { $0.items.removeAll { $0.id == id } }
+    }
+    private func duplicateSelected() {
+        guard let i = selectedItem else { return }
+        var copy = i.moved(20, 20)
+        switch copy {
+        case .text(var t): t.id = ItemID(); copy = .text(t)
+        case .math(var m): m.id = ItemID(); copy = .math(m)
+        case .shape(var s): s.id = ItemID(); copy = .shape(s)
+        default: return
+        }
+        change?(nil) { $0.items.append(copy) }
+        select(copy.id)
+    }
+
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor c: UIEditMenuConfiguration, suggestedActions: [UIMenuElement]) -> UIMenu? {
+        guard let i = selectedItem else { return nil }
+        var actions: [UIMenuElement] = []
+        switch i {
+        case .text, .math: actions.append(UIAction(title: "Edit") { [weak self] _ in self?.edit(i.id) })
+        default: break
+        }
+        if case .answer(let q, _)? = results[i.id] { actions.append(UIAction(title: "Copy Answer") { _ in UIPasteboard.general.string = q.text() }) }
+        actions.append(UIAction(title: "Duplicate") { [weak self] _ in self?.duplicateSelected() })
+        actions.append(UIAction(title: "Delete", attributes: .destructive) { [weak self] _ in self?.deleteSelected() })
+        return UIMenu(children: actions)
+    }
+
+    // MARK: Typing
+
+    func add(math: Bool, at p: CGPoint) {
+        finishEditing()
+        let w = Double(page.size.width), x = min(max(Double(p.x), 8), w - 60), y = min(max(Double(p.y) - 14, 0), Double(page.size.height) - 30)
+        let i: Item = math ? .math(MathLine(frame: Rect(x: x, y: y, width: 200, height: 30), source: "")) : .text(TextBox(frame: Rect(x: x, y: y, width: min(360, w - x - 8), height: 0), text: ""))
+        change?("type \(i.id)") { $0.items.append(i) }
+        edit(i.id)
+    }
+    func edit(_ id: ItemID) {
+        finishEditing()
+        guard let i = page.items.first(where: { $0.id == id }) else { return }
+        let v = UITextView()
+        v.backgroundColor = .clear
+        v.textContainerInset = .zero
+        v.textContainer.lineFragmentPadding = 0
+        v.isScrollEnabled = false
+        v.delegate = self
+        v.tintColor = Theme.accentUI
+        switch i {
+        case .text(let t):
+            v.font = ItemDrawing.font(t)
+            v.textColor = t.color.ui(dark: dark)
+            v.text = t.text
+        case .math(let m):
+            v.font = ItemDrawing.font(m)
+            v.textColor = RGBA(hex: 0x26231F).ui(dark: dark)
+            v.text = m.source
+            v.autocorrectionType = .no
+            v.autocapitalizationType = .none
+            v.spellCheckingType = .no
+            v.smartDashesType = .no
+            v.smartQuotesType = .no
+            v.inlinePredictionType = .no
+            v.mathExpressionCompletionType = .no      // our calculator answers, not Apple's
+            v.returnKeyType = .done
+        default: return
+        }
+        editing = id
+        editor = v
+        selected = id
+        v.contentScaleFactor = sharpness
+        addSubview(v)
+        placeEditor()
+        placeBox()
+        views[id]?.hidesSource = true
+        views[id]?.setNeedsDisplay()
+        v.becomeFirstResponder()
+    }
+    private func placeEditor() {
+        guard let v = editor, let i = page.items.first(where: { $0.id == editing }) else { return }
+        switch i {
+        case .text(let t):
+            let h = v.sizeThatFits(CGSize(width: t.frame.width, height: .greatestFiniteMagnitude)).height
+            v.frame = CGRect(x: t.frame.x, y: t.frame.y, width: t.frame.width, height: max(h, 24))
+        case .math(let m):
+            // Just past the typed part, so the answer beside it stays in view.
+            let s = ItemDrawing.measure(NSAttributedString(string: m.source.isEmpty ? " " : m.source, attributes: [.font: ItemDrawing.font(m)]))
+            v.frame = CGRect(x: m.frame.x, y: m.frame.y, width: max(s.width + 12, 60), height: max(s.height, 26))
+        default: break
+        }
+        bringSubviewToFront(v)
+    }
+    func textViewDidChange(_ v: UITextView) {
+        guard let id = editing, var i = page.items.first(where: { $0.id == id }) else { return }
+        switch i {
+        case .text(var t): t.text = v.text; i = .text(t)
+        case .math(var m): m.source = v.text; i = .math(m)
+        default: return
+        }
+        replace(i, group: "type \(id)")
+    }
+    func textView(_ v: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        if case .math? = page.items.first(where: { $0.id == editing }), text.contains("\n") {
+            finishEditing()
+            return false
+        }
+        return true
+    }
+    func textViewDidEndEditing(_ v: UITextView) { if v === editor { finishEditing() } }
+
+    /// Safe to call at any time.
+    func finishEditing() {
+        guard let id = editing else { return }
+        closeEditor()
+        if let i = page.items.first(where: { $0.id == id }) {
+            switch i {
+            case .text(let t) where t.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty: remove(id)
+            case .math(let m) where m.source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty: remove(id)
+            default: break
+            }
+        }
+        endGroup?()
+    }
+    private func remove(_ id: ItemID) {
+        // In the same group as adding it, so an empty box leaves no undo step.
+        change?("type \(id)") { $0.items.removeAll { $0.id == id } }
+    }
+    private func closeEditor() {
+        let v = editor, id = editing
+        editor = nil
+        editing = nil
+        selected = nil
+        v?.resignFirstResponder()
+        v?.removeFromSuperview()
+        if let id { views[id]?.hidesSource = false; views[id]?.setNeedsDisplay() }
+        placeBox()
+    }
+    var isEditing: Bool { editing != nil }
+}

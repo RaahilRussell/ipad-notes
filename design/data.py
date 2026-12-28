@@ -1,0 +1,51 @@
+"""Matrix data. Scores are 0-5 judgments from the audit files (nobody ran the apps). Ours are targets, not results."""
+# area, Goodnotes, s, Notability, s, OpenLeaf, s, our choice, from, target, phase, group
+A=[
+("Library and folders","Nested folders with color and icon",5,"6-level color tree",4,"One folder level",2,"Goodnotes folders, plus a folder tree in the sidebar and tags","GN+NB",5,"P1","find"),
+("Starting a note","Menu, then a choice",3,"One tap",5,"Two taps",4,"Tap + for a blank note; tap its arrow for Goodnotes' menu","NB+GN",5,"P1","write"),
+("Covers and paper","Many; paper can differ per page",4,"One paper per note",3,"14 matching covers, live preview",4,"OpenLeaf's live preview with Goodnotes' per-page paper","OL+GN",5,"P1","write"),
+("Editor layout","Clear, labelled, but busy",4,"Most room for the page",4,"Tidy but two fixed bars",3,"Goodnotes' bars box for box, plus a Compact mode","GN+NB",5,"P1","space"),
+("Pen settings","Sizes and colors in a floating menu",4,"Color, size and style in one row",5,"Popover on second tap",3,"Goodnotes' menu with a Style part added","GN+NB",5,"P1","write"),
+("Pens","3 pen types, pencil, line styles",4,"4 styles, pencil, calligraphy",4,"6 pen types",4,"6 types first; line styles and calligraphy later","All",4,"P1","write"),
+("Colors","12 per tool, history, eyedropper",5,"8 quick, 64 saved, eyedropper",4,"5 favorites, 8 recent",3,"Goodnotes' color window","GN",5,"P1","write"),
+("Eraser","3 modes and a tool filter",5,"Partial or whole",3,"Partial or whole, size preview",3,"Goodnotes' modes and filter, OpenLeaf's preview","GN+OL",5,"P1","write"),
+("Writing gestures","Scribble to erase, circle to lasso",5,"Draw and hold",3,"Finger undo and redo",3,"All of them, each with an off switch","All",5,"P2","write"),
+("Tape","Freehand; shows in PDFs",3,"9 patterns, hidden from exports",4,"Strips and boxes, cover all",3,"All styles; choose what exports show","All",5,"P2","study"),
+("Shapes and connectors","Connectors follow shapes",4,"Same, plus labels",4,"None",0,"Snap shapes first, connectors later","GN+NB",4,"P2","write"),
+("Editing handwriting","Reflow, spellcheck, restyle",5,"Move, group, convert",3,"Ink-only lasso",2,"Full lasso first; reflow later","GN",3,"P2","write"),
+("Math","Convert, graphs, mistake help",4,"Convert and graphs",3,"None",0,"Solves on the page, with variables and live graphs","New+GN",5,"P2 typed, P3 written","math"),
+("Typed text","Text boxes and block documents",4,"Checklists, code, quotes on the page",4,"Sticky notes only",1,"Text boxes with checklists; block documents later","GN+NB",4,"P2","write"),
+("Images and stickers","Crop, elements, lock",3,"Flip, captions, wrap",4,"Move, resize, lock",2,"Notability's image tools, Goodnotes' elements","NB+GN",4,"P2","write"),
+("PDF work","Write, highlight, copy text",3,"Adds margins, smart highlighter",4,"Write, links, contents",2,"Both, plus a list of highlights","NB+GN",5,"P1 basic, P2 rest","pdf"),
+("Managing pages","Move, export, single-page trash",5,"Filters and page search",4,"Reorder and bookmark",3,"Goodnotes' page panel with Notability's filters","GN+NB",5,"P1","find"),
+("Moving around","Swipe, tabs, page thumbnails",3,"Continuous scroll, two notes at once",4,"Typed page number",4,"Tabs, continuous scroll, typed page number","All",5,"P1","find"),
+("Search","Opens the exact page",5,"Boxes the match on the page",4,"Finds the notebook only",2,"Exact page with the match marked","GN+NB",5,"P2","find"),
+("Audio","Record and replay",4,"Tap a word to hear it; import, trim",5,"None",0,"Tap a word, replay, import","NB+GN",5,"P3","study"),
+("Study tools and AI","Flashcards, math help, AI",4,"Saved quizzes, cards, chat",5,"None",0,"Cards by hand first, on-device AI later","NB+GN",4,"P4","study"),
+("Whiteboards","Several boards, minimap",5,"Grows every way, no PDF import",3,"Fixed size",1,"Several boards that grow","GN",4,"P3","write"),
+("Sync","iCloud; other devices need Pro",3,"Apple, Android and web",4,"iPads only; keeps conflicts",2,"iCloud, keeping both sides of a conflict","GN+OL",3,"P3","safe"),
+("Backup","Skips locked notes",3,"Automatic on some plans",3,"Free to any folder, but one copy and unsafe on read errors",3,"Any folder, dated copies, checked after writing","OL",5,"P1","safe"),
+("Undoing mistakes later","Trash holds single pages",3,"Version history",4,"Deleted pages are gone",1,"Version history and page trash","NB+GN",5,"P2","safe"),
+("Locks","One notebook, not encrypted",3,"Folders only, older libraries",2,"Can be bypassed",1,"Real encryption with a recovery key","GN, fixed",5,"P3","safe"),
+("Dark mode","Paper stays light",2,"Several themes, dark page option",4,"Paper and ink both change",5,"OpenLeaf's way, with an off switch","OL",5,"P1","space"),
+("iPhone","Same app, tighter",3,"Best small layout, text-only mode",5,"None",0,"Later, following Notability","NB",3,"P6","space"),
+("Accessibility","Not stated",None,"Not stated",None,"Labels, text size, Reduce Motion",4,"OpenLeaf's base with stronger contrast","OL",5,"P1","space"),
+("Cost and privacy","Free plan is small",3,"Many features need a plan",2,"Free, no account",5,"Free, no account, stays on your devices","OL",5,"P1","own"),
+]
+GROUPS={"write":("Writing",28,"What you do most"),"safe":("Keeping notes safe",20,"A lost note cancels every feature"),"find":("Finding things",14,"Matters more every month"),"math":("Math",12,"You asked for it to be built in"),"space":("Room and clarity",10,"The page should win"),"study":("Lectures and study",8,"Recording, tape, cards"),"pdf":("PDFs",6,"Handouts and books"),"own":("Cost and control",2,"Private app, no plans")}
+# build decisions
+C=[("Writing feel",25),("Note safety",25),("Fits what you asked",20),("Less work",15),("Testable on Windows",10),("Freedom later",5)]
+D=[
+("ink","Drawing engine",[("Apple PencilKit",[5,4,4,5,1,3]),("Our own Metal engine",[3,3,5,1,1,5])],0,"Apple already tunes delay, palm rejection and Pencil feel.","PencilKit fails the first Mac test for dashed lines, layers or sharp export.",[]),
+("start","Starting code",[("Take parts of OpenLeaf",[4,4,4,4,3,3]),("Write everything new",[4,4,4,1,3,5]),("Copy the whole app and edit",[4,2,2,5,2,2])],0,"Its canvas, tape, covers and PDF code are worth reusing. Its layout and storage are not.","You decide to share the app. Its license would then require sharing the source.",["ink"]),
+("shell","How screens are built",[("SwiftUI screens, UIKit editor",[5,4,4,4,2,4]),("All SwiftUI",[3,4,4,5,2,3]),("All UIKit",[5,4,4,2,1,4])],0,"The editor needs exact control of touch and scrolling. Other screens do not.","SwiftUI's canvas tools match UIKit in a speed test.",["ink"]),
+("format","Document format",[("Folder of small files",[5,5,4,3,5,5]),("One database per document",[5,4,4,3,4,3]),("One large file",[2,2,4,4,5,3])],0,"Each save writes a new page file, then a small list that points to it. A crash leaves the last good version in place.","Thousands of small files make iCloud too slow.",[]),
+("index","Library list",[("Rebuildable index",[4,5,4,3,4,4]),("Index is the only record",[4,1,3,5,5,4]),("Apple SwiftData",[4,3,3,4,1,2])],0,"If the index breaks, it is rebuilt from the documents. OpenLeaf could overwrite its library here.","Rebuilding is slow with 2,000 documents.",["format"]),
+("bar","Editor bars",[("Full Goodnotes bar + Compact mode",[5,3,5,3,4,4]),("Full Goodnotes bar only",[4,3,5,4,4,3]),("Notability floating bar only",[5,3,2,4,4,3])],0,"You get the layout you asked for, and one tap gives the page more room.","You never use one of the two in the mini app.",[]),
+("new","The + button",[("Tap: note. Arrow: menu",[5,3,5,4,4,4]),("Goodnotes menu every time",[3,3,5,5,4,3]),("OpenLeaf sheet every time",[2,3,3,4,4,3])],0,"Fast when class starts, with full choice one tap away.","You keep opening blank notes by accident.",["bar"]),
+("math","Reading handwritten math",[("MyScript",[4,4,5,4,2,2]),("Apple text reader + our rules",[4,4,2,3,2,5]),("Train our own",[3,4,4,1,3,5])],0,"First to test, not yet chosen for good. You select ink and tap Solve, and it must read your own handwriting well.","The license does not allow long private use, or it misreads your writing.",["ink","calc"]),
+("calc","Working out answers",[("Our calculator",[4,4,5,3,5,5]),("An AI model",[3,2,3,4,2,2])],0,"Typed and handwritten math use the same calculator, so there is one source of answers. AI may only explain.","Nothing. This one is fixed.",[]),
+("sync","Sync order",[("Folder backup, then iCloud",[4,5,4,3,4,4]),("iCloud first",[4,3,4,2,1,3])],0,"Backup protects you on day one. Sync can wait until saving is proven.","You need two iPads from the start.",["format","index"]),
+("ai","AI",[("On the device, cloud optional",[4,5,4,3,1,4]),("Cloud only",[3,2,3,4,4,2])],0,"Private, and no fee per use.","Your iPad does not support Apple Intelligence.",["sync"]),
+("check","Checking the Swift code",[("Unit tests and code review here, then your Mac",[4,4,4,3,4,4]),("Only on your Mac",[4,4,2,4,1,4])],0,"Logic is tested on this PC. Screens and Pencil code are reviewed by reading, so expect some build fixes on the Mac.","Swift will not fit on this PC.",["format"]),
+]

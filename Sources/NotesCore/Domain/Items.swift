@@ -1,0 +1,124 @@
+import Foundation
+
+public struct TextBox: Hashable, Codable, Sendable {
+    public var id = ItemID(), frame: Rect, text: String, size = 18.0, color = RGBA(hex: 0x26231F), bold = false
+    public init(frame: Rect, text: String) { self.frame = frame; self.text = text }
+}
+public struct MathLine: Hashable, Codable, Sendable {
+    public var id = ItemID(), frame: Rect, source: String, size = 22.0
+    public init(frame: Rect, source: String) { self.frame = frame; self.source = source }
+}
+/// Draws one of the page's `y = …` lines.
+public struct Graph: Hashable, Codable, Sendable {
+    public var id = ItemID(), frame: Rect, line: ItemID
+    public var left = -5.0, right = 5.0, bottom = -5.0, top = 5.0
+    public init(frame: Rect, line: ItemID) { self.frame = frame; self.line = line }
+}
+public struct Picture: Hashable, Codable, Sendable {
+    public var id = ItemID(), frame: Rect, file: FileID, rotation = 0.0
+    public init(frame: Rect, file: FileID) { self.frame = frame; self.file = file }
+}
+public enum ShapeKind: String, Codable, Sendable, CaseIterable { case line, arrow, rectangle, oval, triangle }
+public struct Shape: Hashable, Codable, Sendable {
+    public var id = ItemID(), kind: ShapeKind, start: Point, end: Point, width: Double, color: RGBA, fill: RGBA?
+    public init(kind: ShapeKind, start: Point, end: Point, width: Double, color: RGBA, fill: RGBA? = nil) {
+        self.kind = kind; self.start = start; self.end = end; self.width = width; self.color = color; self.fill = fill
+    }
+    public var frame: Rect { Rect(around: [start, end])! }
+}
+public struct StickyNote: Hashable, Codable, Sendable {
+    public var id = ItemID(), frame: Rect, text: String, color = RGBA(hex: 0xFFE9A8)
+    public init(frame: Rect, text: String) { self.frame = frame; self.text = text }
+}
+public struct Tape: Hashable, Codable, Sendable {
+    public var id = ItemID(), points: [Point], width: Double, color: RGBA, isOpen = false
+    public init(points: [Point], width: Double, color: RGBA) { self.points = points; self.width = width; self.color = color }
+}
+
+/// Something on a page other than ink. Later items are in front.
+public enum Item: Hashable, Sendable, Identifiable {
+    case text(TextBox), math(MathLine), graph(Graph), image(Picture), shape(Shape), sticky(StickyNote), tape(Tape)
+    /// Made by a newer version. Kept exactly as it was, and not drawn.
+    case unknown(JSONValue)
+
+    public var id: ItemID {
+        switch self {
+        case .text(let v): v.id
+        case .math(let v): v.id
+        case .graph(let v): v.id
+        case .image(let v): v.id
+        case .shape(let v): v.id
+        case .sticky(let v): v.id
+        case .tape(let v): v.id
+        case .unknown(let v): Item.id(in: v)
+        }
+    }
+    public var frame: Rect {
+        switch self {
+        case .text(let v): v.frame
+        case .math(let v): v.frame
+        case .graph(let v): v.frame
+        case .image(let v): v.frame
+        case .shape(let v): v.frame
+        case .sticky(let v): v.frame
+        case .tape(let v): (Rect(around: v.points) ?? Rect(x: 0, y: 0, width: 0, height: 0)).grown(by: v.width / 2)
+        case .unknown: Rect(x: 0, y: 0, width: 0, height: 0)
+        }
+    }
+
+    public func moved(_ dx: Double, _ dy: Double) -> Item {
+        func shift(_ p: Point) -> Point { Point(p.x + dx, p.y + dy) }
+        switch self {
+        case .text(var v): v.frame = v.frame.moved(dx, dy); return .text(v)
+        case .math(var v): v.frame = v.frame.moved(dx, dy); return .math(v)
+        case .graph(var v): v.frame = v.frame.moved(dx, dy); return .graph(v)
+        case .image(var v): v.frame = v.frame.moved(dx, dy); return .image(v)
+        case .sticky(var v): v.frame = v.frame.moved(dx, dy); return .sticky(v)
+        case .shape(var v): v.start = shift(v.start); v.end = shift(v.end); return .shape(v)
+        case .tape(var v): v.points = v.points.map(shift); return .tape(v)
+        case .unknown: return self
+        }
+    }
+
+    private static func id(in value: JSONValue) -> ItemID {
+        if case .object(let o) = value, case .object(let body)? = o["value"], case .string(let s)? = body["id"], let id = ItemID(s) { return id }
+        return ItemID(UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)))
+    }
+}
+
+extension Item: Codable {
+    private enum Key: String, CodingKey { case type, value }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        switch try c.decode(String.self, forKey: .type) {
+        case "text": self = .text(try c.decode(TextBox.self, forKey: .value))
+        case "math": self = .math(try c.decode(MathLine.self, forKey: .value))
+        case "graph": self = .graph(try c.decode(Graph.self, forKey: .value))
+        case "image": self = .image(try c.decode(Picture.self, forKey: .value))
+        case "shape": self = .shape(try c.decode(Shape.self, forKey: .value))
+        case "sticky": self = .sticky(try c.decode(StickyNote.self, forKey: .value))
+        case "tape": self = .tape(try c.decode(Tape.self, forKey: .value))
+        default: self = .unknown(try JSONValue(from: decoder))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        if case .unknown(let raw) = self { return try raw.encode(to: encoder) }
+        var c = encoder.container(keyedBy: Key.self)
+        func put(_ type: String, _ value: some Encodable) throws {
+            try c.encode(type, forKey: .type)
+            try c.encode(value, forKey: .value)
+        }
+        switch self {
+        case .text(let v): try put("text", v)
+        case .math(let v): try put("math", v)
+        case .graph(let v): try put("graph", v)
+        case .image(let v): try put("image", v)
+        case .shape(let v): try put("shape", v)
+        case .sticky(let v): try put("sticky", v)
+        case .tape(let v): try put("tape", v)
+        case .unknown: break
+        }
+    }
+}

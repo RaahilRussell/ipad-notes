@@ -1,0 +1,10 @@
+const test = require('node:test'), A = require('node:assert'), M = require('./math.js');
+const ans = (...l) => { const r = M.solve(l).at(-1); return r.text; };
+test('order, powers and signs', () => { for (const [s, e] of [['24 × 3 =', '72'], ['2+3*4=', '14'], ['-2^2=', '−4'], ['2^3^2=', '512'], ['2^-1=', '0.5'], ['(1+2)(3+4)=', '21'], ['0.1+0.2=', '0.3'], ['1,200+5=', '1205'], ['5!=', '120'], ['20%*50=', '10'], ['√16=', '4'], ['√(9)+1=', '4'], ['8/2(2+2)=', '16'], ['3²+4²=', '25']]) A.equal(ans(s), e, s); });
+test('variables read top to bottom', () => { A.equal(ans('x = 5', 'x + 10 ='), '15'); A.equal(ans('a=2', 'b=3', 'ab='), '6'); A.equal(ans('price = 12', 'price × 3 ='), '36'); A.match(ans('x + 10 =', 'x + 10 ='), /no value/); });
+test('units', () => { const r = M.evaluate('42 m + 143 ft'); A.ok(Math.abs(r.v - 85.5864) < 1e-9); A.equal(M.show(r, 2), '85.59 m'); A.equal(ans('5 km to m ='), '5000 m'); A.equal(ans('10 m / 2 s ='), '5 m/s'); A.match(ans('3 m + 2 s ='), /units/); });
+test('errors never give an answer', () => { for (const s of ['1/0=', '2+=', '(1+2=', '√(-4)=', 'tan(pi/2)=', '3 $ 4=']) A.equal(M.solve([s])[0].kind, 'error', s); });
+test('exact fractions', () => { A.equal(M.solve(['1/3='])[0].exact, '1/3'); A.equal(M.solve(['√2='])[0].exact, null); });
+test('graphs', () => { const r = M.solve(['a = 2', 'y = ax² − 3'])[1]; A.equal(r.kind, 'function'); const z = M.zeros(r.expr, r.env, -5, 5); A.equal(z.length, 2); A.ok(Math.abs(z[1] - Math.sqrt(1.5)) < 1e-9); A.equal(M.zeros('1/x', {}, -5, 5).length, 0); });
+test('plain notes stay plain', () => { for (const s of ['cell respiration', 'buy milk', '12 March']) A.equal(M.solve([s])[0].kind === 'answer', false); A.equal(M.solve(['cell respiration'])[0].kind, 'text'); });
+test('functions with and without brackets', () => { const at = e => M.evaluate(e, { x: 2 }).v; for (const [e, v] of [['sin(x)^2', Math.sin(2) ** 2], ['sin 2x', Math.sin(4)], ['√(x)^2', 2], ['√2x', Math.SQRT2 * 2], ['sin x cos x', Math.sin(2) * Math.cos(2)]]) A.ok(Math.abs(at(e) - v) < 1e-12, e); });

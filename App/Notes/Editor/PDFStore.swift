@@ -1,0 +1,73 @@
+import NotesCore
+import PDFKit
+import UIKit
+
+/// PDF drawing. Based on OpenLeaf's PDFSupport.swift (GPL-3.0).
+enum PDFRender {
+    static func size(_ p: PDFPage) -> CGSize {
+        let b = p.bounds(for: .cropBox)
+        return p.rotation % 180 == 0 ? b.size : CGSize(width: b.height, height: b.width)
+    }
+    /// Page sizes in our units, 96 to the inch. Nil if the PDF cannot be opened.
+    static func pageSizes(_ data: Data) -> [PageSize]? {
+        guard let d = PDFDocument(data: data), !d.isLocked, d.pageCount > 0 else { return nil }
+        return (0..<d.pageCount).map { i in
+            guard let p = d.page(at: i) else { return .letter }
+            let s = size(p)
+            guard s.width > 1, s.height > 1 else { return .letter }
+            return PageSize(width: Double(s.width) * 96 / 72, height: Double(s.height) * 96 / 72)
+        }
+    }
+    static func draw(_ p: PDFPage, in r: CGRect, _ ctx: CGContext) {
+        let s = size(p)
+        guard s.width > 0, s.height > 0 else { return }
+        let k = min(r.width / s.width, r.height / s.height)
+        ctx.saveGState()
+        ctx.clip(to: r)
+        ctx.translateBy(x: r.midX - s.width * k / 2, y: r.midY + s.height * k / 2)
+        ctx.scaleBy(x: k, y: -k)
+        p.draw(with: .cropBox, to: ctx)
+        ctx.restoreGState()
+    }
+    static func image(_ p: PDFPage, pixels: CGSize) -> CGImage? {
+        let f = UIGraphicsImageRendererFormat()
+        f.scale = 1
+        f.opaque = true
+        return UIGraphicsImageRenderer(size: pixels, format: f).image { c in
+            UIColor.white.setFill()
+            c.fill(CGRect(origin: .zero, size: pixels))
+            draw(p, in: CGRect(origin: .zero, size: pixels), c.cgContext)
+        }.cgImage
+    }
+}
+
+/// Keeps PDFs of open documents ready.
+@MainActor final class PDFStore {
+    private let root: URL
+    private var open: [String: PDFDocument] = [:]
+    init(root: URL) { self.root = root }
+
+    func page(_ b: PDFBackground?, in s: Session) -> PDFPage? {
+        guard let b, let f = s.editor.files.first(where: { $0.id == b.file }) else { return nil }
+        let path = s.store.filePath(f)
+        if open[path] == nil {
+            if open.count > 3 { open.removeAll() }
+            open[path] = PDFDocument(url: root.appendingPathComponent(path))
+        }
+        return open[path]?.page(at: b.page)
+    }
+}
+
+/// Reads PDF text for search, away from the screen. Uses its own copy of the PDF.
+final class PDFTextReader: @unchecked Sendable {
+    private let root: URL, lock = NSLock()
+    private var last: (path: String, document: PDFDocument)?
+    init(root: URL) { self.root = root }
+
+    func text(path: String, page: Int) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        if last?.path != path { last = PDFDocument(url: root.appendingPathComponent(path)).map { (path, $0) } }
+        return last?.document.page(at: page)?.string
+    }
+}

@@ -1,0 +1,184 @@
+import NotesCore
+import PencilKit
+import UIKit
+
+/// The writing surface. The drawing is always in page units, and zoom scales it to the screen.
+/// Turning the iPad therefore never changes the ink. The layering follows OpenLeaf's canvas (GPL-3.0).
+final class PageCanvas: PKCanvasView {
+    let paper = PaperView(), items = ItemsView()
+    var pageSize = PageSize.letter { didSet { if pageSize != oldValue { fitted = .zero; setNeedsLayout() } } }
+    /// Room kept clear for the floating tool menu.
+    var topRoom: CGFloat = 64 { didSet { if topRoom != oldValue { fitted = .zero; setNeedsLayout() } } }
+    var onZoom: ((CGFloat) -> Void)?
+    private(set) var fit: CGFloat = 1
+    private var fitted = CGSize.zero, placed: CGFloat = 0
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        contentInsetAdjustmentBehavior = .never
+        alwaysBounceVertical = true
+        bouncesZoom = true
+        addSubview(paper)
+        addSubview(items)
+        // A drag on the chosen item moves it, and does not draw or scroll.
+        drawingGestureRecognizer.require(toFail: items.move)
+        panGestureRecognizer.require(toFail: items.move)
+    }
+    required init?(coder: NSCoder) { nil }
+
+    /// The document has one undo list for everything, so PencilKit must not keep another.
+    override var undoManager: UndoManager? { nil }
+    override var editingInteractionConfiguration: UIEditingInteractionConfiguration { .none }
+
+    /// How big the page looks: 1 means it fills the width.
+    var relativeZoom: CGFloat { zoomScale / fit }
+    func finishEditing() { items.finishEditing() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 60, bounds.height > 60 else { return }
+        if fitted != bounds.size { refit() }
+        place()
+    }
+
+    private func refit() {
+        let first = fitted == .zero, relative = first ? 1 : relativeZoom
+        fitted = bounds.size
+        let page = pageSize.cg
+        fit = min((bounds.width - 40) / page.width, 1000 / page.width)
+        let whole = min(fit, (bounds.height - topRoom - 20) / page.height)
+        minimumZoomScale = max(0.1, min(fit, whole) * 0.9)
+        maximumZoomScale = fit * 4
+        paper.fit = fit
+        zoomScale = min(max(fit * relative, minimumZoomScale), maximumZoomScale)
+        placed = 0
+        place()
+        if first { contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top) }
+        zoomEnded()
+    }
+
+    private func place() {
+        let z = zoomScale, page = pageSize.cg
+        if subviews.first !== paper { sendSubviewToBack(paper) }
+        if subviews.last !== items { bringSubviewToFront(items) }
+        guard z != placed else { return }
+        placed = z
+        for v in [paper, items] as [UIView] {
+            v.transform = .identity
+            v.bounds = CGRect(origin: .zero, size: page)
+            v.center = CGPoint(x: page.width * z / 2, y: page.height * z / 2)
+            v.transform = CGAffineTransform(scaleX: z, y: z)
+        }
+        contentSize = CGSize(width: page.width * z, height: page.height * z)
+        let side = max(20, (bounds.width - contentSize.width) / 2)
+        contentInset = UIEdgeInsets(top: topRoom, left: side, bottom: 80, right: side)
+        paper.zoom = z
+        onZoom?(relativeZoom)
+    }
+    func zoomEnded() { items.sharpen(zoom: zoomScale) }
+
+    func setRelativeZoom(_ r: CGFloat) {
+        let z = min(max(r * fit, minimumZoomScale), maximumZoomScale)
+        // Keep the middle of the screen where it is.
+        let middle = CGPoint(x: (contentOffset.x + bounds.width / 2) / zoomScale, y: (contentOffset.y + bounds.height / 2) / zoomScale)
+        zoomScale = z
+        place()
+        let x = middle.x * z - bounds.width / 2, y = middle.y * z - bounds.height / 2
+        contentOffset = CGPoint(x: min(max(x, -contentInset.left), max(-contentInset.left, contentSize.width + contentInset.right - bounds.width)),
+                                y: min(max(y, -contentInset.top), max(-contentInset.top, contentSize.height + contentInset.bottom - bounds.height)))
+        zoomEnded()
+    }
+    func showTop() { contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top) }
+
+    /// Page units for a touch in this view.
+    func pagePoint(_ g: UIGestureRecognizer) -> CGPoint {
+        let p = g.location(in: self)
+        return CGPoint(x: p.x / zoomScale, y: p.y / zoomScale)
+    }
+    /// Ends the stroke being drawn without keeping it.
+    func cancelStroke() {
+        drawingGestureRecognizer.isEnabled = false
+        drawingGestureRecognizer.isEnabled = true
+    }
+}
+
+/// Lets the zoom buttons and the app reach the canvas on screen.
+@MainActor @Observable final class CanvasLink {
+    @ObservationIgnored weak var canvas: PageCanvas?
+    var zoom: CGFloat = 1
+    func step(_ by: CGFloat) { canvas?.setRelativeZoom((zoom * 100 + by * 100).rounded() / 100) }
+    func fit() { canvas?.setRelativeZoom(1); canvas?.showTop() }
+}
+
+// MARK: - Ink helpers
+
+extension ToolState {
+    var pencilKitTool: PKTool {
+        switch tool {
+        case .eraser:
+            if eraser == .stroke { return PKEraserTool(.vector) }
+            let r = PKEraserTool.EraserType.fixedWidthBitmap.validWidthRange
+            return PKEraserTool(.fixedWidthBitmap, width: min(max(eraserWidth, r.lowerBound), r.upperBound))
+        case .lasso: return PKLassoTool()
+        default:
+            let type: PKInkingTool.InkType = switch kind {
+            case .pencil: .pencil
+            case .highlighter: .marker
+            case .pen:
+                switch penType {
+                case .ball: .pen
+                case .fountain: .fountainPen
+                case .brush: .watercolor
+                case .crayon: .crayon
+                case .monoline: .monoline
+                }
+            }
+            let r = type.validWidthRange
+            return PKInkingTool(type, color: style.color.ui, width: min(max(style.width, r.lowerBound), r.upperBound))
+        }
+    }
+    var draws: Bool { tool == .writing || tool == .eraser || tool == .lasso }
+}
+
+extension PKStroke {
+    var kind: WritingKind {
+        switch ink.inkType {
+        case .pencil: .pencil
+        case .marker: .highlighter
+        default: .pen
+        }
+    }
+    /// Points along the stroke, in page units.
+    func points(every step: CGFloat) -> [Point] {
+        path.interpolatedPoints(by: .distance(step)).map { Point($0.location.applying(transform)) }
+    }
+}
+
+enum InkRules {
+    /// If the last stroke scratches out others, returns the drawing without them. Otherwise nil.
+    static func scribble(_ d: PKDrawing) -> PKDrawing? {
+        guard let last = d.strokes.last else { return nil }
+        let p = last.points(every: 6)
+        guard Geometry.isScribble(p), let area = Rect(around: p)?.grown(by: 4) else { return nil }
+        let kept = d.strokes.dropLast().filter { s in
+            guard s.renderBounds.intersects(area.cg) else { return true }
+            let q = s.points(every: 4)
+            // Most of a stroke must be under the scribble before it goes.
+            return Double(q.filter(area.contains).count) < 0.6 * Double(max(q.count, 1))
+        }
+        // It covered nothing, so it was only drawing.
+        return kept.count < d.strokes.count - 1 ? PKDrawing(strokes: kept) : nil
+    }
+
+    /// Puts back strokes the eraser was not allowed to touch.
+    static func protect(_ before: PKDrawing, _ after: PKDrawing, erases: Set<WritingKind>) -> PKDrawing? {
+        let kept = before.strokes.filter { !erases.contains($0.kind) }
+        guard !kept.isEmpty else { return nil }
+        // Pieces of an erased stroke keep its date, so sorting by date restores the order.
+        let all = (kept + after.strokes.filter { erases.contains($0.kind) }).enumerated()
+            .sorted { ($0.element.path.creationDate, $0.offset) < ($1.element.path.creationDate, $1.offset) }
+        return PKDrawing(strokes: all.map(\.element))
+    }
+}
