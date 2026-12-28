@@ -14,6 +14,8 @@ struct EditorScreen: View {
     @State private var asksPage = false
     @State private var number = ""
     @State private var showsVersions = false
+    @State private var picksPDF = false
+    @State private var pdfAfter: PageID?
 
     var body: some View {
         GeometryReader { g in
@@ -37,6 +39,13 @@ struct EditorScreen: View {
                 Task { await session.show(p) }
             }
         }
+        .fileImporter(isPresented: $picksPDF, allowedContentTypes: [.pdf]) { r in
+            if case .success(let u) = r { Task { await app.addPDF(u, to: session, after: pdfAfter) } }
+        }
+        .alert("Open this link?", isPresented: Binding { app.askedLink != nil } set: { if !$0 { app.askedLink = nil } }, presenting: app.askedLink) { u in
+            Button("Cancel", role: .cancel) {}
+            Button("Open") { UIApplication.shared.open(u) }
+        } message: { Text($0.absoluteString) }
         .background { shortcuts }
         .task { await session.show(session.current) }
     }
@@ -111,6 +120,9 @@ struct EditorScreen: View {
                 Button("Before This Page") { addPage(at: session.pageNumber - 1) }
                 Button("After This Page") { addPage(at: session.pageNumber) }
                 Button("At the End") { addPage(at: session.editor.order.count) }
+                Divider()
+                Button("PDF After This Page…") { pickPDF(after: session.current) }.disabled(session.isAddingPDF)
+                Button("PDF at the End…") { pickPDF(after: nil) }.disabled(session.isAddingPDF)
     }
     @ViewBuilder private var shareButtons: some View {
                 Button("This Page as PDF") { share([session.current]) }
@@ -181,11 +193,21 @@ struct EditorScreen: View {
         }
         .overlay(alignment: .bottomLeading) { ZoomControl().padding(16) }
         .overlay(alignment: .bottomTrailing) { pageCount.padding(16) }
+        .overlay(alignment: .bottom) { wayBack.padding(.bottom, 72) }
         .overlay(alignment: .leading) {
             if showsPages { PagesPanel(session: session).transition(.move(edge: .leading)).padding(.top, app.tools.isCompact ? 72 : 0) }
         }
         .clipped()
         .ignoresSafeArea(.container, edges: .bottom)      // the keyboard still makes room
+    }
+    @ViewBuilder private var wayBack: some View {
+        if session.isAddingPDF {
+            HStack(spacing: 10) { ProgressView(); Text("Adding PDF") }.font(.callout).foregroundStyle(Theme.text).padding(.horizontal, 16).frame(height: 44).card()
+        } else if let b = app.wayBack, b.document == session.id, b.page != session.current, let i = session.editor.order.firstIndex(of: b.page) {
+            Button { app.goBack(in: session) } label: {
+                Label("Back to page \(i + 1)", systemImage: "arrow.uturn.backward").font(.callout).foregroundStyle(Theme.text).padding(.horizontal, 16).frame(height: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).card()
+        }
     }
     private var pageCount: some View {
         HStack(spacing: 0) {
@@ -205,6 +227,11 @@ struct EditorScreen: View {
     private func showCurrent() { Task { await session.show(session.current) } }
     private func addPage(at i: Int) {
         app.addPage(to: session, at: i)
+    }
+    private func pickPDF(after p: PageID?) {
+        app.canvas.canvas?.finishEditing()
+        pdfAfter = p
+        picksPDF = true
     }
     private func share(_ pages: [PageID]) {
         Task {
@@ -458,12 +485,15 @@ struct PagesPanel: View {
     let session: Session
     @State private var tab = 0
     @State private var toDelete: PageID?
+    @State private var contents: [PDFContents.Entry] = []
 
     var body: some View {
         VStack(spacing: 12) {
-            Picker("Show", selection: $tab) { Text("Pages").tag(0); Text("Bookmarks").tag(1); Text("Trash").tag(2) }.pickerStyle(.segmented)
+            Picker("Show", selection: $tab) { Text("Pages").tag(0); if !contents.isEmpty { Text("Contents").tag(3) }; Text("Bookmarks").tag(1); Text("Trash").tag(2) }.pickerStyle(.segmented)
             let list = tab == 0 ? session.editor.order : tab == 1 ? session.editor.order.filter { session.editor.bookmark($0) != nil } : session.editor.trashed
-            if list.isEmpty {
+            if tab == 3 {
+                contentsList
+            } else if list.isEmpty {
                 Text(tab == 1 ? "No bookmarks yet." : "No pages in the trash.").font(.callout).foregroundStyle(Theme.small).frame(maxHeight: .infinity)
             } else {
                 ScrollViewReader { r in
@@ -473,10 +503,39 @@ struct PagesPanel: View {
                 }
             }
         }
-        .padding(14).frame(width: 300).background(Theme.panel).foregroundStyle(Theme.text)
+        .padding(14).frame(width: contents.isEmpty ? 300 : 340).background(Theme.panel).foregroundStyle(Theme.text)
+        // Again when pages come or go, because a PDF can be added, undone or put back.
+        .task(id: Set(session.editor.order + session.editor.trashed)) {
+            await session.readBackgrounds()
+            var all: [PDFContents.Entry] = []
+            for f in session.pdfsInUse where f.type == "pdf" { all += await app.pdfs.contents(of: f, in: session) }
+            guard !Task.isCancelled else { return }
+            contents = all
+            if all.isEmpty, tab == 3 { tab = 0 }
+        }
         .confirmationDialog("Delete this page forever?", isPresented: Binding { toDelete != nil } set: { if !$0 { toDelete = nil } }, titleVisibility: .visible) {
             Button("Delete Forever", role: .destructive) { if let p = toDelete { session.change { $0.deleteForever(p) } } }
         } message: { Text("This cannot be undone, and it clears this document's undo steps.") }
+    }
+    private var contentsList: some View {
+        let places = session.pdfPlaces, numbers = Dictionary(session.editor.order.enumerated().map { ($1, $0 + 1) }, uniquingKeysWith: { a, _ in a })
+        return ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(contents) { e in
+                    let p = e.page.flatMap { places[PDFBackground(file: e.id.file, page: $0)] }
+                    Button { if let p { app.jump(to: p, in: session) } } label: {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(e.title).multilineTextAlignment(.leading).padding(.leading, CGFloat(e.depth) * 14)
+                            Spacer(minLength: 8)
+                            if let p, let n = numbers[p] { Text("\(n)").foregroundStyle(Theme.small).monospacedDigit() }
+                        }
+                        .font(e.depth == 0 ? .callout.weight(.semibold) : .callout).frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    // Its page was deleted or is in the trash.
+                    .buttonStyle(.plain).disabled(p == nil).opacity(p == nil ? 0.35 : 1)
+                }
+            }.padding(.bottom, 80)
+        }
     }
     private func cell(_ p: PageID) -> some View {
         let n = session.editor.order.firstIndex(of: p)

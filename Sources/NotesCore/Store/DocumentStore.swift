@@ -185,6 +185,15 @@ public struct DocumentStore: Sendable {
         } catch { return .unreadable("\(error)") }
     }
 
+    /// The PDF page behind a page, without reading its ink. Throws if the page cannot be read.
+    func background(_ ref: PageRef) throws -> PDFBackground? {
+        if let p = try readPage(ref.id, ref.revision) { return p.background }
+        switch load(ref) {
+        case .ready(let c), .older(let c): return c.page.background
+        case .damaged, .unreadable: throw StoreError.unreadable("A page could not be read")
+        }
+    }
+
     // MARK: Save
 
     /// Saves changed pages, then swaps in the new list. Returns the list as saved.

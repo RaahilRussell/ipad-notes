@@ -276,7 +276,7 @@ public final class NotesModel<Drawing> {
             }
         }
         // Something may have been written while the version was kept.
-        if s.editor.hasUnsaved || s.saveState != .saved { return await close(id) }
+        if s.editor.hasUnsaved || s.saveState != .saved || s.isAddingPDF { return await close(id) }
         remove(tab: id)
         return true
     }

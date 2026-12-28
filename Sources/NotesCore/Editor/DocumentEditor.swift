@@ -8,6 +8,7 @@ public struct DocumentEditor: Sendable {
         var order: [PageID]
         var trashed: [Trashed]
         var bookmarks: [PageID: String]
+        var all: Set<PageID> { Set(order + trashed.map(\.id)) }
     }
     enum Step: Hashable, Sendable {
         case page(PageID, before: Page, after: Page)
@@ -93,21 +94,21 @@ public struct DocumentEditor: Sendable {
     }
 
     /// Frees a page's memory. Pages with unsaved changes or undo steps stay.
-    public mutating func unload(_ p: PageID) {
-        guard !dirtyPages.contains(p), !dirtyInk.contains(p) else { return }
+    public mutating func unload(_ p: PageID) { unload([p]) }
+    /// Many at once, because after adding a long PDF there are hundreds to look at.
+    public mutating func unload(_ list: Set<PageID>) {
+        var free = list.subtracting(dirtyPages).subtracting(dirtyInk)
         for c in undoList + redoList + spareRedo {
             for s in c.steps {
+                if free.isEmpty { return }
                 switch s {
-                case .page(let q, _, _), .ink(let q, _, _): if p == q { return }
-                case .arrange(let b, let a):
-                    // Undoing or redoing this would need the whole page again.
-                    let was = b.order.contains(p) || b.trashed.contains { $0.id == p }, will = a.order.contains(p) || a.trashed.contains { $0.id == p }
-                    if was != will { return }
+                case .page(let q, _, _), .ink(let q, _, _): free.remove(q)
+                // Undoing or redoing this would need the whole page again.
+                case .arrange(let b, let a): free.subtract(b.all.symmetricDifference(a.all))
                 }
             }
         }
-        pages[p] = nil
-        inks[p] = nil
+        for p in free { pages[p] = nil; inks[p] = nil }
     }
 
     // MARK: Changing
