@@ -1,5 +1,6 @@
 import NotesCore
 import PencilKit
+import SwiftUI
 import UIKit
 
 /// One finger or the Pencil, from the very place it touched. A second finger ends it, so pinching and scrolling still work.
@@ -41,7 +42,7 @@ private struct Clip: Codable {
 /// PencilKit has a lasso too, but it cannot move what it picked unless the page is at exactly its own size.
 final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
     private struct Picked { var strokes: Set<Int>, items: Set<ItemID>, frame: CGRect }
-    private struct Lifted { var from: CGPoint, by = CGAffineTransform.identity, before: PKDrawing, isResizing = false }
+    private struct Lifted { var from: CGPoint, by = CGAffineTransform.identity, before: PKDrawing, isResizing = false, isTurning = false }
     /// Space being added or taken out at `line`.
     private struct Space { var line: CGFloat, move: SpaceMove, isFull = false }
 
@@ -84,6 +85,13 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
     /// A little room around it, so thin things can be grabbed.
     func contains(_ p: CGPoint) -> Bool { picked?.frame.insetBy(dx: -12 / zoom, dy: -12 / zoom).contains(p) ?? false }
     private func isOnKnob(_ p: CGPoint) -> Bool { picked.map { hypot(p.x - $0.frame.maxX, p.y - $0.frame.maxY) < 20 / zoom } ?? false }
+    /// Where the round handle for turning is. Ink turns; typed text and pictures stay upright, so with those there is none.
+    private var pivot: CGPoint? {
+        guard let p = picked, p.items.isEmpty, !p.strokes.isEmpty, space == nil else { return nil }
+        let f = p.frame, far = 34 / zoom
+        return CGPoint(x: f.midX, y: f.minY > far + 8 / zoom ? f.minY - far : f.maxY + far)
+    }
+    private func isOnPivot(_ p: CGPoint) -> Bool { pivot.map { hypot(p.x - $0.x, p.y - $0.y) < 20 / zoom } ?? false }
     private func outline() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -95,9 +103,16 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
         if let s = space {
             for y in [s.line, s.line + (lifted?.by.ty ?? 0)] { path.move(to: CGPoint(x: 0, y: y)); path.addLine(to: CGPoint(x: bounds.width, y: y)) }
         } else if let p = picked {
-            let f = p.frame.applying(lifted?.by ?? .identity).insetBy(dx: -4 / zoom, dy: -4 / zoom), n = 7 / zoom
-            knob.path = UIBezierPath(ovalIn: CGRect(x: f.maxX - n, y: f.maxY - n, width: 2 * n, height: 2 * n)).cgPath
-            path.append(UIBezierPath(roundedRect: f, cornerRadius: 3 / zoom))
+            let n = 7 / zoom, isTurning = lifted?.isTurning == true
+            let f = p.frame.applying(isTurning ? .identity : lifted?.by ?? .identity).insetBy(dx: -4 / zoom, dy: -4 / zoom)
+            let knobs = isTurning ? UIBezierPath() : UIBezierPath(ovalIn: CGRect(x: f.maxX - n, y: f.maxY - n, width: 2 * n, height: 2 * n)), box = UIBezierPath(roundedRect: f, cornerRadius: 3 / zoom)
+            if let q = pivot, lifted == nil || isTurning {
+                knobs.append(UIBezierPath(ovalIn: CGRect(x: q.x - n, y: q.y - n, width: 2 * n, height: 2 * n)))
+                box.move(to: CGPoint(x: q.x, y: q.y < f.minY ? f.minY : f.maxY)); box.addLine(to: q)
+            }
+            if isTurning, let t = lifted?.by { box.apply(t); knobs.apply(t) }
+            knob.path = knobs.cgPath
+            path.append(box)
         } else if let a = loop.first {
             path.move(to: a)
             loop.dropFirst().forEach { path.addLine(to: $0) }
@@ -136,6 +151,7 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
             if g.state == .began {
                 menu.dismissMenu()
                 if addsSpace?() == true { clear(); c.items.select(nil); liftBelow(first) }
+                else if isOnPivot(first) { lift(first, resizing: false); lifted?.isTurning = true }
                 else if isOnKnob(first) || contains(first) { lift(first, resizing: isOnKnob(first)) } else { clear(); c.items.select(nil) }
             }
             if lifted != nil { drag(to: last) } else if addsSpace?() != true { loop = p; outline() }
@@ -218,6 +234,14 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
             space!.isFull = isFull
             return show(CGAffineTransform(translationX: 0, y: y))
         }
+        if l.isTurning {
+            let m = CGPoint(x: p.frame.midX, y: p.frame.midY)
+            var a = atan2(q.y - m.y, q.x - m.x) - atan2(l.from.y - m.y, l.from.x - m.x)
+            // It holds for a moment at every eighth of a turn.
+            let near = (a / (.pi / 4)).rounded() * .pi / 4
+            if abs(a - near) < 0.06 { a = near }
+            return show(CGAffineTransform(translationX: m.x, y: m.y).rotated(by: a).translatedBy(x: -m.x, y: -m.y))
+        }
         if l.isResizing {
             let k = Geometry.scale(Rect(p.frame), corner: Double(d.x), Double(d.y), page: page), a = p.frame.origin
             return show(CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: a.x * (1 - k), ty: a.y * (1 - k)))
@@ -282,6 +306,12 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
         var styles: [UIMenuElement] = []
         if hasColor { styles.append(StyleMenu.colors(canvas?.items.colors?() ?? []) { [weak self] c in self?.restyle { $0.colored(c) } item: { $0.colored(c) } }) }
         if hasLines { styles.append(StyleMenu.thickness { [weak self] k in self?.restyle { $0.thickened(k) } item: { $0.thickened(k) } }) }
+        if !p.strokes.isEmpty {
+            styles.append(UIMenu(title: "Convert", children: [
+                UIAction(title: "Turn into Typed Text") { [weak self] _ in self?.type(replacing: true) },
+                UIAction(title: "Copy as Text") { [weak self] _ in self?.type(replacing: false) },
+            ]))
+        }
         return UIMenu(children: styles + [
             UIAction(title: "Cut") { [weak self] _ in self?.copyPicked(); self?.deletePicked() },
             UIAction(title: "Copy") { [weak self] _ in self?.copyPicked() },
@@ -294,6 +324,28 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
         guard let c = canvas else { return .null }
         if let p = pastePlace { return CGRect(origin: convert(p, to: c), size: .zero) }
         return picked.map { convert($0.frame, to: c).insetBy(dx: -14, dy: -14) } ?? .null
+    }
+    /// Reads the chosen handwriting. It becomes a text box in the same place, or goes to the clipboard.
+    func type(replacing: Bool) {
+        guard let p = picked, let now = read?(), let size = canvas?.pageSize.cg else { return }
+        let mine = PKDrawing(strokes: now.drawing.strokes.enumerated().filter { p.strokes.contains($0.offset) }.map(\.element))
+        Task { [weak self] in
+            let lines = await Task.detached(priority: .userInitiated) { HandwritingReader.picture(mine, size).map { HandwritingReader.lines($0.image) } ?? [] }.value
+            guard let self else { return }
+            guard !lines.isEmpty else { tell?("No words could be read there"); return }
+            guard replacing else { UIPasteboard.general.string = lines.joined(separator: "\n"); tell?("Copied as text"); return }
+            // Something else happened meanwhile.
+            guard let still = picked, still.strokes == p.strokes, let page = read?(), page.drawing == now.drawing else { return }
+            var t = TextBox(frame: Rect(x: p.frame.minX, y: p.frame.minY, width: 0, height: 0), text: lines.joined(separator: "\n"))
+            t.size = min(max((Double(p.frame.height) / Double(lines.count) * 0.55).rounded(), 14), 48)
+            if let c = mine.strokes.first?.ink.color { t.color = RGBA(Color(uiColor: c.withAlphaComponent(1))) }
+            let wide = ItemDrawing.measure(NSAttributedString(string: t.text, attributes: [.font: ItemDrawing.font(t)])).width + 8
+            t.frame.width = min(max(Double(wide), 60), max(60, Double(size.width - p.frame.minX) - 8))
+            let rest = PKDrawing(strokes: now.drawing.strokes.enumerated().filter { !p.strokes.contains($0.offset) }.map(\.element)), made = t
+            forget()
+            write?(rest) { $0.items.append(.text(made)) }
+            choose([], [made.id])
+        }
     }
     private var clip: Clip? {
         guard let p = picked, let now = read?() else { return nil }

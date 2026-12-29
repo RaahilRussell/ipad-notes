@@ -70,7 +70,7 @@ final class AppState {
             return
         }
         tools = UserDefaults.standard.data(forKey: "tools").flatMap { ToolState(saved: $0) } ?? ToolState()
-        scrollsPages = UserDefaults.standard.bool(forKey: "scrollsPages")
+        scrollsPages = UserDefaults.standard.object(forKey: "scrollsPages") as? Bool ?? true
         tidiesWriting = UserDefaults.standard.object(forKey: "tidiesWriting") as? Bool ?? true
         checksSpelling = UserDefaults.standard.object(forKey: "checksSpelling") as? Bool ?? true
     }

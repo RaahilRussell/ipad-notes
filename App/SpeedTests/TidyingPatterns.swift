@@ -33,10 +33,13 @@ import XCTest
     }
 
     /// On a real page: it happens by itself after a pause, is one undo step, leaves older ink alone, and can be turned off.
-    func testItTidiesAPageAsItIsWritten() async throws {
+    func testItTidiesAPageAsItIsWritten() async throws { try await tidies(scrolling: false) }
+    func testItTidiesWhileScrollingThroughPages() async throws { try await tidies(scrolling: true) }
+    private func tidies(scrolling: Bool) async throws {
         setenv("NOTES_TEST_LIBRARY", UUID().uuidString, 1)
         let app = AppState()
         app.model.indexDelay = 1000
+        app.scrollsPages = scrolling
         await app.start()
         let window = UIWindow(windowScene: UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first!)
         window.rootViewController = UIHostingController(rootView: RootView().environment(app))

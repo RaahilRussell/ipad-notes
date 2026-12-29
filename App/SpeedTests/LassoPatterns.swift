@@ -100,6 +100,42 @@ import XCTest
         return Look(ink: l.ink.map(f), items: l.items.map(f))
     }
 
+    /// Ink turns around its middle by the round handle, in one step.
+    func testTurningInk() async throws {
+        let before = now
+        loop(CGRect(x: 60, y: 260, width: 340, height: 60))      // strokes 4 and 5
+        XCTAssertTrue(c.lasso.isPicking)
+        let d = s.drawing(s.current)!, f = d.strokes[4].renderBounds.union(d.strokes[5].renderBounds), m = CGPoint(x: f.midX, y: f.midY), top = f.minY - 34 / c.zoomScale
+        // A quarter turn to the right, a little off, so it clicks into place.
+        drag([CGPoint(x: m.x, y: top), CGPoint(x: m.x + 40, y: m.y - 30), CGPoint(x: m.x + 80, y: m.y + 2)])
+        let new = s.drawing(s.current)!
+        for n in [4, 5] {
+            let a = d.strokes[n].path[0].location, b = new.strokes[n].path[0].location.applying(new.strokes[n].transform)
+            XCTAssertEqual(b.x, m.x - (a.y - m.y), accuracy: 0.5); XCTAssertEqual(b.y, m.y + (a.x - m.x), accuracy: 0.5)
+        }
+        XCTAssertEqual(now.items, before.items)
+        app.undo(s); await same(before, "one undo")
+        // With a square among it there is no handle there, so the same drag draws a loop.
+        loop(CGRect(x: 60, y: 420, width: 340, height: 220))
+        let g = c.lasso.accessibilityFrame
+        XCTAssertFalse(g.isEmpty)
+    }
+    func testHandwritingBecomesTypedText() async throws {
+        let ink = try SpellingPatterns.ink(["the letter you wrote", "is on the table"], seed: 0)
+        s.setDrawing(ink, on: s.current) { $0.items = [] }
+        let shown = await until { c.drawing.strokes.count == ink.strokes.count }
+        XCTAssertTrue(shown)
+        loop(ink.bounds.insetBy(dx: -15, dy: -15))
+        c.lasso.type(replacing: true)
+        for _ in 0..<300 where s.editor.page(s.current)?.items.isEmpty != false { await pause(20) }
+        guard case .text(let t)? = s.editor.page(s.current)?.items.first else { return XCTFail("nothing was typed") }
+        print("PATTERN | typed: \(t.text.debugDescription), size \(t.size)")
+        XCTAssertTrue(t.text.contains("letter you wrote") && t.text.contains("table"))
+        XCTAssertTrue(s.drawing(s.current)?.strokes.isEmpty != false)
+        app.undo(s)
+        XCTAssertEqual(s.drawing(s.current)?.strokes.count, ink.strokes.count); XCTAssertEqual(s.editor.page(s.current)?.items.count, 0)
+    }
+
     func testW22_MoveCopyDeleteInkAndObjects() async throws {
         let before = now
         loop(CGRect(x: 60, y: 420, width: 340, height: 220))      // strokes 8, 9 and squares 12, 13

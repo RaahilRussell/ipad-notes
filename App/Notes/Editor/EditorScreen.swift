@@ -303,6 +303,10 @@ struct PageCount: View {
                 Text("\(session.pageNumber) of \(session.editor.order.count)").font(.footnote.monospacedDigit()).foregroundStyle(Theme.text).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityHint("Goes to a page number")
             IconButton(name: "Next Page", symbol: "chevron.right", tint: Theme.text) { turn(1) }.disabled(session.neighbor(1) == nil)
+            IconButton(name: "Scrolling", symbol: "scroll", selected: app.scrollsPages, tint: Theme.text) {
+                app.scrollsPages.toggle()
+                app.tell(app.scrollsPages ? "Scroll through all pages" : "One page at a time")
+            }
         }.card()
         .alert("Go to Page", isPresented: $asksPage) {
             TextField("1 to \(session.editor.order.count)", text: $number).keyboardType(.numberPad)
@@ -770,6 +774,8 @@ struct PagesPanel: View {
                 Thumbnail(session: session, page: p, dark: scheme == .dark)
                     .overlay { RoundedRectangle(cornerRadius: 4).stroke(p == session.current && tab != 2 ? Theme.accent : Theme.small.opacity(0.3), lineWidth: p == session.current && tab != 2 ? 2.5 : 1) }
             }.buttonStyle(.plain).accessibilityLabel(n.map { "Page \($0 + 1)" } ?? "Page in trash")
+            // Hold a page and drag it to its new place.
+            .modifier(PageDrag(session: session, page: p, isOn: tab == 0 && !session.isReadOnly && !app.isReading))
             Menu {
                 if let n {
                     Button("Move Earlier") { session.change { $0.move(p, to: n - 1) } }.disabled(n == 0)
@@ -781,6 +787,23 @@ struct PagesPanel: View {
                 }
             } label: { Label(n.map { "\($0 + 1)" } ?? "Options", systemImage: "chevron.down").labelStyle(.titleAndIcon).font(.footnote).foregroundStyle(Theme.small).frame(minHeight: 32) }.disabled(session.isReadOnly || app.isReading)
         }.id(p)
+    }
+}
+
+private struct PageDrag: ViewModifier {
+    let session: Session, page: PageID, isOn: Bool
+    @State private var isOver = false
+    func body(content: Content) -> some View {
+        if isOn {
+            content
+                .draggable("page " + page.description)
+                .dropDestination(for: String.self) { all, _ in
+                    guard let from = session.editor.order.first(where: { "page " + $0.description == all.first }), from != page, let to = session.editor.order.firstIndex(of: page) else { return false }
+                    session.change { $0.move(from, to: to) }
+                    return true
+                } isTargeted: { isOver = $0 }
+                .overlay { if isOver { RoundedRectangle(cornerRadius: 4).stroke(Theme.accent, lineWidth: 3) } }
+        } else { content }
     }
 }
 

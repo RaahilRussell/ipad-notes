@@ -7,6 +7,10 @@ extension HandwritingReader {
         let lines = (request(image) ?? []).flatMap { o in o.topCandidates(2).map(\.string) }
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
+    /// The best reading, line by line from the top.
+    static func lines(_ image: CGImage) -> [String] {
+        (request(image) ?? []).sorted { $0.boundingBox.midY > $1.boundingBox.midY }.compactMap { $0.topCandidates(1).first?.string }
+    }
     /// Where the words are, as parts of the picture from 0 to 1, measured from its top left.
     static func places(of words: SearchWords, in image: CGImage) -> [CGRect] {
         var all: [CGRect] = []
