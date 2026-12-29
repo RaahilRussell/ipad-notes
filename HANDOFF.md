@@ -8,7 +8,8 @@ The code of `claude/project-thread-ma6lvf` (581b398), built and signed on the ow
 - **The app on the iPad is `private.notes.ipad.28N3GP9MWX`** (read from the iPad itself), not the project's `private.notes.ipad`. Set that ID before signing. With the plain ID a second, empty app appears.
 - **SideStore uses the same ID, so it installs over the cable copy, not beside it.** SideStore's own log on the iPad shows it installed Notes as `private.notes.ipad.28N3GP9MWX` on December 28, 6:59 PM. That corrects the older notes below and in MAC.md. Installing over the cable copy with notes in it has not been tried yet. Copy the notes off first.
 - **SideStore (0.7.0, on the iPad) still tracks its old Notes copy of December 28.** Its Refresh only installs a new profile (`RefreshAppOperation.swift`, and seen in its log), so it does not bring the old app back. Re-sign, Activate, Deactivate and Remove can replace or delete the app: do not use them.
-- **SideStore file:** `build/Notes-14.ipa` in the same folder, the same program (UUID 1FA8B4E7) as the one on the iPad. Its name inside is plain "Notes". Not installed yet.
+- **SideStore file:** `build/Notes-14.ipa` in the same folder, the same program (UUID 1FA8B4E7) as the one on the iPad. It is also in SideStore's folder on the iPad. Not installed yet.
+- **The iPad uses WireGuard for SideStore, not LocalDevVPN,** and it works: SideStore connected through it and renewed itself on December 29, 3:37 PM.
 - The signing profile ends 2027-01-05, 20:29 UTC (3:29 PM EST). To renew: move the old profile for this ID out of Xcode's `Provisioning Profiles` folder, build with `-allowProvisioningUpdates` and `PRODUCT_BUNDLE_IDENTIFIER` set to this ID, then sign with the new profile. The build itself stopped on a stale profile name, but the new profile had arrived.
 - **Notes copies, only on that Mac, never to be pushed:** `/Users/raahil/ipadnotes/ipad-backups/`.
 
