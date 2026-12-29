@@ -48,6 +48,7 @@ import XCTest
     /// W13, W14, W37: pinching and many-finger taps leave no dots, and never clear redo.
     func testPinchAndTapsLeaveNoInk() {
         let p = Person()
+        p.app.terminate(); p.app.launch(); p.wait(1)
         p.newNote()
         for i in 0..<3 { p.draw(0.2, 0.35 + 0.1 * Double(i), 0.7, 0.35 + 0.1 * Double(i)) }
         p.expect(strokes: 3)
@@ -236,6 +237,7 @@ import XCTest
     /// W25: ink, text, math and a page, back and forward with taps, whichever page is showing.
     func testOneUndoOrderForEverything() {
         let p = Person()
+        p.app.terminate(); p.app.launch(); p.wait(1)
         p.newNote()
         p.draw(0.2, 0.3, 0.7, 0.3)
         p.write("Text", "alpha", 0.2, 0.42)

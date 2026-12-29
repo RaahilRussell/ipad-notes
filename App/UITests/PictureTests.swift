@@ -78,7 +78,7 @@ import XCTest
         p.tap("Stop Recording"); p.wait(2); picture("sound-2-stopped")
         p.tap("Transcript"); p.wait(2); picture("sound-3-transcript")
         p.tap("Playing Options"); picture("sound-3b-player-menu"); close(p)
-        p.tap("Ask AI"); p.wait(1.5); picture("sound-4-sidebar")
+        p.tap("Ask AI"); for n in 0..<4 { p.wait(0.7); print("PATTERN ask \(n) on \(p.isOn("Ask AI")) menu \(p.button("Website and Options").exists) transcript \(p.button("Close Transcript").exists)") }; picture("sound-4-sidebar")
         p.tap("Close Ask AI"); p.wait(0.6)
         p.tap("Options"); picture("sound-5-options")
         XCTAssertEqual(p.app.keyboards.count, 0, "A menu does not bring up the keyboard")
