@@ -54,7 +54,7 @@ import XCTest
         p.tap("New Folder"); p.answer("Home")
         p.tap("Home"); p.note("Lodger", strokes: 2); p.library()
         p.menu("Options for Lodger", "Add to Favorites")
-        p.hold("Home"); p.tap("Delete Folder")
+        p.hold("Home"); p.tap("Delete Folder"); p.tap("Delete Folder")      // it asks first
         p.wait(0.8)
         p.tap("Trash")      // unclear: the Trash, or up a level
         if p.has("Lodger", within: 2) { p.menu("Options for Lodger", "Put Back") }

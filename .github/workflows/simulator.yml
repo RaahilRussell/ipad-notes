@@ -29,12 +29,13 @@ jobs:
       matrix:
         kind: ${{ fromJSON(needs.pick.outputs.jobs) }}
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Run
+        timeout-minutes: 26
         run: |
           xcrun simctl list devices available | grep -i "13-inch" || true
           only=()
@@ -44,7 +45,9 @@ jobs:
             while read -r t; do only+=("-only-testing:$t"); done < <(grep "^${{ matrix.kind }} " .github/simulator-request | cut -d' ' -f2)
             tools/test-app.sh ${{ matrix.kind }} ${only[@]+"${only[@]}"} || true
           fi
-          tail -25 build/test-*.log | cut -c1-300
+      - name: Results
+        if: always()
+        run: grep -hE "Test Case.*(passed|failed)|error:|Executed|PATTERN" build/test-*.log | cut -c1-400 | tail -200
       - name: Pictures
         if: always()
         run: |
