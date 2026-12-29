@@ -115,6 +115,7 @@ final class ChecklistTests: XCTestCase {
         newNote()
         draw(0.2, 0.4, to: 0.7, 0.4)
         expect(1, "drawn")
+        for l in app.debugDescription.components(separatedBy: "\n") where l.contains("{{") { print("PATTERN tree " + l.trimmingCharacters(in: .whitespaces).prefix(200)) }      // TEMPORARY
         app.descendants(matching: .any).matching(identifier: "Canvas").firstMatch.tap(withNumberOfTaps: 1, numberOfTouches: 2)
         expect(0, "undone")
         app.descendants(matching: .any).matching(identifier: "Canvas").firstMatch.tap(withNumberOfTaps: 1, numberOfTouches: 3)

@@ -1,2 +1,5 @@
 pictures
-pictures UITests/PictureTests/testProbe
+pictures UITests/ChecklistTests/testTwoFingerTapUndoes
+pictures UITests/WritingTests/testPinchAndTapsLeaveNoInk
+pictures UITests/PictureTests/testSoundAndSettings
+pictures UITests/PictureTests/testOnItsSide
