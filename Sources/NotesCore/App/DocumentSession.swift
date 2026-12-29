@@ -141,7 +141,16 @@ public final class DocumentSession<Drawing> {
         states[p] = nil
         await load(p)
     }
+    /// Loads that are running. Who asks for the same page waits for the same load, and does not go on without it.
+    private var loads: [PageID: Task<Void, Never>] = [:]
     private func load(_ p: PageID) async {
+        if let t = loads[p] { return await t.value }
+        guard states[p] == nil else { return }
+        let t = Task { await read(p); loads[p] = nil }
+        loads[p] = t
+        await t.value
+    }
+    private func read(_ p: PageID) async {
         guard states[p] == nil else { return }
         if editor.page(p) != nil { states[p] = .ready; return }
         guard let ref = editor.ref(p) else { return }

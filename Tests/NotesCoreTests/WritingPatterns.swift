@@ -223,6 +223,8 @@ private struct Doc: Equatable {
             if let w = await b.difference() { return "X2 undo after step \(i + 1): \(w)" }
             b.s.redo(); b.at += 1
             if let w = await b.difference() { return "X2 redo after step \(i + 1): \(w)" }
+            // As after any other step: a redo may have changed page, and the page data must be there before the next one.
+            if b.s.states[b.s.current]?.canEdit != true { await b.s.show(b.s.current) }
         }
     }
     let end = b.at

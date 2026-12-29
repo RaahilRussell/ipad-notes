@@ -178,7 +178,7 @@ struct LibraryScreen: View {
             }.buttonStyle(.plain).accessibilityLabel(e.title).contextMenu { menu(e) }
             Menu { menu(e) } label: {
                 HStack(spacing: 4) { Text(e.title).lineLimit(1); Image(systemName: "chevron.down").font(.caption2) }.font(.subheadline.weight(.medium)).foregroundStyle(Theme.text).frame(minHeight: 32)
-            }.accessibilityLabel("Options for \(e.title)")
+            }.accessibilityLabel(Text(verbatim: "Options for " + e.title))
             Text("\(e.pages) page\(e.pages == 1 ? "" : "s") · \(e.modified.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(Theme.small).lineLimit(1)
         }
     }
@@ -249,7 +249,9 @@ struct NewNotebookSheet: View {
                 CoverView(title: name.isEmpty ? "New Notebook" : name, cover: chosen).frame(width: 170).padding(.top, 24)
                 Form {
                     TextField("Name", text: $name)
-                    LabeledContent("Cover") {
+                    // Not LabeledContent: that makes one thing of the row for VoiceOver, and the colors cannot be reached.
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Cover").padding(.top, 6)
                         HStack(spacing: 4) {
                             ForEach(Theme.covers.indices, id: \.self) { i in
                                 Button { cover = i } label: { Circle().fill(RGBA(hex: Theme.covers[i]).color).frame(width: 24, height: 24).padding(3).overlay { Circle().stroke(i == cover ? Theme.accent : .clear, lineWidth: 2) }.frame(minHeight: 44).contentShape(Rectangle()) }

@@ -64,8 +64,9 @@ struct EditorScreen: View {
     private func compact(_ width: CGFloat) -> some View {
         // Three cards, so there is less room than in one bar.
         let bar = BarLayout(width: Double(width) - 130)
-        return page(topRoom: 136)
+        return page(topRoom: app.model.tabs.count > 1 ? 180 : 136)
             .overlay(alignment: .top) {
+                VStack(spacing: 6) {
                 HStack(spacing: 10) {
                     HStack(spacing: 0) {
                         IconButton(name: "Library", symbol: "chevron.left", tint: Theme.text) { goHome() }
@@ -75,6 +76,12 @@ struct EditorScreen: View {
                     group(bar.center, hidden: bar.hidden, tint: Theme.text).card()
                     Spacer(minLength: 0)
                     group(bar.right, missing: missing(bar), tint: Theme.text).card()
+                }
+                if app.model.tabs.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 4) { ForEach(app.model.tabs, id: \.self) { EditorTab(id: $0) } }.padding(.horizontal, 6)
+                    }.frame(height: 38).background(Theme.strip, in: RoundedRectangle(cornerRadius: Theme.corner))
+                }
                 }
                 .padding(.horizontal, 12).padding(.top, 8)
             }
@@ -161,6 +168,7 @@ struct EditorScreen: View {
             Button("Zoom In") { app.canvas.step(0.25) }.keyboardShortcut("=")
             Button("Zoom Out") { app.canvas.step(-0.25) }.keyboardShortcut("-")
             Button("Fit Page") { app.canvas.fit() }.keyboardShortcut("0")
+            Button("Type") { app.isReading = false; app.tools.pick(.text) }.keyboardShortcut("t")
         }.opacity(0).accessibilityHidden(true)
     }
 
@@ -168,14 +176,14 @@ struct EditorScreen: View {
 
     private func page(topRoom: CGFloat) -> some View {
         PageArea(session: session, topRoom: topRoom)
-            .overlay(alignment: .top) {
-                if !app.isReading, !session.isReadOnly { ToolMenu(session: session).padding(.top, app.tools.isCompact ? 72 : 8) }
+            .overlay {
+                if !app.isReading, !session.isReadOnly { Palette(session: session).padding(.top, app.tools.isCompact ? (app.model.tabs.count > 1 ? 116 : 72) : 8) }
             }
             .overlay(alignment: .bottomLeading) { ZoomControl().padding(16) }
             .overlay(alignment: .bottomTrailing) { PageCount(session: session).padding(16) }
             .overlay(alignment: .bottom) { VStack(spacing: 8) { WayBack(session: session); if app.finder.document == session.id { FindBar(session: session) } }.padding(.bottom, 72) }
             .overlay(alignment: .leading) {
-                if showsPages { PagesPanel(session: session).transition(.move(edge: .leading)).padding(.top, app.tools.isCompact ? 72 : 0) }
+                if showsPages { PagesPanel(session: session).transition(.move(edge: .leading)).padding(.top, app.tools.isCompact ? (app.model.tabs.count > 1 ? 116 : 72) : 0) }
             }
             .clipped()
             .ignoresSafeArea(.container, edges: .bottom)      // the keyboard still makes room
@@ -352,8 +360,10 @@ struct TrashPageButton: View {
 struct UndoButtons: View {
     @Environment(AppState.self) private var app
     let session: Session
+    var isUpright = false
+    private var row: AnyLayout { isUpright ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0)) }
     var body: some View {
-        HStack(spacing: 0) {
+        row {
             IconButton(name: "Undo", symbol: "arrow.uturn.backward", tint: Theme.text) { app.undo(session) }.disabled(!session.editor.canUndo).opacity(session.editor.canUndo ? 1 : 0.35)
             IconButton(name: "Redo", symbol: "arrow.uturn.forward", tint: Theme.text) { app.redo(session) }.disabled(!session.editor.canRedo).opacity(session.editor.canRedo ? 1 : 0.35)
         }.card()
@@ -445,27 +455,149 @@ struct ZoomControl: View {
 }
 
 /// The floating menu: undo, writing types, sizes and colors, or the eraser's choices.
+struct Palette: View {
+    @Environment(AppState.self) private var app
+    let session: Session
+    @State private var drag: CGSize?
+
+    var body: some View {
+        let place = app.tools.palette
+        GeometryReader { g in
+            Group {
+                if place.isTucked { tucked(g) } else { open(g, place) }
+            }
+            .offset(drag ?? .zero)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment(place))
+        }
+        .coordinateSpace(name: "palette")
+        .animation(.spring(duration: 0.3), value: place)
+    }
+    private func alignment(_ p: PalettePlace) -> Alignment {
+        if p.isTucked { return p.isLow ? (p.isRight ? .bottomTrailing : .bottomLeading) : (p.isRight ? .topTrailing : .topLeading) }
+        return switch p.edge { case .top: .top; case .bottom: .bottom; case .left: .leading; case .right: .trailing }
+    }
+    private func open(_ g: GeometryProxy, _ p: PalettePlace) -> some View {
+        let row = p.isUpright ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
+        return row {
+            Button { tuck() } label: {
+                Capsule().fill(Theme.small.opacity(0.55)).frame(width: p.isUpright ? 28 : 5, height: p.isUpright ? 5 : 28)
+                    .frame(width: p.isUpright ? 48 : 26, height: p.isUpright ? 26 : 48).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityLabel("Tuck Away Palette").accessibilityHint("Drag to another edge or into a corner")
+            .highPriorityGesture(moving(g))
+            ToolMenu(session: session, isUpright: p.isUpright)
+        }
+        .padding(p.edge == .bottom ? .bottom : [], 72)
+        .padding(.horizontal, p.isUpright ? 6 : 0)
+    }
+    private func tucked(_ g: GeometryProxy) -> some View {
+        Button { app.tools.palette.isTucked = false } label: {
+            Image(systemName: app.tools.tool == .writing ? app.tools.kind.symbol : app.tools.tool.symbol).font(.system(size: 20, weight: .medium)).foregroundStyle(Theme.text)
+                .frame(width: 54, height: 54).background(Theme.panel, in: Circle()).shadow(color: .black.opacity(0.18), radius: 8, y: 3).contentShape(Circle())
+        }
+        .buttonStyle(.plain).accessibilityLabel("Show Palette")
+        .highPriorityGesture(moving(g))
+        .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 72)
+    }
+    private func tuck() {
+        var p = app.tools.palette
+        p.isRight = p.edge != .left
+        p.isLow = p.edge != .top
+        p.isTucked = true
+        app.tools.palette = p
+    }
+    private func moving(_ g: GeometryProxy) -> some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .named("palette"))
+            .onChanged { drag = $0.translation }
+            .onEnded { v in
+                // A flick carries it on, but not off the page.
+                let at = CGPoint(x: v.location.x + (v.predictedEndLocation.x - v.location.x) * 0.4, y: v.location.y + (v.predictedEndLocation.y - v.location.y) * 0.4)
+                let w = max(g.size.width, 1), h = max(g.size.height, 1)
+                var new = PalettePlace.dropped(x: min(max(at.x / w, 0), 1), y: min(max(at.y / h, 0), 1))
+                // It keeps its edge for when it comes back.
+                if new.isTucked { new.edge = app.tools.palette.edge }
+                withAnimation(.spring(duration: 0.3)) { drag = nil; app.tools.palette = new }
+            }
+    }
+}
+
+private extension WritingKind {
+    var symbol: String { self == .pen ? "pencil.tip" : self == .pencil ? "pencil" : "highlighter" }
+}
+
 struct ToolMenu: View {
     @Environment(AppState.self) private var app
     @Environment(\.colorScheme) private var scheme
     let session: Session
+    var isUpright = false
     @State private var showsStyle = false
     @State private var showsEraser = false
     @State private var picked = Color.blue
     @State private var showsColor = false
 
     var body: some View {
+        if isUpright { upright } else { flat }
+    }
+    private var row: AnyLayout { isUpright ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0)) }
+    /// Along the side of the page. It scrolls only if it does not fit.
+    private var upright: some View {
+        VStack(spacing: 10) {
+            UndoButtons(session: session, isUpright: true)
+            Group {
+                switch app.tools.tool {
+                case .writing: tall(writing)
+                case .eraser: tall(eraser)
+                case .image: PictureMenu(session: session, isUpright: true).card()
+                case .lasso: insertSpace.card()
+                case .text: tall(typing)
+                default: EmptyView()
+                }
+            }
+        }
+        .frame(width: 48).padding(.vertical, 4)
+        .onChange(of: app.tools.tool) { app.canvas.addsSpace = false }
+    }
+    private func tall(_ v: some View) -> some View {
+        ViewThatFits(in: .vertical) { v; ScrollView(showsIndicators: false) { v } }.card()
+    }
+    private var flat: some View {
         HStack(spacing: 10) {
             UndoButtons(session: session)
             if app.tools.tool == .writing {
                 ScrollView(.horizontal, showsIndicators: false) { writing }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: 760).card()
             } else if app.tools.tool == .eraser {
-                ScrollView(.horizontal, showsIndicators: false) { eraser }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: 500).card()
+                ScrollView(.horizontal, showsIndicators: false) { eraser }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: app.tools.eraser == .precise ? 610 : 494).card()
             } else if app.tools.tool == .image { PictureMenu(session: session).card() }
             else if app.tools.tool == .lasso { insertSpace.card() }
+            else if app.tools.tool == .text { ScrollView(.horizontal, showsIndicators: false) { typing }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: 520).card() }
         }
         .frame(height: 48).padding(.horizontal, 12)
         .onChange(of: app.tools.tool) { app.canvas.addsSpace = false }
+    }
+
+    /// How typed text looks. It changes the text being typed or chosen, and what is typed next.
+    private var typing: some View {
+        let s = app.tools.typing
+        func set(_ body: (inout TypingStyle) -> Void) {
+            var new = s
+            body(&new)
+            app.tools.typing = new
+            app.canvas.canvas?.items.restyleText(new)
+        }
+        return row {
+            IconButton(name: "Smaller Text", symbol: "textformat.size.smaller", tint: Theme.text) { if let n = s.next(bigger: false) { set { $0.size = n } } }
+            Text("\(Int(s.size.rounded()))").font(.footnote.monospacedDigit().weight(.medium)).foregroundStyle(Theme.text).frame(width: 28).accessibilityLabel("Text size \(Int(s.size.rounded()))")
+            IconButton(name: "Bigger Text", symbol: "textformat.size.larger", tint: Theme.text) { if let n = s.next(bigger: true) { set { $0.size = n } } }
+            IconButton(name: "Bold", symbol: "bold", selected: s.bold, tint: Theme.text) { set { $0.bold.toggle() } }
+            line
+            let colors = app.tools.styles[.pen]?.colors ?? []
+            ForEach(colors.indices, id: \.self) { i in
+                Button { set { $0.color = colors[i] } } label: {
+                    Circle().fill(Color(uiColor: colors[i].ui(dark: isDark))).frame(width: 22, height: 22).overlay { Circle().stroke(Theme.small.opacity(0.4), lineWidth: 0.5) }
+                        .padding(3).overlay { Circle().stroke(colors[i] == s.color ? Theme.accent : .clear, lineWidth: 2) }.frame(width: 38, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("Text Color \(i + 1)").accessibilityAddTraits(colors[i] == s.color ? .isSelected : [])
+            }
+        }
     }
 
     private var insertSpace: some View {
@@ -476,7 +608,7 @@ struct ToolMenu: View {
             app.canvas.addsSpace = !on
             if !on { app.tell("Drag down to add space, or up to take it out") }
         } label: {
-            Label("Insert Space", systemImage: "arrow.up.and.down").font(.footnote.weight(.medium)).foregroundStyle(on ? Theme.tileIcon : Theme.text)
+            Group { if isUpright { Image(systemName: "arrow.up.and.down").accessibilityLabel("Insert Space") } else { Label("Insert Space", systemImage: "arrow.up.and.down") } }.font(.footnote.weight(.medium)).foregroundStyle(on ? Theme.tileIcon : Theme.text)
                 .padding(.horizontal, 10).frame(height: 36).background(on ? Theme.tile : .clear, in: RoundedRectangle(cornerRadius: Theme.corner))
                 .padding(.horizontal, 4).frame(height: 44).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
@@ -486,10 +618,8 @@ struct ToolMenu: View {
     private var isDark: Bool { session.editor.page(session.current)?.isDark(app: scheme == .dark) ?? false }
 
     private var writing: some View {
-        HStack(spacing: 0) {
-            ForEach(WritingKind.allCases, id: \.self) { k in
-                IconButton(name: k.rawValue.capitalized, symbol: k == .pen ? "pencil.tip" : k == .pencil ? "pencil" : "highlighter", selected: app.tools.kind == k, tint: Theme.text) { app.tools.kind = k }
-            }
+        row {
+            kinds
             line
             let s = app.tools.style
             ForEach(s.widths.indices, id: \.self) { i in
@@ -518,9 +648,17 @@ struct ToolMenu: View {
             }
             line
             IconButton(name: "Style", symbol: "slider.horizontal.3", tint: Theme.text) { showsStyle = true }.popover(isPresented: $showsStyle) { style }
-        }.padding(.horizontal, 4)
+        }.padding(isUpright ? .vertical : .horizontal, 4)
     }
-    private var line: some View { Rectangle().fill(Theme.small.opacity(0.25)).frame(width: 1, height: 24).padding(.horizontal, 6) }
+    private var line: some View { Rectangle().fill(Theme.small.opacity(0.25)).frame(width: isUpright ? 24 : 1, height: isUpright ? 1 : 24).padding(isUpright ? .vertical : .horizontal, 6) }
+    /// Pens and the eraser side by side, so changing between them never needs the bar above.
+    @ViewBuilder private var kinds: some View {
+        let writes = app.tools.tool == .writing
+        ForEach(WritingKind.allCases, id: \.self) { k in
+            IconButton(name: k.rawValue.capitalized, symbol: k.symbol, selected: writes && app.tools.kind == k, tint: Theme.text) { app.tools.kind = k }
+        }
+        IconButton(name: "Erase", symbol: Tool.eraser.symbol, selected: !writes, tint: Theme.text) { app.tools.pick(.eraser) }
+    }
 
     private var style: some View {
         @Bindable var app = app
@@ -540,19 +678,27 @@ struct ToolMenu: View {
 
     private var eraser: some View {
         @Bindable var app = app
-        return HStack(spacing: 6) {
+        return row {
+            kinds
+            line
+            if isUpright {
+                IconButton(name: "Precise", symbol: "circle.dotted", selected: app.tools.eraser == .precise, tint: Theme.text) { app.tools.eraser = .precise }
+                IconButton(name: "Whole Stroke", symbol: "scribble", selected: app.tools.eraser == .stroke, tint: Theme.text) { app.tools.eraser = .stroke }
+            } else {
             Picker("Eraser", selection: $app.tools.eraser) {
                 Text("Precise").tag(EraserMode.precise)
                 Text("Whole Stroke").tag(EraserMode.stroke)
             }.pickerStyle(.segmented).frame(width: 220)
-            if app.tools.eraser == .precise { Slider(value: $app.tools.eraserWidth, in: 4...60).frame(width: 110).accessibilityLabel("Eraser size") }
+            if app.tools.eraser == .precise { Slider(value: $app.tools.eraserWidth, in: 4...60).frame(width: 110).padding(.leading, 8).accessibilityLabel("Eraser size") }
+            }
             IconButton(name: "Eraser Options", symbol: "slider.horizontal.3", tint: Theme.text) { showsEraser = true }.popover(isPresented: $showsEraser) {
                 Form {
                     Section("Erases") { ForEach(WritingKind.allCases, id: \.self) { k in Toggle(k.rawValue.capitalized, isOn: erases(k)) } }
+                    if isUpright, app.tools.eraser == .precise { Slider(value: $app.tools.eraserWidth, in: 4...60) { Text("Eraser size") } minimumValueLabel: { Text("Size") } maximumValueLabel: { Text("") } }
                     Toggle("Go back to the last tool after erasing", isOn: $app.tools.returnsAfterErasing)
                 }.frame(width: 330, height: 330)
             }
-        }.padding(.horizontal, 10).frame(height: 48)
+        }.padding(isUpright ? .vertical : .horizontal, 4).frame(height: isUpright ? nil : 48)
     }
     private func erases(_ k: WritingKind) -> Binding<Bool> {
         Binding { app.tools.erases.contains(k) } set: { on in if on { app.tools.erases.insert(k) } else if app.tools.erases.count > 1 { app.tools.erases.remove(k) } }

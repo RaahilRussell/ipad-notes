@@ -101,6 +101,8 @@ struct PageView: UIViewRepresentable {
             c.math.retype = { [weak self] in self?.retype($0, source: $1) }
             c.spelling.fix = { [weak self] in self?.rewrite($0, as: $1) }
             c.spelling.ignore = { [weak self] in SpellingRules.ignore($0.word); self?.checkAgain() }
+            c.items.style = { [weak self] in self?.view?.app.tools.typing ?? TypingStyle() }
+            c.items.typing = { [weak self] t in self?.view?.app.tools.typing = TypingStyle(t) }
             c.items.endGroup = { [weak self] in self?.view?.session.change { $0.endGroup() } }
 
             let watch = UILongPressGestureRecognizer(target: self, action: #selector(watched))
@@ -712,10 +714,10 @@ struct PageView: UIViewRepresentable {
         func scrollViewDidEndZooming(_ s: UIScrollView, with view: UIView?, atScale scale: CGFloat) { canvas?.zoomEnded() }
 
         func pencilInteraction(_ i: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
-            if UIPencilInteraction.preferredTapAction != .ignore { view?.app.tools.switchEraser() }
+            view?.app.pencil(UIPencilInteraction.preferredTapAction, at: tap.timestamp)
         }
         func pencilInteraction(_ i: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
-            if squeeze.phase == .ended, UIPencilInteraction.preferredSqueezeAction != .ignore { view?.app.tools.switchEraser() }
+            if squeeze.phase == .ended { view?.app.pencil(UIPencilInteraction.preferredSqueezeAction, at: squeeze.timestamp) }
         }
     }
 }

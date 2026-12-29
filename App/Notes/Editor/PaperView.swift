@@ -67,6 +67,7 @@ final class PaperView: UIView {
         layer.shadowOpacity = 0.12
         layer.shadowRadius = 10
         layer.shadowOffset = CGSize(width: 0, height: 4)
+        redraw()
     }
     required init?(coder: NSCoder) { nil }
 
@@ -89,6 +90,8 @@ final class PaperView: UIView {
         lock.lock()
         drawn = look
         lock.unlock()
+        // Under the tiles, so that a page whose lines are still being drawn is plain paper and not a hole.
+        layer.backgroundColor = (look.isPDF ? UIColor.white : PaperDrawing.background(look.paper.color, dark: look.dark)).cgColor
         setNeedsDisplay()
     }
 

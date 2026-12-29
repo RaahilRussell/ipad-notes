@@ -569,3 +569,58 @@ import XCTest
         XCTAssertEqual(notes.count, 1, "W45: a note with nothing on it stayed")
     }
 }
+
+@MainActor final class TypingTests: XCTestCase {
+    override func setUp() async throws { continueAfterFailure = false }
+
+    /// Two taps to type, and one back to the pen. Size, bold and moving are at hand without another tool.
+    func testTypeStyleMoveAndWriteOn() {
+        let p = Person()
+        p.newNote(); p.write("Text", "Chemistry", 0.3, 0.4)
+        let small = p.app.textViews.firstMatch.frame.height
+        for _ in 0..<4 { p.tap("Bigger Text") }
+        p.tap("Bold")
+        XCTAssertTrue(p.app.textViews.firstMatch.exists, "changing the look ends typing")
+        XCTAssertGreaterThan(p.app.textViews.firstMatch.frame.height, small * 1.3)
+        p.app.typeText(" notes")
+        // By its edge, while typing.
+        let f = p.app.textViews.firstMatch.frame, w = p.app.windows.firstMatch.frame
+        p.drag((f.minX + 60) / w.width, (f.minY - 10) / w.height, (f.minX + 60) / w.width, (f.minY + 140) / w.height)
+        XCTAssertEqual(p.app.textViews.firstMatch.frame.minY, f.minY + 150, accuracy: 25)
+        p.tap("Write")
+        XCTAssertTrue(p.sees("Chemistry notes"))
+        p.draw(0.2, 0.3, 0.6, 0.3); p.expect(strokes: 1)
+        // The next text looks the same.
+        p.write("Text", "Second", 0.3, 0.7)
+        XCTAssertGreaterThan(p.app.textViews.firstMatch.frame.height, small * 1.3)
+        // Older text shows its own look, and can be changed.
+        p.tap("Smaller Text"); p.app.typeText("!")
+        p.tap("Write"); XCTAssertTrue(p.sees("Second!"))
+        // A new note starts with the pen.
+        p.tap("Text"); p.library(); p.newNote(); XCTAssertTrue(p.isOn("Write"))
+    }
+
+    /// The palette follows a drag to any edge, tucks into a corner, and comes back where it was.
+    func testThePaletteMovesAndTucksAway() {
+        let p = Person()
+        p.newNote()
+        let w = p.app.windows.firstMatch.frame, grip = { p.button("Tuck Away Palette") }
+        func pull(_ e: XCUIElement, to x: Double, _ y: Double) { let f = e.frame; p.drag(f.midX / w.width, f.midY / w.height, x, y); p.wait(0.6) }
+        for (x, y, upright) in [(0.97, 0.5, true), (0.03, 0.5, true), (0.5, 0.95, false), (0.5, 0.15, false), (0.97, 0.5, true)] {
+            pull(grip(), to: x, y)
+            for name in ["Undo", "Pen", "Highlighter", "Erase", "Medium", "Color 2", "Style"] { XCTAssertTrue(p.button(name).isHittable, "\(name) at \(x), \(y)") }
+            let a = p.button("Pen").frame, b = p.button("Highlighter").frame
+            XCTAssertEqual(abs(a.midX - b.midX) < 5, upright, "at \(x), \(y)")
+            let shot = XCTAttachment(screenshot: p.app.screenshot()); shot.name = "palette \(x) \(y)"; shot.lifetime = .keepAlways; add(shot)
+        }
+        p.tap("Erase"); XCTAssertTrue(p.isOn("Eraser")); p.tap("Pen"); XCTAssertTrue(p.isOn("Write"))
+        p.draw(0.2, 0.3, 0.6, 0.3); p.expect(strokes: 1)
+        pull(grip(), to: 0.98, 0.98)
+        XCTAssertFalse(p.button("Highlighter").exists, "it is not tucked away")
+        p.draw(0.2, 0.4, 0.6, 0.4); p.expect(strokes: 2)
+        pull(p.button("Show Palette"), to: 0.02, 0.98)
+        XCTAssertLessThan(p.button("Show Palette").frame.midX, w.width / 2)
+        p.tap("Show Palette"); XCTAssertTrue(p.button("Highlighter").isHittable)
+        p.tap("Tuck Away Palette"); XCTAssertFalse(p.button("Highlighter").exists); p.tap("Show Palette")
+    }
+}

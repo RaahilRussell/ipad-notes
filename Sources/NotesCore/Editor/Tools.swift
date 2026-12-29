@@ -52,6 +52,37 @@ public struct WritingStyle: Hashable, Codable, Sendable {
 }
 
 /// The chosen tools and their settings, remembered between launches.
+/// How new typed text looks.
+public struct TypingStyle: Hashable, Codable, Sendable {
+    public static let sizes: [Double] = [10, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 80, 96]
+    public var size = 18.0, bold = false, color = RGBA(hex: 0x26231F)
+    public init() {}
+    public init(_ t: TextBox) { size = t.size; bold = t.bold; color = t.color }
+    public func on(_ t: TextBox) -> TextBox { var t = t; t.size = size; t.bold = bold; t.color = color; return t }
+    /// The next size up or down. Nil at the end.
+    public func next(bigger: Bool) -> Double? { bigger ? Self.sizes.first { $0 > size + 0.01 } : Self.sizes.last { $0 < size - 0.01 } }
+}
+
+/// Where the floating palette is: along an edge, or tucked into a corner as one small button.
+public struct PalettePlace: Hashable, Codable, Sendable {
+    public enum Edge: String, Codable, Sendable { case top, bottom, left, right }
+    public var edge = Edge.top, isTucked = false
+    /// The corner it is tucked into.
+    public var isLow = true, isRight = true
+    public init() {}
+    public var isUpright: Bool { edge == .left || edge == .right }
+    /// Lets go at a place, from 0 to 1 across the page area. A corner tucks it away, as in Apple's apps.
+    public static func dropped(x: Double, y: Double) -> PalettePlace {
+        var p = PalettePlace()
+        let side = min(x, 1 - x), end = min(y, 1 - y)
+        p.isRight = x > 0.5
+        p.isLow = y > 0.5
+        p.isTucked = side < 0.13 && end < 0.1
+        p.edge = side < end ? (p.isRight ? .right : .left) : (p.isLow ? .bottom : .top)
+        return p
+    }
+}
+
 public struct ToolState: Hashable, Codable, Sendable {
     public private(set) var tool = Tool.writing
     public var kind = WritingKind.pen { didSet { tool = .writing } }
@@ -73,6 +104,10 @@ public struct ToolState: Hashable, Codable, Sendable {
             suggestsInk = newValue == .suggest ? true : nil
         }
     }
+    private var place: PalettePlace?
+    public var palette: PalettePlace { get { place ?? PalettePlace() } set { place = newValue } }
+    private var typed: TypingStyle?
+    public var typing: TypingStyle { get { typed ?? TypingStyle() } set { typed = newValue } }
     private var before: Tool?
     public init() {}
 
@@ -101,6 +136,7 @@ public struct ToolState: Hashable, Codable, Sendable {
     }
     /// Pencil double tap: to the eraser, or back.
     public mutating func switchEraser() { pick(tool == .eraser ? (before ?? .writing) : .eraser) }
+    public mutating func pickPrevious() { pick(before ?? (tool == .writing ? .eraser : .writing)) }
     public mutating func strokeEnded() {
         if tool == .eraser, returnsAfterErasing { pick(before ?? .writing) }
     }

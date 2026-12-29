@@ -43,3 +43,24 @@ import Testing
         #expect(Tidy.smooth(corner)[3] == Point(3, 0))
     }
 }
+
+@Suite struct PaletteTests {
+    @Test func itGoesToTheNearestEdgeOrACorner() {
+        #expect(PalettePlace.dropped(x: 0.5, y: 0.1).edge == .top); #expect(PalettePlace.dropped(x: 0.5, y: 0.9).edge == .bottom)
+        #expect(PalettePlace.dropped(x: 0.1, y: 0.5).edge == .left); #expect(PalettePlace.dropped(x: 0.95, y: 0.4).edge == .right)
+        #expect(!PalettePlace.dropped(x: 0.95, y: 0.4).isTucked)
+        let c = PalettePlace.dropped(x: 0.97, y: 0.97); #expect(c.isTucked && c.isLow && c.isRight)
+    }
+    @Test func aDoubleTapGoesToTheEraserAndBackToTheSamePen() throws {
+        var t = ToolState()
+        t.kind = .highlighter; t.style.pickColor(2); t.style.pickWidth(0)
+        let was = t.style
+        t.switchEraser(); #expect(t.tool == .eraser)
+        t.switchEraser(); #expect(t.tool == .writing && t.kind == .highlighter && t.style == was)
+        // Settings saved before there was a palette still open.
+        t.palette.edge = .left
+        let back = try #require(ToolState(saved: JSONEncoder().encode(t))); #expect(back.palette.edge == .left)
+        var old = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(t)) as? [String: Any]); old["place"] = nil; old["typed"] = nil
+        #expect(try #require(ToolState(saved: JSONSerialization.data(withJSONObject: old))).palette == PalettePlace())
+    }
+}

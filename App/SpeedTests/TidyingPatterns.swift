@@ -1,5 +1,6 @@
 import NotesCore
 import PencilKit
+import SwiftUI
 import XCTest
 @testable import Notes
 
@@ -29,5 +30,60 @@ import XCTest
             // Nothing is new, so nothing moves.
             XCTAssertNil(Tidying.tidy(d, size: size, paper: Paper(style: .lined), avoid: []) { _ in false })
         }
+    }
+
+    /// On a real page: it happens by itself after a pause, is one undo step, leaves older ink alone, and can be turned off.
+    func testItTidiesAPageAsItIsWritten() async throws {
+        setenv("NOTES_TEST_LIBRARY", UUID().uuidString, 1)
+        let app = AppState()
+        app.model.indexDelay = 1000
+        await app.start()
+        let window = UIWindow(windowScene: UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first!)
+        window.rootViewController = UIHostingController(rootView: RootView().environment(app))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let made = await app.model.create(title: "Tidy", pages: [Page()]), s = try XCTUnwrap(made), page = s.current
+        func wavy(_ lines: [String], _ y: Double, from date: Double) throws -> [PKStroke] {
+            try SpellingPatterns.ink(lines, seed: 1).strokes.enumerated().map { n, s in
+                let k = Int(s.renderBounds.midX / 130)
+                let path = PKStrokePath(controlPoints: Array(s.path), creationDate: Date(timeIntervalSince1970: date + Double(n)))
+                return PKStroke(ink: s.ink, path: path, transform: s.transform.concatenating(CGAffineTransform(translationX: 0, y: y + [0, 7, -6, 4, -8, 5, 0][min(k, 6)])))
+            }
+        }
+        // Old writing, there before the page was opened for writing.
+        let old = try wavy(["on the table"], 500, from: 1000)
+        s.setDrawing(PKDrawing(strokes: old), on: page)
+        try await Task.sleep(for: .seconds(1))
+        let c = try XCTUnwrap(app.canvas.canvas)
+        func write(_ all: [PKStroke]) { c.delegate?.canvasViewDidBeginUsingTool?(c); c.drawing = PKDrawing(strokes: all); c.delegate?.canvasViewDidEndUsingTool?(c) }
+        func bounds() -> [CGRect] { s.drawing(page)!.strokes.map(\.renderBounds) }
+        let new = try wavy(["the letter you wrote"], 0, from: 5000)
+        for n in 1...new.count { write(c.drawing.strokes + [new[n - 1]]); try await Task.sleep(for: .seconds(0.03)) }
+        let before = bounds()
+        XCTAssertEqual(before.count, old.count + new.count)
+        for _ in 0..<200 where bounds() == before { try await Task.sleep(for: .seconds(0.05)) }
+        let after = bounds()
+        XCTAssertNotEqual(after, before, "nothing was tidied")
+        XCTAssertEqual(after.count, before.count)
+        XCTAssertEqual(Array(after.prefix(old.count)), Array(before.prefix(old.count)), "older writing moved")
+        func undone() -> Bool { zip(bounds(), before).allSatisfy { abs($0.midX - $1.midX) < 0.01 && abs($0.midY - $1.midY) < 0.01 } }
+        app.undo(s)
+        XCTAssertTrue(undone(), "undo is not one step")
+        try await Task.sleep(for: .seconds(4))
+        XCTAssertTrue(undone(), "it was tidied again after the undo")
+        app.redo(s); XCTAssertEqual(bounds(), after); app.undo(s)
+        app.tidiesWriting = false
+        let all = c.drawing.strokes + (try wavy(["is on the table"], 250, from: 9000)), off = all.map(\.renderBounds)
+        write(all)
+        try await Task.sleep(for: .seconds(4))
+        XCTAssertEqual(bounds(), off, "it was off")
+    }
+
+    /// A color picked on dark paper is the color that shows.
+    func testWhitePickedOnDarkPaperIsWhite() {
+        let stored = PKInkingTool.convertColor(.white, from: .dark, to: .light), shown = PKInkingTool.convertColor(stored, from: .light, to: .dark)
+        var w: CGFloat = 0
+        shown.getWhite(&w, alpha: nil)
+        XCTAssertGreaterThan(w, 0.9)
     }
 }

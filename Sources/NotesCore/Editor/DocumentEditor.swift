@@ -231,19 +231,23 @@ public struct DocumentEditor: Sendable {
     /// Returns the page to show, if one page changed.
     @discardableResult public mutating func undo() -> PageID? {
         guard let c = undoList.popLast() else { return nil }
+        let was = Set(arrangement.order)
         spareRedo = []
         c.steps.reversed().forEach { apply($0.reversed) }
         redoList.append(Change(steps: c.steps, group: nil))
         endGroup()
-        return place(c)
+        return place(c) ?? back(was)
     }
     @discardableResult public mutating func redo() -> PageID? {
         guard let c = redoList.popLast() else { return nil }
+        let was = Set(arrangement.order)
         spareRedo = []
         c.steps.forEach { apply($0) }
         undoList.append(c)
-        return place(c)
+        return place(c) ?? back(was)
     }
+    /// A page that has just come back, such as one out of the Trash.
+    private func back(_ was: Set<PageID>) -> PageID? { arrangement.order.first { !was.contains($0) } }
     private func place(_ c: Change) -> PageID? {
         for s in c.steps {
             switch s {

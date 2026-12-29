@@ -79,18 +79,20 @@ final class PicturesView: UIView {
 struct PictureMenu: View {
     @Environment(AppState.self) private var app
     let session: Session
+    var isUpright = false
     @State private var photo: PhotosPickerItem?
     @State private var choosing = false
 
     var body: some View {
-        HStack(spacing: 4) {
+        let row = isUpright ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
+        return row {
             PhotosPicker(selection: $photo, matching: .images) { label("Photos", "photo.on.rectangle") }
             Button { choosing = true } label: { label("Files", "folder") }
             PasteButton(supportedContentTypes: [.image]) { list in
                 _ = list.first?.loadDataRepresentation(for: .image) { d, _ in Task { @MainActor in await app.addPicture(d, to: session) } }
             }.labelStyle(.iconOnly).tint(Theme.accent)
         }
-        .padding(.horizontal, 10).frame(height: 48).foregroundStyle(Theme.text)
+        .padding(isUpright ? .vertical : .horizontal, isUpright ? 6 : 10).frame(width: isUpright ? 48 : nil, height: isUpright ? nil : 48).foregroundStyle(Theme.text)
         .onChange(of: photo) { _, new in
             guard let new else { return }
             photo = nil
@@ -108,7 +110,9 @@ struct PictureMenu: View {
             }
         }
     }
-    private func label(_ t: String, _ s: String) -> some View { Label(t, systemImage: s).font(.callout).padding(.horizontal, 10).frame(minHeight: 44).contentShape(Rectangle()) }
+    private func label(_ t: String, _ s: String) -> some View {
+        Group { if isUpright { Image(systemName: s).accessibilityLabel(t).frame(width: 44) } else { Label(t, systemImage: s).padding(.horizontal, 10) } }.font(.callout).frame(minHeight: 44).contentShape(Rectangle())
+    }
 }
 
 extension AppState {

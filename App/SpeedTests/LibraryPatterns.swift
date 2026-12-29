@@ -168,6 +168,40 @@ import XCTest
         XCTAssertNil(PDFContents.link(at: CGPoint(x: 400 * k, y: 400 * k), on: shown, size: page.size.cg, reach: 4))
     }
 
+    /// A long PDF whose last pages are scans, as a new note: write on it, close, open, and share it.
+    func testALongScannedPDF() async throws {
+        let bounds = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let scan = UIGraphicsImageRenderer(size: CGSize(width: 1700, height: 2200)).image { c in
+            UIColor(white: 0.93, alpha: 1).setFill(); c.fill(CGRect(x: 0, y: 0, width: 1700, height: 2200))
+            for n in 0..<40 { "Scanned line \(n) of an old handout".draw(at: CGPoint(x: 150, y: 120 + 50 * n), withAttributes: [.font: UIFont(name: "Times New Roman", size: 36)!]) }
+        }
+        let data = UIGraphicsPDFRenderer(bounds: bounds).pdfData { c in
+            for n in 1...300 { c.beginPage(); if n > 295 { scan.draw(in: bounds) } else { "PAGE \(n)".draw(at: CGPoint(x: 60, y: 60), withAttributes: [.font: UIFont.systemFont(ofSize: 24)]) } }
+        }
+        let url = try save(data, "Long.pdf"), name = UUID().uuidString, start = Date()
+        var app = await makeApp(name)
+        await app.importPDF(url, into: nil)
+        var s = try XCTUnwrap(app.model.session)
+        print("PATTERN | a 300 page PDF (\(data.count / 1000) kB) opened in \(String(format: "%.2f", Date().timeIntervalSince(start))) s")
+        XCTAssertEqual(s.editor.order.count, 300); XCTAssertEqual(s.editor.title, "Long")
+        let id = s.id
+        for n in [0, 150, 299] {
+            let p = s.editor.order[n]
+            await s.show(p)
+            s.setDrawing(PKDrawing(strokes: [stroke(CGPoint(x: 100, y: 500), CGPoint(x: 600, y: 500), .blue, width: 12)]), on: p)
+        }
+        await app.model.saveAll()
+        app = await makeApp(name)
+        await app.model.open(id)
+        s = try XCTUnwrap(app.model.session)
+        for n in [0, 150, 299] { await s.show(s.editor.order[n]); XCTAssertEqual(s.drawing(s.editor.order[n])?.strokes.count, 1, "page \(n + 1)") }
+        let again = Date(), out = try await pdf(app, s, s.editor.order)
+        print("PATTERN | shared again in \(String(format: "%.1f", Date().timeIntervalSince(again))) s")
+        XCTAssertEqual(out.pageCount, 300)
+        XCTAssertTrue(out.page(at: 150)!.string?.contains("PAGE 151") == true, "its words can still be selected")
+        for n in [0, 150, 299] { let p = Pixels(out.page(at: n)!).at(Int(262), Int(375)); XCTAssertGreaterThan(p.b, p.r + 60, "the ink is not on page \(n + 1): \(p)") }
+        let gray = Pixels(out.page(at: 299)!).at(20, 20); XCTAssertLessThan(gray.r, 245, "the scan is missing")
+    }
     func testCase35_ADifficultPDF() async throws {
         let name = UUID().uuidString, data = try difficultPDF(), url = try save(data, "Hard.pdf"), source = try XCTUnwrap(PDFDocument(data: data))
         var app = await makeApp(name)

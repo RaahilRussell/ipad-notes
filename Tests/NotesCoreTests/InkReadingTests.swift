@@ -228,11 +228,6 @@ private let cases: [Case] = [
         for n in [22, 24] {
             var p = InkPage()
             try p.update(Array(all.prefix(n)), with: reader)
-            for l in p.lines {
-                let ids = Set(l.line.strokes + l.line.sign)
-                print("REAL \(n): \(l.result.verdict) strokes \(all.indices.filter { ids.contains(all[$0].id) }) loose \(all.indices.filter { l.line.loose.contains(all[$0].id) }) size \(l.line.size)", try reader.read(all.filter { l.line.strokes.contains($0.id) }).prefix(5).map { "\($0.latex) \(($0.score * 100).rounded() / 100) least \(($0.tokens.map(\.confidence).min() ?? 0))" })
-            }
-            print("REAL \(n) alone:", try reader.read(Array(all[16..<22])).prefix(5).map { "\($0.latex) \($0.score)" })
             let answers = p.lines.compactMap { if case .answer(let q, _) = $0.result.verdict { q.text() } else { nil } }
             // The drawing takes the place where the answer would go, so then it may stay away, but never be another number.
             #expect(n == 22 ? answers == ["10"] : answers.allSatisfy { $0 == "10" })

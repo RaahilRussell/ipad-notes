@@ -48,6 +48,17 @@ private final class NumberBar: UIInputView {
     }
 }
 
+/// Escape on an attached keyboard ends typing.
+private final class TypingView: UITextView {
+    var done: (() -> Void)?
+    override var keyCommands: [UIKeyCommand]? {
+        let k = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(end))
+        k.wantsPriorityOverSystemBehavior = true
+        return [k]
+    }
+    @objc private func end() { done?() }
+}
+
 /// Everything that changes how an item looks.
 private struct Look: Equatable { var item: Item, result: String, dark: Bool, typing: Bool }
 
@@ -95,8 +106,13 @@ final class SelectionBox: UIView {
     var zoom: CGFloat = 1
     /// A 3D graph is turned by dragging inside. The edge still moves it.
     var isOpen = false
+    /// Around text being typed: only the edge moves it, and the text takes the other touches.
+    var isTyping = false
     func isOnHandle(_ p: CGPoint) -> Bool { !handle.isHidden && hypot(p.x - bounds.maxX, p.y - bounds.maxY) < 26 / zoom }
-    override func point(inside p: CGPoint, with event: UIEvent?) -> Bool { bounds.insetBy(dx: -10 / zoom, dy: -10 / zoom).contains(p) && !(isOpen && bounds.insetBy(dx: 18 / zoom, dy: 18 / zoom).contains(p)) || isOnHandle(p) }
+    override func point(inside p: CGPoint, with event: UIEvent?) -> Bool {
+        if isTyping { return bounds.insetBy(dx: -18 / zoom, dy: -18 / zoom).contains(p) && !bounds.insetBy(dx: 4, dy: 4).contains(p) }
+        return bounds.insetBy(dx: -10 / zoom, dy: -10 / zoom).contains(p) && !(isOpen && bounds.insetBy(dx: 18 / zoom, dy: 18 / zoom).contains(p)) || isOnHandle(p)
+    }
 }
 
 /// Typed text, math and shapes, above the ink. Its bounds are in page units.
@@ -106,6 +122,8 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
     var endGroup: (() -> Void)?
     /// Colors to offer for what is chosen.
     var colors: (() -> [RGBA])?
+    /// How new text looks, and what to call when older text is opened.
+    var style: (() -> TypingStyle)?, typing: ((TextBox) -> Void)?
     private(set) var page = Page()
     private(set) var selected: ItemID?
     private var results: [ItemID: LineResult] = [:], dark = false, zoom: CGFloat = 1
@@ -282,7 +300,18 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
             for g in chosen.gestures { box.addGestureRecognizer(g) }
         }
         box.isOpen = chosen?.isSolid ?? false
-        guard let i = selectedItem, editing == nil else { box.isHidden = true; return }
+        box.isTyping = editing != nil
+        if let v = editor, editing != nil {
+            // Text can be moved and made wider while it is typed.
+            box.isHidden = false
+            box.frame = v.frame.insetBy(dx: -8, dy: -6)
+            if case .text? = typed(editing) { box.handle.isHidden = false } else { box.handle.isHidden = true }
+            box.zoom = zoom
+            box.fit(zoom: max(zoom, 0.1))
+            insertSubview(box, belowSubview: v)
+            return
+        }
+        guard let i = selectedItem else { box.isHidden = true; return }
         box.isHidden = false
         box.frame = ItemDrawing.frame(i, results[i.id]).insetBy(dx: -4, dy: -4)
         if case .math = i { box.handle.isHidden = true } else { box.handle.isHidden = false }
@@ -290,7 +319,7 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         box.fit(zoom: max(zoom, 0.1))
         bringSubviewToFront(box)
     }
-    @objc private func boxTapped() { showMenu() }
+    @objc private func boxTapped() { if editing == nil { showMenu() } }
     var editorFrame: CGRect? { editor?.frame }
     func showMenu() {
         guard selectedItem != nil else { return }
@@ -299,17 +328,31 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
     @objc private func moved(_ g: UIPanGestureRecognizer) {
         switch g.state {
         case .began:
-            guard let i = selectedItem else { return }
+            guard let i = editing == nil ? selectedItem : typed(editing) else { return }
             start = (i, box.isOnHandle(g.location(in: box)))
             menu.dismissMenu()
         case .changed:
             guard let s = start else { return }
-            let d = g.translation(in: self), new = s.resizing ? Self.resized(s.item, d) : s.item.moved(Double(d.x), Double(d.y))
+            let d = g.translation(in: self), new = s.resizing ? Self.resized(s.item, d) : onPage(s.item, d)
+            if draft?.id == new.id { draft = new; placeEditor(); placeBox(); return }
             replace(new, group: "move \(new.id)")
         default:
             start = nil
             endGroup?()
         }
+    }
+    /// Some of it always stays on the page, or it could not be taken back.
+    private func onPage(_ i: Item, _ d: CGPoint) -> Item {
+        let f = frame(of: i), w = page.size.width, h = page.size.height, keep = 40.0
+        let x = min(max(Double(d.x), keep - Double(f.maxX)), w - keep - Double(f.minX)), y = min(max(Double(d.y), keep * 0.6 - Double(f.maxY)), h - keep * 0.6 - Double(f.minY))
+        return i.moved(x, y)
+    }
+    /// Changes the text being typed or chosen.
+    func restyleText(_ s: TypingStyle) {
+        guard let id = editing ?? selected, case .text(let t)? = typed(id) else { return }
+        let new = Item.text(s.on(t))
+        if let v = editor, editing == id { v.font = ItemDrawing.font(s.on(t)); v.textColor = s.color.ui(dark: dark) }
+        if draft?.id == id { draft = new; placeEditor(); placeBox() } else { replace(new, group: nil) }
     }
     private static func resized(_ i: Item, _ d: CGPoint) -> Item {
         switch i {
@@ -384,7 +427,7 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
     func add(math: Bool, at p: CGPoint) {
         finishEditing()
         let w = Double(page.size.width), x = min(max(Double(p.x), 8), w - 60), y = min(max(Double(p.y) - 14, 0), Double(page.size.height) - 30)
-        let i: Item = math ? .math(MathLine(frame: Rect(x: x, y: y, width: 200, height: 30), source: "")) : .text(TextBox(frame: Rect(x: x, y: y, width: min(360, w - x - 8), height: 0), text: ""))
+        let i: Item = math ? .math(MathLine(frame: Rect(x: x, y: y, width: 200, height: 30), source: "")) : .text((style?() ?? TypingStyle()).on(TextBox(frame: Rect(x: x, y: y, width: min(360, w - x - 8), height: 0), text: "")))
         draft = i
         edit(i.id)
     }
@@ -393,7 +436,8 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         finishEditing()
         draft = new
         guard let i = typed(id) else { return }
-        let v = UITextView()
+        let v = TypingView()
+        v.done = { [weak self] in self?.finishEditing() }
         v.backgroundColor = .clear
         v.textContainerInset = .zero
         v.textContainer.lineFragmentPadding = 0
@@ -402,6 +446,7 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         v.tintColor = Theme.accentUI
         switch i {
         case .text(let t):
+            if new == nil { typing?(t) }
             v.font = ItemDrawing.font(t)
             v.textColor = t.color.ui(dark: dark)
             v.text = t.text
@@ -450,6 +495,7 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         default: break
         }
         bringSubviewToFront(v)
+        if box.isTyping { box.frame = v.frame.insetBy(dx: -8, dy: -6); box.fit(zoom: max(zoom, 0.1)) }
     }
     func textViewDidChangeSelection(_ v: UITextView) {
         (v.inputAccessoryView as? NumberBar)?.refresh(v)

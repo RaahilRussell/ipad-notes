@@ -469,9 +469,9 @@ final class PageStackView: UIView, UIScrollViewDelegate, UIPencilInteractionDele
     // MARK: Pencil
 
     func pencilInteraction(_ i: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
-        if UIPencilInteraction.preferredTapAction != .ignore { app.tools.switchEraser() }
+        app.pencil(UIPencilInteraction.preferredTapAction, at: tap.timestamp)
     }
     func pencilInteraction(_ i: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
-        if squeeze.phase == .ended, UIPencilInteraction.preferredSqueezeAction != .ignore { app.tools.switchEraser() }
+        if squeeze.phase == .ended { app.pencil(UIPencilInteraction.preferredSqueezeAction, at: squeeze.timestamp) }
     }
 }

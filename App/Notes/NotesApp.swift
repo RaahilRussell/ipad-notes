@@ -118,6 +118,20 @@ final class AppState {
 
     // MARK: Undo
 
+    /// A double tap or squeeze of the Pencil: to the eraser, and back to the same pen. Two parts of the screen may hear of the same tap, and it counts once.
+    func pencil(_ action: UIPencilPreferredAction, at time: TimeInterval) {
+        guard !isReading, abs(time - lastPencil) > 0.05 else { return }
+        lastPencil = time
+        switch action {
+        case .ignore: break
+        case .switchPrevious: tools.pickPrevious()
+        // The person asked the iPad for the palette or its colors: bring it out, or put it away.
+        case .showColorPalette, .showInkAttributes, .showContextualPalette: tools.palette.isTucked.toggle()
+        default: tools.switchEraser()
+        }
+    }
+    @ObservationIgnored private var lastPencil: TimeInterval = -1
+
     /// A stroke still being drawn is dropped first, or it would come back with the ink that was undone.
     func undo(_ s: Session) { guard !isReading else { return }; canvas.settle(); s.undo(); canvas.catchUp() }
     func redo(_ s: Session) { guard !isReading else { return }; canvas.settle(); s.redo(); canvas.catchUp() }
@@ -126,6 +140,8 @@ final class AppState {
 
     func quickNote(in folder: FolderID?) async {
         let name = "Note " + Date().formatted(.dateTime.month(.abbreviated).day())
+        // A new note is ready for the pen, whatever was used last.
+        tools.pick(.writing)
         await model.create(title: name, folder: folder, quick: true)
     }
 
@@ -171,7 +187,7 @@ final class AppState {
     func tell(_ s: String) {
         hint = s
         hinting?.cancel()
-        hinting = Task { try? await Task.sleep(for: .seconds(2)); if !Task.isCancelled { hint = nil } }
+        hinting = Task { try? await Task.sleep(for: .seconds(3.5)); if !Task.isCancelled { hint = nil } }
         UIAccessibility.post(notification: .announcement, argument: s)
     }
     @ObservationIgnored private var hinting: Task<Void, Never>?
@@ -269,7 +285,7 @@ struct RootView: View {
                 ProgressView().frame(maxHeight: .infinity)
             }
             VStack(spacing: 10) {
-                if let h = app.hint { Text(h).font(.callout).foregroundStyle(Theme.text).padding(.horizontal, 16).padding(.vertical, 10).card().allowsHitTesting(false).transition(.opacity) }
+                if let h = app.hint { Text(h).font(.callout).foregroundStyle(Theme.text).padding(.horizontal, 16).padding(.vertical, 10).card().allowsHitTesting(false).accessibilityElement(children: .ignore).accessibilityLabel(h).accessibilityAddTraits(.isStaticText).transition(.opacity) }
                 if let n = app.model.notice {
                     HStack(spacing: 12) {
                         Text(n).font(.callout).foregroundStyle(Theme.text)
