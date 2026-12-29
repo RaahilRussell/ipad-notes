@@ -64,7 +64,10 @@ import XCTest
         let p = start(), app = p.app
         seesTheNote(app)
         XCTAssertFalse(app.buttons["Choose Folder…"].exists)
-        p.open("One folder"); p.expect(strokes: 2); p.marks(1); p.library()
+        p.open("One folder"); p.expect(strokes: 2)
+        // marks(1) assumes an empty page. Append to the two strokes verified above.
+        p.draw(0.2, 0.46, 0.7, 0.46)
+        p.expect(strokes: 3); p.library()
     }
     /// The app was deleted, so it is empty until the same folder is picked.
     func testStep3_AfterDeletingTheAppTheSameFolderBringsEverythingBack() {
