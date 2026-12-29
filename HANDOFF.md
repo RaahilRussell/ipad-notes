@@ -1,6 +1,19 @@
 # Handoff
 
-## Newest, 2026-12-29, 3 PM EST: branch `claude/project-thread-ma6lvf`
+## Newest, 2026-12-29, 3:30 PM EST: branch `claude/cable-build-14`
+
+The code of `claude/project-thread-ma6lvf` (581b398), built and signed on the owner's Mac. No app code was changed. **It is not on the iPad yet.** Ask the owner before installing.
+
+- **Signed app, only on that Mac:** `/Users/raahil/ipadnotes/ipad-notes-cable/build/Ready/Notes.app`, build 14.
+- **The app on the iPad is `private.notes.ipad.28N3GP9MWX`** (build 3, read from the iPad itself), not the project's `private.notes.ipad`. Set that ID before signing. With the plain ID a second, empty app appears.
+- That is also the ID the notes below say SideStore makes from `private.notes.ipad`. So a SideStore install may replace the cable copy, and not sit beside it as stated below and in MAC.md. Not tried. Copy the notes off first.
+- The signing profile ends 2027-01-05, 03:01 UTC (January 4, 10:01 PM EST). Installing this build does not extend that: only a new profile does.
+
+**Checked on the 13-inch simulator, iPadOS 26.5:** 7 writing tests (two-finger undo, pinch, zoom and turning, mixed undo and redo, force quit), the three steps of Choose Folder (pick, update, delete and pick again) and all 10 `FolderPatterns` pass. 349 core tests pass on the Mac. A copy of the iPad's notes of 1:20 AM opens, its ink shows, and opening it changed no file. Not run: the other screen and inside tests, landscape, speed. The iPad has iPadOS 27.2, which was not tested.
+
+**To install:** copy `Library` from the app's data container (`devicectl device copy from --domain-type appDataContainer --domain-identifier private.notes.ipad.28N3GP9MWX`), check that it can be read, `devicectl device install app` over the old one, copy again and compare. Never uninstall.
+
+## Earlier, 2026-12-29, 3 PM EST: branch `claude/project-thread-ma6lvf`
 
 Continue here. It is build 13 (`claude/project-thread-juy10f`, abb4f45) with a round-trip simulator and fixes for four bugs it found. **There is no install file with these fixes yet, and nothing here has run on a real iPad.**
 
