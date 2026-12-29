@@ -64,22 +64,23 @@ import XCTest
     }
     /// Puts a menu away.
     private func close(_ p: Person) { p.tapPage(0.3, 0.75); p.wait(0.8) }
-    /// Two fingers undo and zoom, and never write.
+    /// Two fingers undo and zoom, and never write. On the window, because XCTest does not always find room on the page.
     func testTwoFingers() {
-        let p = Person()
+        let p = Person(), all = p.app.windows.firstMatch
         p.newNote()
-        p.draw(0.2, 0.4, 0.7, 0.4); p.wait(1)
-        print("PATTERN fingers: before \(p.strokes())")
-        p.canvas.tap(withNumberOfTaps: 1, numberOfTouches: 2); p.wait(1)
-        print("PATTERN fingers: after undo \(p.strokes())")
-        p.draw(0.2, 0.5, 0.7, 0.5); p.wait(1)
-        p.canvas.pinch(withScale: 1.6, velocity: 2); p.wait(1)
-        print("PATTERN fingers: after pinch \(p.zoom), strokes \(p.strokes())")
-        // The whole window, in case the page cannot be used.
-        p.app.windows.firstMatch.pinch(withScale: 0.6, velocity: -2); p.wait(1)
-        print("PATTERN fingers: window pinch \(p.zoom), strokes \(p.strokes())")
-        p.app.windows.firstMatch.tap(withNumberOfTaps: 1, numberOfTouches: 2); p.wait(1)
-        print("PATTERN fingers: window undo \(p.strokes())")
+        p.draw(0.2, 0.4, 0.7, 0.4); p.draw(0.2, 0.6, 0.7, 0.6)
+        p.expect(strokes: 2)
+        all.pinch(withScale: 1.8, velocity: 2); p.wait(1)
+        print("PATTERN fingers: pinched out \(p.zoom), strokes \(p.strokes())")
+        XCTAssertNotEqual(p.zoom, "100%", "Two fingers zoom")
+        p.tap(p.zoom)
+        p.expect(strokes: 2, nil, "Zooming leaves no ink and takes none.")
+        all.tap(withNumberOfTaps: 1, numberOfTouches: 2)
+        p.expect(strokes: 1, nil, "Two fingers undo.")
+        all.tap(withNumberOfTaps: 1, numberOfTouches: 3)
+        p.expect(strokes: 2, nil, "Three fingers redo.")
+        p.draw(0.2, 0.5, 0.7, 0.5)
+        p.expect(strokes: 3, nil, "The pen still writes.")
     }
     func testUpright() { XCUIDevice.shared.orientation = .portrait; tour(Person(), "upright-") }
     func testOnItsSide() {
