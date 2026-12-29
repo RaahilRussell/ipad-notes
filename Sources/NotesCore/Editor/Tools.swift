@@ -20,6 +20,7 @@ public enum Tool: String, Codable, Sendable, CaseIterable {
 }
 public enum WritingKind: String, Codable, Sendable, CaseIterable { case pen, pencil, highlighter }
 public enum PenType: String, Codable, Sendable, CaseIterable { case ball, fountain, brush, crayon, monoline }
+public enum InkAnswerMode: String, Sendable, CaseIterable { case auto, suggest, off }
 public enum EraserMode: String, Codable, Sendable, CaseIterable { case precise, stroke }
 
 public struct WritingStyle: Hashable, Codable, Sendable {
@@ -63,6 +64,15 @@ public struct ToolState: Hashable, Codable, Sendable {
     public var scribbleErases = true, holdMakesShapes = true, fingerDraws = false, isCompact = false, degrees = false
     /// Answers handwritten sums that end in =.
     public var answersInk = true
+    // Optional so older saved tool palettes decode without losing any custom settings.
+    private var suggestsInk: Bool?
+    public var inkAnswerMode: InkAnswerMode {
+        get { answersInk ? (suggestsInk == true ? .suggest : .auto) : .off }
+        set {
+            answersInk = newValue != .off
+            suggestsInk = newValue == .suggest ? true : nil
+        }
+    }
     private var before: Tool?
     public init() {}
 

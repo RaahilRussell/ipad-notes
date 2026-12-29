@@ -108,22 +108,34 @@ public final class DocumentSession<Drawing> {
 
     /// Gets the pages around ready, and lets go of far ones.
     private func tidy() async {
-        var near: Set<PageID> { Set([current, neighbor(-1), neighbor(1)].compactMap { $0 }).union(seen) }
-        // Asked again each time, because scrolling goes on while a page loads.
+        // Refresh after every suspension. Scrolling and page order can change during a load.
         var tried: Set<PageID> = []
-        while let n = near.first(where: { states[$0] == nil && !tried.contains($0) }) { tried.insert(n); await load(n) }
+        var keep: Set<PageID>
+        while true {
+            let page = current, order = editor.order
+            keep = seen
+            keep.insert(page)
+            if let i = order.firstIndex(of: page) {
+                if i > 0 { keep.insert(order[i - 1]) }
+                if i + 1 < order.count { keep.insert(order[i + 1]) }
+            }
+            guard let n = keep.first(where: { states[$0] == nil && !tried.contains($0) }) else { break }
+            tried.insert(n)
+            await load(n)
+        }
         // A running save may not be on disk yet, so wait for "saved" before freeing anything.
         guard saveState == .saved, !editor.hasUnsaved else { return }
         // On a copy, so that the screens hear of it once, and only if something went.
-        let far = Set(states.keys.filter { !near.contains($0) && $0 != current && states[$0]?.canEdit == true })
+        var far: Set<PageID> = []
+        for (id, state) in states where state.canEdit && !keep.contains(id) { far.insert(id) }
         if !far.isEmpty {
             var e = editor
-            far.forEach { sizes[$0] = editor.page($0)?.size ?? sizes[$0] }
+            far.forEach { sizes[$0] = e.page($0)?.size ?? sizes[$0] }
             e.unload(far)
             let gone = far.filter { e.page($0) == nil }
             if !gone.isEmpty { editor = e; gone.forEach { states[$0] = nil } }
         }
-        dropUnusedInk()
+        if !inks.isEmpty { dropUnusedInk() }
     }
     public func retry(_ p: PageID) async {
         states[p] = nil

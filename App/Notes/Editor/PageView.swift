@@ -98,7 +98,7 @@ struct PageView: UIViewRepresentable {
                 Task { done(await v.app.pictures.image(file, in: v.session)) }
             }
             c.math.graph = { [weak self, weak c] l, copy in if self?.mayChange == true { c?.items.addGraph(of: copy, under: l.frame) } }
-            c.math.retype = { [weak self] in self?.retype($0) }
+            c.math.retype = { [weak self] in self?.retype($0, source: $1) }
             c.items.endGroup = { [weak self] in self?.view?.session.change { $0.endGroup() } }
 
             let watch = UILongPressGestureRecognizer(target: self, action: #selector(watched))
@@ -311,7 +311,7 @@ struct PageView: UIViewRepresentable {
 
         // MARK: Handwritten math
 
-        private struct Asked: Equatable { var page: PageID, ink: InkID?, typed: [InkPage.Typed], degrees: Bool, dark: Bool }
+        private struct Asked: Equatable { var page: PageID, ink: InkID?, typed: [InkPage.Typed], degrees: Bool, dark: Bool, mode: InkAnswerMode }
         /// Answers written sums, a moment after the writing stops.
         private func readMath(_ page: Page) {
             guard let c = canvas, let v = view else { return }
@@ -324,7 +324,7 @@ struct PageView: UIViewRepresentable {
             let typed = page.items.compactMap { i -> InkPage.Typed? in
                 if case .math(let m) = i { InkPage.Typed(frame: Rect(c.items.frame(of: i)), source: m.source) } else { nil }
             }
-            let new = Asked(page: page.id, ink: shownInk, typed: typed, degrees: v.app.tools.degrees, dark: dark)
+            let new = Asked(page: page.id, ink: shownInk, typed: typed, degrees: v.app.tools.degrees, dark: dark, mode: v.app.tools.inkAnswerMode)
             guard new != asked else { return }
             let turned = asked?.page != new.page
             if turned { c.math.show([], dark: dark) }
@@ -334,23 +334,24 @@ struct PageView: UIViewRepresentable {
             reading = Task { [weak self] in
                 do {
                     if !turned { try await Task.sleep(for: .seconds(0.45)) }
-                    let r = try await math.lines(new.page, ink, typed: typed, degrees: new.degrees)
+                    let r = try await math.lines(new.page, ink, typed: typed, degrees: new.degrees, revision: new.ink)
                     try Task.checkCancellation()
                     guard let self, self.asked == new else { return }
-                    self.canvas?.math.show(r.lines, dark: new.dark)
+                    self.canvas?.math.show(r.lines.map { $0.presented(on: new.page, mode: new.mode) }, dark: new.dark)
                     if r.failed { app.mathFailed() }
                 } catch {}
             }
         }
         /// The written line goes, and the same math comes back typed, ready to correct. One undo step.
-        private func retype(_ l: WrittenLine) {
+        private func retype(_ l: WrittenLine, source: String) {
             guard mayChange, let c = canvas, let v = view, let p = shown, let math = v.app.math else { return }
             commit()
+            guard !penDown, let id = l.revision, id == shownInk, c.math.lines.contains(l), !l.indices.isEmpty else { return }
             let ink = last
             Task { [weak self] in
-                let left = await math.without(l.strokes, ink, on: p)
-                guard let left, let self, self.shown == p, self.last == ink, self.mayChange else { return }
-                let m = MathLine(frame: Rect(x: Double(l.frame.minX), y: Double(l.frame.minY), width: 200, height: 30), source: l.source)
+                let left = await math.without(l.indices, ink)
+                guard let left, let self, self.shown == p, self.shownInk == id, !self.penDown, !self.changed, self.last == ink, self.mayChange else { return }
+                let m = MathLine(frame: Rect(x: Double(l.frame.minX), y: Double(l.frame.minY), width: 200, height: 30), source: source)
                 self.write(left) { $0.items.append(.math(m)) }
                 v.app.tools.pick(.math)
                 c.items.edit(m.id)

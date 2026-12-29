@@ -194,7 +194,11 @@ import XCTest
     func testInsertSpace() {
         let p = Person()
         p.newNote()
-        p.write("Text", "alpha", 0.3, 0.3); p.tapPage(0.6, 0.55)
+        p.write("Text", "alpha", 0.3, 0.3)
+        // The software keyboard can cover the lower page. Switch tools to commit
+        // the first box before placing the second, with either keyboard setting.
+        p.tap("Lasso")
+        XCTAssertTrue(p.app.textViews.firstMatch.waitForNonExistence(timeout: 5))
         p.write("Text", "beta", 0.3, 0.5)
         p.tap("Lasso")
         p.wait(1.2)

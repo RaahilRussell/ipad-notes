@@ -8,9 +8,21 @@ struct WrittenLine: Equatable {
     var show: Show
     /// What was read, such as "5+5=".
     var source: String
-    var strokes: Set<StrokeID>
+    /// Positions belong only to this exact revision, even after another page is read.
+    var revision: InkID?, indices: Set<Int>
     /// Around the writing, and where the answer goes.
     var frame: CGRect, place: AnswerPlace
+
+    // Persist only an opaque fingerprint, never the contents of the equation.
+    var suggestion: String?
+    func presented(on page: PageID, mode: InkAnswerMode) -> Self {
+        guard mode == .suggest, !text.isEmpty else { return self }
+        let identity = "\(page)|\(frame.midX.rounded())|\(frame.midY.rounded())|\(source)|\(text)"
+        let key = "acceptedInk." + SHA256.text(Data(identity.utf8))
+        var copy = self
+        copy.suggestion = UserDefaults.standard.bool(forKey: key) ? nil : key
+        return copy
+    }
 
     var text: String { if case .answer(let s) = show { s } else { "" } }
     var font: UIFont {
@@ -83,19 +95,22 @@ actor PageMath {
         math = WrittenMath(reader: r)
     }
 
-    private func ink(_ d: PKDrawing, _ page: PageID) -> [InkStroke] {
+    private func ink(_ d: PKDrawing, _ page: PageID) -> ([InkStroke], [StrokeID: (index: Int, pieces: Int)]) {
         let known = self.known[page] ?? [:]
+        var owner: [StrokeID: (index: Int, pieces: Int)] = [:]
         var used: [Key: [InkStroke]] = [:], out: [InkStroke] = []
-        for s in d.strokes where s.kind != .highlighter {
+        for (index, s) in d.strokes.enumerated() where s.kind != .highlighter {
             let k = Key(s)
-            let made = used[k] ?? known[k] ?? Self.points(s)
-            used[k] = made
+            // A duplicate path in the same drawing still needs distinct IDs.
+            let made = used[k] == nil ? (known[k] ?? Self.points(s)) : Self.points(s)
+            if used[k] == nil { used[k] = made }
+            for piece in made { owner[piece.id] = (index, made.count) }
             out += made
         }
         // A long note must not fill the memory.
         if self.known.count > 12 { self.known = [:] }
         self.known[page] = used
-        return out
+        return (out, owner)
     }
     /// A stroke that was partly erased gives one piece for each part that is left.
     private static func points(_ s: PKStroke) -> [InkStroke] {
@@ -115,8 +130,9 @@ actor PageMath {
     }
 
     /// Throws only if it was cancelled, because the writing went on.
-    func lines(_ page: PageID, _ d: PKDrawing, typed: [InkPage.Typed], degrees: Bool) async throws -> (lines: [WrittenLine], failed: Bool) {
-        let strokes = ink(d, page), found = try await math.update(page, strokes: strokes, typed: typed, degrees: degrees)
+    func lines(_ page: PageID, _ d: PKDrawing, typed: [InkPage.Typed], degrees: Bool, revision: InkID? = nil) async throws -> (lines: [WrittenLine], failed: Bool) {
+        let (strokes, owner) = ink(d, page)
+        let found = try await math.update(page, strokes: strokes, typed: typed, degrees: degrees)
         let byID = Dictionary(strokes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         func box(_ id: StrokeID) -> CGRect? {
             guard let p = byID[id]?.points, let a = p.first else { return nil }
@@ -132,17 +148,18 @@ actor PageMath {
             case .graph(let f): if let c = f.copy { show = .graph(c) } else { return nil }
             case .set, .silent: return nil
             }
-            return WrittenLine(show: show, source: l.result.source ?? "", strokes: Set(l.line.strokes + l.line.sign), frame: l.line.frame.cg, place: l.line.answer)
+            // Avoid removing an unrelated fragment of a partly erased stroke.
+            let ids = Set(l.line.strokes + l.line.sign)
+            let parts = ids.compactMap { owner[$0] }
+            let groups = Dictionary(grouping: parts) { $0.index }
+            let complete = parts.count == ids.count && groups.values.allSatisfy { $0.first?.pieces == $0.count }
+            return WrittenLine(show: show, source: l.result.source ?? "", revision: revision, indices: complete ? Set(groups.keys) : [], frame: l.line.frame.cg, place: l.line.answer)
         }
         return (out, found.readerFailed)
     }
     /// The strokes of a page that are not part of a line, to replace the line with typed math. Nil if none of the line was found.
-    func without(_ ids: Set<StrokeID>, _ d: PKDrawing, on page: PageID) -> PKDrawing? {
-        let known = known[page] ?? [:], left = PKDrawing(strokes: d.strokes.filter { s in
-            guard s.kind != .highlighter else { return true }
-            let mine = (known[Key(s)] ?? []).map(\.id)
-            return mine.isEmpty || !mine.allSatisfy(ids.contains)
-        })
+    func without(_ indices: Set<Int>, _ d: PKDrawing) -> PKDrawing? {
+        let left = PKDrawing(strokes: d.strokes.enumerated().compactMap { indices.contains($0.offset) ? nil : $0.element })
         return left.strokes.count < d.strokes.count ? left : nil
     }
 }
@@ -152,7 +169,7 @@ final class WrittenMathView: UIView, UIEditMenuInteractionDelegate {
     private(set) var lines: [WrittenLine] = []
     private var dark = false, views: [LineView] = [], zoom: CGFloat = 1, chosen: WrittenLine?
     /// Replaces a line with typed math.
-    var retype: ((WrittenLine) -> Void)?
+    var retype: ((WrittenLine, String) -> Void)?
     /// Puts a graph of a line under it.
     var graph: ((WrittenLine, GraphCopy) -> Void)?
     private lazy var menu = UIEditMenuInteraction(delegate: self)
@@ -166,7 +183,8 @@ final class WrittenMathView: UIView, UIEditMenuInteractionDelegate {
             backgroundColor = .clear
             isOpaque = false
             isAccessibilityElement = true
-            accessibilityLabel = l.spoken
+            accessibilityLabel = l.suggestion == nil ? l.spoken : "Suggested " + l.spoken + ". Tap to accept."
+            if l.suggestion != nil { alpha = 0.55 }
             accessibilityTraits = .button
         }
         required init?(coder: NSCoder) { nil }
@@ -222,6 +240,14 @@ final class WrittenMathView: UIView, UIEditMenuInteractionDelegate {
         }
     }
     func showMenu(_ l: WrittenLine) {
+        if let key = l.suggestion, let index = lines.firstIndex(of: l) {
+            UserDefaults.standard.set(true, forKey: key)
+            var accepted = lines
+            accepted[index].suggestion = nil
+            show(accepted, dark: dark)
+            UIAccessibility.post(notification: .announcement, argument: "Answer accepted")
+            return
+        }
         chosen = l
         menu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: CGPoint(x: l.answerFrame.midX, y: l.answerFrame.minY)))
     }
@@ -232,7 +258,8 @@ final class WrittenMathView: UIView, UIEditMenuInteractionDelegate {
         if case .trouble(let why) = l.show { all.append(UIAction(title: why, attributes: .disabled) { _ in }) }
         if case .graph(let c) = l.show { all.append(UIAction(title: "Make Graph") { [weak self] _ in self?.graph?(l, c) }) }
         if !l.text.isEmpty { all.append(UIAction(title: "Copy Answer") { _ in UIPasteboard.general.string = l.text }) }
-        if !l.source.isEmpty { all.append(UIAction(title: "Change to Typed Math") { [weak self] _ in self?.retype?(l) }) }
+        if !l.source.isEmpty, !l.indices.isEmpty { all.append(UIAction(title: "Change to Typed Math") { [weak self] _ in self?.retype?(l, l.source) }) }
+        all.append(contentsOf: correctionActions(for: l))
         return UIMenu(children: all)
     }
 }

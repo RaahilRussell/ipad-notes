@@ -133,7 +133,14 @@ struct EditorScreen: View {
             BookmarkButton(session: session, locked: locked)
             PaperMenu(session: session, locked: locked)
             Toggle("Scroll Through Pages", isOn: Binding { app.scrollsPages } set: { app.scrollsPages = $0 })
-            Toggle("Answer Handwritten Math", isOn: Binding { app.tools.answersInk } set: { app.tools.answersInk = $0 })
+            Menu("Answer Handwritten Math") {
+                Picker("Answer Handwritten Math", selection: Binding { app.tools.inkAnswerMode } set: { app.tools.inkAnswerMode = $0 }) {
+                    Text("Auto").tag(InkAnswerMode.auto)
+                    Text("Suggest").tag(InkAnswerMode.suggest)
+                    Text("Off").tag(InkAnswerMode.off)
+                }.pickerStyle(.inline)
+                Text("In Suggest mode, tap a faint answer to keep it and include it in PDFs.")
+            }
             Toggle("Angles in Degrees", isOn: Binding { app.tools.degrees } set: { app.tools.degrees = $0 })
             Toggle("Compact Mode", isOn: Binding { app.tools.isCompact } set: { app.tools.isCompact = $0 })
             Divider()
