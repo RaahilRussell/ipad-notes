@@ -1,6 +1,28 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// The system's folder picker. SwiftUI's own `fileImporter` does not open inside a screen that has another one, as the library and Settings do.
+private struct FolderPicker: UIViewControllerRepresentable {
+    let picked: (URL) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(picked) }
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let c = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
+        c.delegate = context.coordinator
+        return c
+    }
+    func updateUIViewController(_ c: UIDocumentPickerViewController, context: Context) {}
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let picked: (URL) -> Void
+        init(_ picked: @escaping (URL) -> Void) { self.picked = picked }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { if let u = urls.first { picked(u) } }
+    }
+}
+private extension View {
+    func folderPicker(_ shows: Binding<Bool>, _ picked: @escaping (URL) -> Void) -> some View {
+        sheet(isPresented: shows) { FolderPicker { u in shows.wrappedValue = false; picked(u) }.ignoresSafeArea() }
+    }
+}
+
 /// In Settings: where the notes are, and how to change it.
 struct NotesPlaceSection: View {
     @Environment(AppState.self) private var app
@@ -12,9 +34,7 @@ struct NotesPlaceSection: View {
         Section {
             LabeledContent("Kept in", value: app.place.isShared ? "“\(app.place.name)” in Files" : "This app")
             Button(app.place.isShared ? "Choose Another Folder…" : "Keep Notes in a Folder…") { choosing = true }
-                .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { r in
-                    if case .success(let u) = r { done(); Task { await app.keepNotes(in: u) } }
-                }
+                .folderPicker($choosing) { u in done(); Task { await app.keepNotes(in: u) } }
             if app.place.isShared {
                 Button("Keep Notes in the App Again…") { asking = true }
                     .confirmationDialog("Keep notes in the app again?", isPresented: $asking, titleVisibility: .visible) {
@@ -46,7 +66,7 @@ struct FolderOffer: View {
                 IconButton(name: "Not Now", symbol: "xmark", tint: Theme.small) { withAnimation(.easeOut(duration: 0.2)) { app.place.closeOffer() } }
             }
             .padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 8).background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.menuCorner))
-            .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { r in if case .success(let u) = r { Task { await app.keepNotes(in: u) } } }
+            .folderPicker($choosing) { u in Task { await app.keepNotes(in: u) } }
         }
     }
 }
@@ -80,7 +100,7 @@ struct FolderMissing: View {
             Button("Open the Older Copy in the App…") { asking = true }.font(.callout).frame(minHeight: 44)
         }
         .disabled(isBusy).padding(28).frame(maxWidth: 480).card().padding(20).frame(maxHeight: .infinity)
-        .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { r in if case .success(let u) = r { run { await app.chooseAgain(u) } } }
+        .folderPicker($choosing) { u in run { await app.chooseAgain(u) } }
         .confirmationDialog("Open the older copy?", isPresented: $asking, titleVisibility: .visible) {
             Button("Open the Older Copy") { run { await app.openAppCopy() } }
         } message: { Text("It has your notes as they were when you moved them to the folder, without anything newer. If you find the folder later, both are put together.") }
