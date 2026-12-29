@@ -65,14 +65,26 @@ import XCTest
     /// Puts a menu away.
     private func close(_ p: Person) { p.tapPage(0.3, 0.75); p.wait(0.8) }
     func testProbe() {
-        for way in 0..<5 {
+        for way in 5..<8 {
             let p = Person()
             p.app.terminate(); p.app.launchEnvironment["NOTES_PROBE"] = "\(way)"; p.app.launch(); p.wait(1)
             p.newNote()
             p.write("Text", "abc", 0.25, 0.25); p.tap("Write"); p.wait(1.5)
             p.tap("Options"); p.wait(1)
             print("PATTERN probe way \(way): keyboards \(p.app.keyboards.count)")
-            if way < 2 { picture("probe-\(way)") }
+        }
+        for way in [6, 10, 11, 12, 13] {
+            let p = Person()
+            p.app.terminate(); p.app.launchEnvironment["NOTES_PROBE"] = "\(way)"; p.app.launch(); p.wait(1)
+            p.newNote()
+            p.draw(0.2, 0.4, 0.7, 0.4); p.wait(1)
+            print("PATTERN fingers way \(way): before \(p.strokes())")
+            if way == 6 {
+                let t = p.app.debugDescription.components(separatedBy: "\n")
+                for l in t { print("PATTERN tree " + l.prefix(230)) }
+            }
+            p.canvas.tap(withNumberOfTaps: 1, numberOfTouches: 2); p.wait(1)
+            print("PATTERN fingers way \(way): after \(p.strokes())")
         }
     }
     func testUpright() { XCUIDevice.shared.orientation = .portrait; tour(Person(), "upright-") }

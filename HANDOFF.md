@@ -1,8 +1,8 @@
 # Handoff
 
-## Newest, 2026-12-29, 5 AM EST: branch `claude/project-thread-juy10f`
+## Newest, 2026-12-29, 7 AM EST: branch `claude/project-thread-juy10f`
 
-Continue here. It holds everything from `claude/letters-in-math` (fcf45a4), the finished recording and transcripts, and the **Ask AI sidebar**. The spec is [docs/ask-ai-spec.md](docs/ask-ai-spec.md). All of it was made in the cloud: the core tests pass on Linux and the app compiles on a GitHub Mac, but **nothing here has run on a simulator or an iPad.**
+Continue here. It holds everything from `claude/letters-in-math` (fcf45a4), the finished recording and transcripts, and the **Ask AI sidebar**. The spec is [docs/ask-ai-spec.md](docs/ask-ai-spec.md). The whole app was then audited, and it ran on a GitHub simulator. **Nothing here has run on a real iPad.** Do not install the file of build 10 or older: see the audit below.
 
 **Install file.** Change `.github/build-request` and push. A GitHub Mac makes `Notes.ipa` in about 2 minutes and keeps it with the run on the Actions page for 7 days. (Runs 6, 9 and 10 also made draft releases. That step is gone, because cloud sessions are not allowed to make releases. The drafts can be deleted.) A cloud session can download the file only if its network allows `*.blob.core.windows.net`. The account has few free Mac minutes, so do this sparingly and never turn on paid usage.
 
@@ -12,13 +12,23 @@ Continue here. It holds everything from `claude/letters-in-math` (fcf45a4), the 
 
 **The scroll handle is off** (`AppState.showsHandle`), because two-finger tests failed since it came. It is now a strip of 34 points and not the whole page area, which may be the fix. Turn it on only after those tests pass.
 
-To test, in this order:
+**Simulator in the cloud.** Change `.github/simulator-request` and push. The first line names the jobs (`pictures screens inside`), the others the tests. Results and small pictures are in the job's log. The free Mac minutes are few: ask for single tests. The `inside` job hung twice in the middle, so give it one or two classes at a time.
 
-1. `tools/test-app.sh inside` and `tools/test-app.sh screens`, all of them. First the four two-finger tests listed below, and `testTheNumberSlider`, which failed once.
-2. By hand, on its side, upright, and in a half window: open, resize and close the sidebar while writing; the transcript panel, which nobody has looked at.
-3. The list at the end of the spec, on the real iPad with the owner's accounts.
-4. Speed, with the sidebar closed and open.
-5. Known and left alone: `SoundPatterns/testRecordWritePauseAndPlay` expects 7.2 s and gets 8.2 s.
+**The audit** (ten areas, each serious finding confirmed by a second reviewer). The two worst were also in every older version, the one on the iPad included:
+
+- A daily backup trusted the name of a page file. After Open the Older Copy, or in a restored note, the same name holds newer writing, and the backup kept the old. Backups now read every page file. That is slower on purpose; a shortcut by unchanged lists failed `AuditTests`.
+- Shading inside a drawn circle or box counted as scratching out and erased the outline (`Scribble.isShading`).
+
+Also fixed: files that iCloud took off the iPad, blank notes that were not blank, versions pushed out by small changes, Redo lost to tidying, sound lost when a folder was busy, and many smaller things. See `git log`.
+
+Known and left alone: the PDF preview is drawn on the main thread while scrolling; the search index is written whole after each pause; a pause reads the page with Vision up to three times; folder PDFs are made again in full; a box drawn as four separate lines still goes when it is shaded; `SoundPatterns/testRecordWritePauseAndPlay` expects 7.2 s and gets 8.2 s.
+
+To test next:
+
+1. The list at the end of the spec, on the real iPad with the owner's accounts.
+2. On the iPad: two-finger undo, pinch, palm, a call during a recording, headphones, an iCloud folder.
+3. Speed, with the sidebar closed and open.
+4. All of `tools/test-app.sh inside` and `screens` on a Mac, when there is one.
 
 ## Earlier, 2026-12-29, 3:45 AM EST: branch `claude/letters-in-math`
 

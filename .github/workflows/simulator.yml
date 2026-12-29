@@ -50,7 +50,7 @@ jobs:
           fi
       - name: Results
         if: always()
-        run: grep -hE "Test Case.*(passed|failed)|error:|Executed|PATTERN" build/test-*.log | cut -c1-400 | tail -200
+        run: grep -hE "Test Case.*(passed|failed)|error:|Executed|PATTERN" build/test-*.log | cut -c1-400 | tail -400
       - name: Pictures
         if: always()
         run: |

@@ -196,14 +196,14 @@ struct EditorScreen: View {
     }
     private func pageAlone(topRoom: CGFloat) -> some View {
         PageArea(session: session, topRoom: topRoom)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .modifier(ProbeWidth(width: $width))
             .overlay {
                 if !app.isReading, !session.isReadOnly { Palette(session: session).padding(.top, max(barRoom, 8)).padding(.trailing, besideTranscript) }
             }
             .overlay { if let tip = app.canvas.tip, !app.isReading, !session.isReadOnly { TipMenu(session: session, tip: tip) } }
             .overlay(alignment: .bottomLeading) { ZoomControl().padding(16) }
             .overlay(alignment: .bottomTrailing) { PageCount(session: session).padding(16).padding(.trailing, besideTranscript) }
-            .overlay(alignment: .bottom) { VStack(spacing: 8) { WayBack(session: session); SoundStrip(session: session); if app.finder.document == session.id { FindBar(session: session) } }.padding(.bottom, 72).padding(.trailing, besideTranscript).animation(.easeOut(duration: 0.2), value: app.recorder.isOn(in: session)) }
+            .overlay(alignment: .bottom) { VStack(spacing: 8) { WayBack(session: session); if Probe.way != 12 { SoundStrip(session: session) }; if app.finder.document == session.id { FindBar(session: session) } }.padding(.bottom, 72).padding(.trailing, besideTranscript).animation(.easeOut(duration: 0.2), value: app.recorder.isOn(in: session)) }
             .overlay(alignment: .leading) {
                 if showsPages { PagesPanel(session: session).transition(.move(edge: .leading)).padding(.top, barRoom) }
             }
@@ -294,6 +294,12 @@ struct VersionsScreen: View {
 // So the views below read it themselves, and the bars and menus around them stay as they are.
 
 /// The page, or why it cannot be shown.
+struct ProbeWidth: ViewModifier {
+    @Binding var width: CGFloat
+    @ViewBuilder func body(content: Content) -> some View {
+        if Probe.way == 10 { content } else { content.onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 } }
+    }
+}
 struct PageArea: View {
     @Environment(AppState.self) private var app
     let session: Session, topRoom: CGFloat
@@ -693,7 +699,10 @@ struct ToolMenu: View {
         ViewThatFits(in: .vertical) { v; ScrollView(showsIndicators: false) { v } }.card()
     }
     /// As wide as its buttons. It scrolls only if they do not fit.
-    private func wide(_ v: some View) -> some View {
+    @ViewBuilder private func wide(_ v: some View) -> some View {
+        if Probe.way == 11 { ScrollView(.horizontal, showsIndicators: false) { v }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: 760).card() } else { wide2(v) }
+    }
+    private func wide2(_ v: some View) -> some View {
         ViewThatFits(in: .horizontal) { v; ScrollView(.horizontal, showsIndicators: false) { v }.fixedSize(horizontal: false, vertical: true) }.card()
     }
     private var flat: some View {

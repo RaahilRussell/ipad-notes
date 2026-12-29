@@ -64,7 +64,7 @@ private final class TypingView: UITextView {
 
 /// TEMPORARY: finds out why the keyboard comes back with a menu.
 @MainActor enum Probe {
-    static let way = Int(ProcessInfo.processInfo.environment["NOTES_PROBE"] ?? "") ?? 2
+    static let way = Int(ProcessInfo.processInfo.environment["NOTES_PROBE"] ?? "") ?? 6
     static var watch: NSObjectProtocol?, lines = ""
     static weak var found: UIResponder?
     static func say(_ s: String) {
@@ -100,11 +100,19 @@ private final class TypingView: UITextView {
         case 3:
             v.window?.endEditing(true); v.isOver = true
             DispatchQueue.main.async { v.removeFromSuperview() }
+        case 5:
+            let w = v.window; v.resignFirstResponder(); v.isOver = true; v.removeFromSuperview(); w?.endEditing(true)
+        case 6:
+            let w = v.window; v.resignFirstResponder(); v.isOver = true; v.removeFromSuperview(); w?.endEditing(true)
+            DispatchQueue.main.async { w?.endEditing(true) }
+        case 7:
+            let c = v.superview?.superview; v.isOver = true; say("canvas took it: \(c?.becomeFirstResponder() ?? false)"); v.resignFirstResponder(); v.removeFromSuperview()
         default:
             let s = v.superview; v.resignFirstResponder(); v.isOver = true; v.removeFromSuperview()
             let d = Dummy(); s?.addSubview(d); d.becomeFirstResponder(); d.resignFirstResponder(); d.removeFromSuperview()
         }
         say("CLOSED first: \(first())")
+        Task { try? await Task.sleep(for: .seconds(1)); say("LATER first: \(first())") }
     }
     private final class Dummy: UIView { override var canBecomeFirstResponder: Bool { true } }
 }
