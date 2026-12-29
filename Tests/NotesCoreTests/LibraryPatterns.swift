@@ -436,6 +436,39 @@ private struct Shelf0: Equatable { var name: String, parent: FolderID? }
     }
     private func fresh(_ page: Page) -> Manifest { var m = Manifest(title: "N", date: Date()); m.pages = [PageRef(id: page.id)]; return m }
 
+    /// The app installed twice: restore into the second, write in both, back both up to the same folder.
+    @Test func twoCopiesOfTheAppShareABackupFolder() throws {
+        let one = MemoryDisk(), two = MemoryDisk(), box = MemoryDisk(), p = Page(), day = 86_400.0, t = Date(timeIntervalSince1970: 1_800_000_000)
+        let a = BackupEngine(library: one, backup: box, writer: "a"), b = BackupEngine(library: two, backup: box, writer: "b")
+        var mine = try write(one, fresh(p), "start", p)
+        _ = try b.restore(try a.run(now: t))
+        var its = try DocumentStore(disk: two, id: mine.id).open().manifest
+        for n in 1...40 {
+            mine = try write(one, mine, "one \(n)", p)
+            its = try write(two, its, "two \(n)", p)
+            for (e, ink) in [(a, "one \(n)"), (b, "two \(n)")] {
+                let s = try e.run(now: t + Double(n) * day + (ink.hasPrefix("two") ? 60 : 0), full: n % 7 == 0), new = MemoryDisk()
+                #expect(s.problems.isEmpty)
+                _ = try BackupEngine(library: new, backup: box).restore(s)
+                #expect(read(new, mine.id)?.pages[0].ink == [ink])
+            }
+        }
+        // Neither pushes the other's out.
+        for w in ["a", "b"] { #expect(try a.list().filter { $0.writer == w }.count >= 7) }
+        #expect(try a.list().allSatisfy { try a.check($0).isEmpty })
+    }
+    /// The first backup by an app that names itself, over older ones that have no name.
+    @Test(arguments: [true, false]) func anOlderBackupStillHelps(isLost: Bool) throws {
+        let d = MemoryDisk(), box = MemoryDisk(), p = Page(), t = Date(timeIntervalSince1970: 1_800_000_000)
+        let m = try write(d, fresh(p), "good", p)
+        _ = try BackupEngine(library: d, backup: box).run(now: t)
+        for k in d.files.keys where k.contains("/pages/") { d.files[k] = isLost ? nil : Data("rot".utf8) }
+        let s = try BackupEngine(library: d, backup: box, writer: "a").run(now: t + 90_000), new = MemoryDisk()
+        #expect(!s.problems.isEmpty)
+        _ = try BackupEngine(library: new, backup: box).restore(s)
+        #expect(read(new, m.id)?.pages[0].ink == ["good"])
+    }
+
     @Test(arguments: [true, false]) func rotOrLossNeverPushesTheGoodCopyOut(isLost: Bool) throws {
         let d = MemoryDisk(), box = MemoryDisk(), e = BackupEngine(library: d, backup: box), p = Page()
         let m = try write(d, fresh(p), "good", p)

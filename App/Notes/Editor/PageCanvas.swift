@@ -264,8 +264,6 @@ final class FingerWatch: UIGestureRecognizer {
     /// Set while scrolling through pages.
     @ObservationIgnored weak var stack: PageStackView?
     private var all: [PageCanvas] { stack?.canvases ?? [canvas].compactMap { $0 } }
-    /// When a stroke last ended. The hand may still rest beside the page.
-    @ObservationIgnored var penLifted = 0.0
     /// Something with a color is circled, so the lasso's bar offers colors.
     var canColor = false
     func pickedChanged() { DispatchQueue.main.async { [self] in let now = all.contains { $0.lasso.canColor }; if canColor != now { canColor = now } } }

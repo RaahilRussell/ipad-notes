@@ -75,7 +75,7 @@ struct SettingsScreen: View {
                         }
                     }
                 }
-                Section("About") { Text("A private notes app. Some of the page drawing comes from OpenLeaf, under the GPL 3.0 license. If you ever give this app to someone, you must also give them its source code.").font(.footnote).foregroundStyle(Theme.small) }
+                Section("About") { Text("A private notes app. Some of the page drawing comes from OpenLeaf, under the GPL 3.0 license. The math reader is only for non-commercial use, and the text shape code comes from OwlLuna, under the MIT license. This app is for private use only, so do not give it to others.").font(.footnote).foregroundStyle(Theme.small) }
             }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }

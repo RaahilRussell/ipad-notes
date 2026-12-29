@@ -32,7 +32,7 @@ struct PageView: UIViewRepresentable {
         private var shown: PageID?, shownInk: InkID?, last = PKDrawing()
         private var solved: (page: Page, degrees: Bool, results: [ItemID: LineResult])?
         private var isSetting = false, changed = false, commitWaiting = false
-        private var penDown = false { didSet { canvas?.penIsDown = penDown } }
+        private var penDown = false { didSet { canvas?.penIsDown = penDown; if penDown != oldValue { view?.app.ask.pen(isDown: penDown) } } }
         private var tool: ToolState?, dark = false, isAppDark = false
         /// The tool of the stroke being drawn, even if another is chosen before it ends.
         private var toldMissing: Set<PageID> = [], asked: Asked?, reading: Task<Void, Never>?, spelled: Spelled?, spelling: Task<Void, Never>?
@@ -85,6 +85,7 @@ struct PageView: UIViewRepresentable {
             c.lasso.addsSpace = { [weak self] in self?.view?.app.canvas.addsSpace == true }
             c.lasso.spaceAdded = { [weak self] in self?.view?.app.canvas.addsSpace = false }
             c.lasso.tell = { [weak self] in self?.view?.app.tell($0) }
+            c.lasso.holds = { [weak self] in self?.view?.app.ask.pen(isDown: $0) }
             c.lasso.ask = { [weak self] in self?.ask(about: $0) }
             c.items.ask = { [weak self] in self?.ask(about: $0) }
             drop.target = { [weak self] in
@@ -225,7 +226,6 @@ struct PageView: UIViewRepresentable {
             canvas?.cancelStroke()
             penDown = false
             strokeTool = nil
-            view?.app.canvas.penLifted = CACurrentMediaTime()
             view?.session.isDrawing = false
         }
         /// With finger drawing on, the first finger of a pinch or a two-finger tap must not write.
@@ -559,7 +559,6 @@ struct PageView: UIViewRepresentable {
             penLifted = CACurrentMediaTime()
             ended = Date()
             view?.session.isDrawing = false
-            view?.app.canvas.penLifted = penLifted
             stack?.wrote()
             glideSoon()
             // The finished stroke can arrive just after this call.

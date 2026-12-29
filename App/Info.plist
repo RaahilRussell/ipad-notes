@@ -17,6 +17,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Only if you choose to save a picture from a chat in the Ask AI sidebar.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Notes records sound only while you use the record button. Recordings stay with your note. The ChatGPT website can listen only if you start that there.</string>
 	<key>NSCameraUsageDescription</key>

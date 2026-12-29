@@ -19,6 +19,8 @@ public final class NotesModel<Drawing> {
     public private(set) var sessions: [DocumentID: Session] = [:]
     public private(set) var backupState = BackupState.idle
     public private(set) var lastBackup: Date?
+    /// Names this copy of the app in its backups.
+    public var writer: String?
 
     @ObservationIgnored let disk: any Disk
     @ObservationIgnored let libraryStore: LibraryStore
@@ -583,10 +585,10 @@ public final class NotesModel<Drawing> {
         guard isReady, backupState != .running else { return }
         backupState = .running
         await saveAll()
-        let engine = BackupEngine(library: disk, backup: target)
+        let engine = BackupEngine(library: disk, backup: target, writer: writer)
         do {
             let s = try await Task.detached(priority: .utility) {
-                let last = try engine.list().last?.date
+                let last = try engine.list().last { $0.writer == engine.writer }?.date
                 // Check everything once a week.
                 let week = last.map { Int($0.timeIntervalSince1970) / 604_800 }, now = Date()
                 return try engine.run(now: now, full: week != Int(now.timeIntervalSince1970) / 604_800)
@@ -596,9 +598,9 @@ public final class NotesModel<Drawing> {
         } catch { backupState = .failed("The backup stopped, and your older backups are untouched. \(error)") }
     }
     public func readBackups(in target: any Disk) async -> [Snapshot] {
-        let engine = BackupEngine(library: disk, backup: target)
+        let engine = BackupEngine(library: disk, backup: target, writer: writer)
         let list = (try? await Task.detached { try engine.list() }.value) ?? []
-        lastBackup = list.last?.date ?? lastBackup
+        lastBackup = list.last { $0.writer == writer }?.date ?? lastBackup
         return list
     }
     /// Adds what is missing. Nothing already here is replaced.
@@ -606,7 +608,7 @@ public final class NotesModel<Drawing> {
         guard isReady, backupState != .running else { return }
         backupState = .running
         defer { backupState = .idle }
-        let engine = BackupEngine(library: disk, backup: target), store = libraryStore
+        let engine = BackupEngine(library: disk, backup: target, writer: writer), store = libraryStore
         do {
             let r = try await worker.run { try engine.restore(s) }
             changeLibrary { $0.addMissing(from: r.library, documents: r.added) }
@@ -616,7 +618,7 @@ public final class NotesModel<Drawing> {
             waiting.formUnion(r.added)
             startIndexing(after: 1)
             let bad = r.damaged.isEmpty ? "" : " This backup has \(r.damaged.count) damaged file\(r.damaged.count == 1 ? "" : "s"), so some documents were left out. Try an earlier backup for those."
-            notice = r.added.isEmpty && bad.isEmpty ? "Everything in this backup is already here." : "Added \(r.added.count) document\(r.added.count == 1 ? "" : "s"). Nothing was replaced." + bad
+            notice = r.added.isEmpty && bad.isEmpty ? "Every document in this backup is already here. None were changed, even if the backup has newer pages." : "Added \(r.added.count) document\(r.added.count == 1 ? "" : "s"). " + (r.alreadyHere.isEmpty ? "" : "\(r.alreadyHere.count) already here \(r.alreadyHere.count == 1 ? "was" : "were") not changed, even if the backup has newer pages.") + bad
         } catch { notice = "The backup could not be restored. \(error)" }
     }
 }

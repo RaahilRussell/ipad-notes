@@ -16,6 +16,8 @@ ditto $out/products/Release-iphoneos/Notes.app $out/Payload/Notes.app
 fi
 app=$out/Payload/Notes.app
 # SideStore gives the app its own ID, so it sits beside a copy installed by cable. Another name keeps them apart.
+[[ -z "${GITHUB_RUN_NUMBER:-}" ]] || plutil -replace CFBundleVersion -string "$GITHUB_RUN_NUMBER" "$app/Info.plist"
+for l in ThirdParty/*/LICENSE; do cp $l "$app/${l:h:t}-LICENSE.txt"; done
 [[ -z "${NOTES_NAME:-}" ]] || plutil -replace CFBundleDisplayName -string "$NOTES_NAME" "$app/Info.plist"
 [[ $(plutil -extract DTPlatformName raw "$app/Info.plist") == iphoneos ]] || exit 1
 xcrun vtool -show-build "$app/Notes" | grep -Eq "platform +IOS$"

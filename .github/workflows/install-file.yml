@@ -16,6 +16,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Tools
         run: sw_vers; xcodebuild -version; xcodebuild -showsdks | grep -i iphoneos
       - name: Build and pack
@@ -23,13 +25,7 @@ jobs:
           NOTES_NAME="Notes 2" tools/make-ipa.sh || { grep -E "error:|warning: unre" -A3 build/ipa.log | head -120; tail -30 build/ipa.log; exit 1; }
           grep -E "App/Notes/.*warning:" build/ipa.log | sort -u | head -40 || true
           shasum -a 256 build/Notes.ipa
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Notes-ipa
-          path: build/Notes.ipa
-          retention-days: 7
-          compression-level: 0
-      # A draft makes no tag, and only the owner sees it.
+      # A draft makes no tag, and only people who can change this repository see it.
       - name: Keep in a draft release
         env:
           GH_TOKEN: ${{ github.token }}

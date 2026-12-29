@@ -42,6 +42,7 @@ struct AskBeside<Content: View>: View {
             }
         }
         .onAppear { ask.shows(session.id) }
+        .onDisappear { if app.model.session == nil, ask.isBusy { ask.dismiss() } }
         .onDisappear { if ask.sheet != nil { ask.sheet = nil } }
     }
     private func size(_ room: CGSize, _ all: CGSize, _ isBelow: Bool) -> CGFloat {
@@ -56,9 +57,9 @@ struct AskBeside<Content: View>: View {
                 .onEnded { v in
                     let n = now - (isBelow ? v.translation.height : v.translation.width)
                     // Dragged to the edge, it closes.
-                    if app.ask.isWriting { return }
                     if n < 160 { app.ask.close() } else { resize(limited(n, isBelow, all), isBelow, all) }
                 })
+            .modifier(NotWhileWriting())
             .accessibilityElement().accessibilityLabel("Sidebar Size").accessibilityAdjustableAction { d in resize(limited(now + (d == .increment ? 40 : -40), isBelow, all), isBelow, all) }
     }
     private func resize(_ n: CGFloat, _ isBelow: Bool, _ all: CGSize) {
@@ -68,6 +69,12 @@ struct AskBeside<Content: View>: View {
         }
     }
     private func limited(_ n: CGFloat, _ isBelow: Bool, _ all: CGSize) -> CGFloat { isBelow ? min(max(n, 280), all.height * 0.6) : min(max(n, 340), all.width / 2) }
+}
+
+/// The hand rests here while the Pencil writes beside it. Its own small view, so that a stroke never draws the sidebar again.
+private struct NotWhileWriting: ViewModifier {
+    @Environment(AppState.self) private var app
+    func body(content: Content) -> some View { content.allowsHitTesting(!app.ask.isWriting) }
 }
 
 struct AskSidebar: View {
@@ -93,19 +100,20 @@ struct AskSidebar: View {
                     Button("Bring Back the Usual Buttons") { ask.presets += AskPreset.usual.filter { u in !ask.presets.contains { $0.name == u.name } } }
                 } label: { Image(systemName: "ellipsis").font(.system(size: 18, weight: .medium)).foregroundStyle(Theme.text).frame(width: Theme.button, height: Theme.button).contentShape(Rectangle()) }
                     .accessibilityLabel("Sidebar Options")
-                IconButton(name: "Close Ask AI", symbol: "xmark", tint: Theme.text) { if !ask.isWriting { ask.close() } }
+                IconButton(name: "Close Ask AI", symbol: "xmark", tint: Theme.text) { ask.close() }
             }
             .padding(.leading, 12).padding(.trailing, 4).frame(height: 48)
             if !isWide { AskPresets().padding(.horizontal, 12).padding(.bottom, 6) }
             AskStrip()
             AskSiteView(ask: ask, site: ask.site, reloads: ask.reloads, session: session)
         }
+        .modifier(NotWhileWriting())
         .background { Theme.panel.ignoresSafeArea(edges: .bottom) }
         .task { await ask.watchCopies() }
     }
     private var sites: some View {
         let ask = app.ask
-        return Picker("Website", selection: Binding { ask.site } set: { if !ask.isWriting { ask.site = $0 } }) { ForEach(AskSite.allCases, id: \.self) { Text($0.name).tag($0) } }.pickerStyle(.segmented).labelsHidden()
+        return Picker("Website", selection: Binding { ask.site } set: { ask.site = $0 }) { ForEach(AskSite.allCases, id: \.self) { Text($0.name).tag($0) } }.pickerStyle(.segmented).labelsHidden()
     }
 }
 
@@ -169,7 +177,7 @@ private struct AskStrip: View {
             switch ask.phase {
             case .ready: button(ask.oneTap ? "Send" : "Copy") { ask.again() }
             case .copied: button("Copy Again") { ask.copy() }
-            case .stopped(_, mayRetry: true): button(ask.toldGap != nil && ask.toldGap == ask.question?.page ? "Continue Anyway" : "Try Again") { ask.again() }
+            case .stopped(_, mayRetry: true): button(ask.isGap ? "Continue Anyway" : "Try Again") { ask.again() }
             default: EmptyView()
             }
         }

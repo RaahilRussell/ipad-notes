@@ -60,6 +60,8 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate, UIColorPickerView
     var tell: ((String) -> Void)?
     /// Asks about a part of the page.
     var ask: ((CGRect) -> Void)?
+    /// The Pencil is down for a loop or a drag, or was just lifted.
+    var holds: ((Bool) -> Void)?
 
     private var picked: Picked? { didSet { if (picked == nil) != (oldValue == nil) { pickedChanged?() } } }
     var pickedChanged: (() -> Void)?
@@ -149,6 +151,7 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate, UIColorPickerView
     @objc func dragged(_ g: LassoGesture) {
         guard let c = canvas else { return }
         let p = g.points.map { CGPoint(x: $0.x / c.zoomScale, y: $0.y / c.zoomScale) }
+        if g.state != .changed { holds?(g.state == .began) }
         switch g.state {
         case .began, .changed:
             guard let first = p.first, let last = p.last else { return }

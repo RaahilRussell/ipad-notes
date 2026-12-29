@@ -331,7 +331,8 @@ public struct DocumentStore: Sendable {
             // In a shared folder, a file newer than the list may be from an app that is still saving.
             for f in all where !spare.contains(f) && !(disk.isShared && (number(f) ?? .max) > current.revision) { extra.append("\(folder)/pages/\(p)/\(f)") }
         }
-        if !whileOpen { for f in try disk.listIfPresent(folder + "/files") { extra.append("\(folder)/files/\(f)") } }
+        // In a shared folder, another copy of the app may have added a file that its list does not name yet.
+        if !whileOpen, !disk.isShared { for f in try disk.listIfPresent(folder + "/files") { extra.append("\(folder)/files/\(f)") } }
         extra.removeAll { needed.contains($0) }
         for f in extra { try disk.remove(f) }
         return extra

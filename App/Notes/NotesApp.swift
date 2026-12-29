@@ -76,7 +76,7 @@ final class AppState {
         place = NotesPlace(support: .applicationSupportDirectory, test: test)
         // On this iPad's own storage, a folder that is not there means a first launch.
         try? FileManager.default.createDirectory(at: place.home, withIntermediateDirectories: true)
-        (model, pdfs, pictures, pdfText) = Self.parts(place)
+        (model, pdfs, pictures, pdfText) = Self.parts(place, isTest: isTest)
         isTest = test != nil
         // Tests never listen to the room.
         recorder = Recorder(source: test == nil ? Microphone() : ToneSource())
@@ -98,14 +98,20 @@ final class AppState {
         checksSpelling = UserDefaults.standard.object(forKey: "checksSpelling") as? Bool ?? true
     }
 
-    private static func parts(_ place: NotesPlace) -> (Model, PDFStore, PictureStore, PDFTextReader) {
+    private static func parts(_ place: NotesPlace, isTest: Bool) -> (Model, PDFStore, PictureStore, PDFTextReader) {
         let root = place.root, reader = PDFTextReader(root: root), scans = reader.scans
         let model = Model(disk: place.disk, codec: .pencilKit, pdfText: { reader.text(path: $0, page: $1) }, inkText: { HandwritingReader.text($0, $1) }, scanText: { await scans.text(path: $0, page: $1) })
+        // Another copy of the app, such as one installed another way, may use the same backup folder.
+        if !isTest {
+            let name = UserDefaults.standard.string(forKey: "backupWriter") ?? UUID().uuidString
+            UserDefaults.standard.set(name, forKey: "backupWriter")
+            model.writer = name
+        }
         return (model, PDFStore(root: root), PictureStore(root: root), reader)
     }
     /// Starts over with the notes where they are now.
     func attach() {
-        (model, pdfs, pictures, pdfText) = Self.parts(place)
+        (model, pdfs, pictures, pdfText) = Self.parts(place, isTest: isTest)
         player.close()
         player = Player(root: place.root, isTest: isTest)
         player.app = self
@@ -134,8 +140,9 @@ final class AppState {
     func dailyBackup() async {
         guard model.isReady, isBackupDue else { return }
         await backup.use { target in
-            _ = await self.model.readBackups(in: target)
-            if self.isBackupDue { await self.model.backUp(to: target) }
+            let all = await self.model.readBackups(in: target)
+            // An empty app beside older backups is about to be filled from them. An empty backup on top would only be in the way.
+            if self.isBackupDue, all.isEmpty || !self.model.library.entries.isEmpty { await self.model.backUp(to: target) }
         }
     }
 

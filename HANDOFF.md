@@ -8,6 +8,8 @@ Continue here. It holds everything from `claude/letters-in-math` (fcf45a4), the 
 
 **SideStore puts its copy beside the one installed by cable.** It adds the team's ID to `private.notes.ipad` (`FetchProvisioningProfilesOperation.swift` in AltStore, which SideStore is made from). So it starts empty, and the cable copy with the real notes stays. The file is named "Notes 2" to keep them apart (`NOTES_NAME`). Never delete the cable copy.
 
+**Two copies and one folder.** Backups now carry the name of the copy that made them (`Snapshot.writer`), because after a restore both copies give different pages the same file name, and one trusted the other's. The cable copy still has the old code, so give each copy its own backup folder. Never have both open on one shared notes folder: the list of notes has no lock.
+
 **The scroll handle is off** (`AppState.showsHandle`), because two-finger tests failed since it came. It is now a strip of 34 points and not the whole page area, which may be the fix. Turn it on only after those tests pass.
 
 To test, in this order:

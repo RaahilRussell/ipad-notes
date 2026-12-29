@@ -15,6 +15,8 @@ public struct Snapshot: Hashable, Codable, Sendable {
     public var titles: [DocumentID: String] = [:]
     /// Files that were already lost or damaged in the library.
     public var problems: [String] = []
+    /// Which copy of the app made it. Two can share a folder, and after a restore they give different pages the same name.
+    public var writer: String?
 }
 
 /// Copies the library to another folder.
@@ -22,8 +24,8 @@ public struct Snapshot: Hashable, Codable, Sendable {
 ///     objects/<checksum>      file contents, stored once
 ///     snapshots/<seconds>.json   written last: without it, there is no backup
 public struct BackupEngine: Sendable {
-    let source: any Disk, target: any Disk
-    public init(library: any Disk, backup: any Disk) { source = library; target = backup }
+    let source: any Disk, target: any Disk, writer: String?
+    public init(library: any Disk, backup: any Disk, writer: String? = nil) { source = library; target = backup; self.writer = writer }
 
     private func object(_ hash: String) -> String { "objects/\(hash.prefix(2))/\(hash)" }
     private func path(_ s: Int) -> String { "snapshots/\(s).json" }
@@ -32,13 +34,14 @@ public struct BackupEngine: Sendable {
     public func run(now: Date, full: Bool = false) throws -> Snapshot {
         do {
             let old = try snapshots()
-            // Page files never change, so what an earlier backup holds under the same name is right.
-            var known: [String: Snapshot.File] = [:]
-            for s in old.good { known.merge(s.files) { _, new in new } }
+            // Page files never change, so what this copy's earlier backup holds under the same name is right.
+            var known: [String: Snapshot.File] = [:], others: [String: Snapshot.File] = [:]
+            for s in old.good { if s.writer == writer { known.merge(s.files) { _, new in new } } else { others.merge(s.files) { _, new in new } } }
             var here: Set<String> = []
             for a in try target.listIfPresent("objects") { here.formUnion(try target.listIfPresent("objects/\(a)")) }
 
             var new = Snapshot(date: now), lists: [(String, Data)] = [], mayPrune = true
+            new.writer = writer
             var gone: Set<DocumentID> = []
             for name in [LibraryStore.main] {
                 guard let d = try source.readIfPresent(name) else { continue }
@@ -74,9 +77,16 @@ public struct BackupEngine: Sendable {
                         new.files[f] = k
                         continue
                     }
+                    let isBad = data.map { Sealed.isSealed($0) ? Sealed.open($0) == nil : f.hasSuffix(".ink") || (f.hasSuffix(".json") && (try? Coding.decode(Page.self, $0)) == nil) } ?? true
+                    if isBad, known[f] == nil, let k = others[f], try contents(k) != nil {
+                        // Only another copy's backup has a good one.
+                        new.problems.append(f)
+                        new.files[f] = k
+                        continue
+                    }
                     guard let data else { new.problems.append(f); continue }
                     // Damaged before any backup was made. Better than nothing, but say so.
-                    if Sealed.isSealed(data) ? Sealed.open(data) == nil : f.hasSuffix(".ink") || (f.hasSuffix(".json") && (try? Coding.decode(Page.self, data)) == nil) { new.problems.append(f) }
+                    if isBad { new.problems.append(f) }
                     new.files[f] = try keep(data, &here, check: full)
                 }
             }
@@ -128,11 +138,16 @@ public struct BackupEngine: Sendable {
         let (good, all) = try snapshots()
         // If one cannot be understood, what it needs is unknown. Remove nothing.
         guard good.count == all.count else { return }
-        // By number and by date, because after the clock was wrong the two differ.
-        let dates = good.map { Int($0.date.timeIntervalSince1970) }, wanted = Self.kept(dates)
-        var newest: [Int: Int] = [:]
-        for (stamp, date) in zip(all, dates) where wanted.contains(date) { newest[date] = stamp }
-        var keep = Self.kept(all).union(newest.values)
+        var keep: Set<Int> = []
+        // Each copy of the app keeps its own.
+        for own in Dictionary(grouping: zip(all, good), by: { $0.1.writer }).values {
+            // By number and by date, because after the clock was wrong the two differ.
+            let dates = own.map { Int($0.1.date.timeIntervalSince1970) }, wanted = Self.kept(dates)
+            var newest: [Int: Int] = [:]
+            for (stamp, date) in zip(own.map(\.0), dates) where wanted.contains(date) { newest[date] = stamp }
+            keep.formUnion(Self.kept(own.map(\.0)))
+            keep.formUnion(newest.values)
+        }
         // The last backup that holds a note stays, or a new, empty library using the same folder would push out all the old notes.
         // Notes deleted on purpose go with their old backups.
         var held = deleted
