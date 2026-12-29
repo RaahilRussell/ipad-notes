@@ -325,6 +325,7 @@ extension PKStroke {
 }
 
 enum InkRules {
+    static func mayScribble(_ s: PKStroke?) -> Bool { s.map { let p = $0.points(every: 6); return Geometry.isScribble(p) || Geometry.isZigzag(p) } ?? false }
     /// What a stroke covers if it is a scribble. Otherwise nil.
     static func scribbleArea(_ s: PKStroke?) -> Rect? {
         guard let p = s?.points(every: 6), Geometry.isScribble(p) else { return nil }
@@ -332,13 +333,26 @@ enum InkRules {
     }
     /// If the last stroke scratches out others, returns the drawing without them. Otherwise nil.
     static func scribble(_ d: PKDrawing) -> PKDrawing? {
-        guard let area = scribbleArea(d.strokes.last) else { return nil }
+        let isPlain = scribbleArea(d.strokes.last) != nil
+        guard let path = d.strokes.last?.points(every: 6), isPlain || Geometry.isZigzag(path), let area = Rect(around: path)?.grown(by: 4) else { return nil }
+        // The dot of an i can be just outside.
+        let wide = area.grown(by: area.height * 0.3)
+        var hits = 0, isShading = false
         let kept = d.strokes.dropLast().filter { s in
-            guard s.renderBounds.intersects(area.cg) else { return true }
-            let q = s.points(every: 4)
+            guard s.renderBounds.intersects(wide.cg) else { return true }
+            let q = s.points(every: 4), b = s.renderBounds
+            if max(b.width, b.height) < area.height * 0.25 { return !q.allSatisfy(wide.contains) }
             // Most of a stroke must be under the scribble before it goes.
-            return Double(q.filter(area.contains).count) < 0.6 * Double(max(q.count, 1))
+            guard Double(q.filter(area.contains).count) >= 0.6 * Double(max(q.count, 1)) else { return true }
+            if !isPlain, s.kind != .highlighter {
+                hits += Geometry.crossings(path, q)
+                // A ring or box as large as the strokes in it is being filled in.
+                if let f = q.first, let l = q.last, max(b.width, b.height) > 40, f.distance(to: l) < 0.25 * max(b.width, b.height), b.width > area.width * 0.8, b.height > area.height * 0.8 { isShading = true }
+            }
+            return false
         }
+        // Up and down is only a scribble where it goes across writing. Over a highlight it may be a word.
+        guard isPlain || hits >= 4 && !isShading else { return nil }
         // It covered nothing, so it was only drawing.
         return kept.count < d.strokes.count - 1 ? PKDrawing(strokes: kept) : nil
     }

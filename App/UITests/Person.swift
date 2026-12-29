@@ -29,7 +29,10 @@ import XCTest
         wait(0.35)
     }
     /// Opens a menu button, then picks from it. `menu("Options", "Rename")`
-    func menu(_ names: String..., file: StaticString = #filePath, line: UInt = #line) { for n in names { tap(n, file: file, line: line) } }
+    func menu(_ names: String..., file: StaticString = #filePath, line: UInt = #line) {
+        // A tap on Add Page adds one at once. Its menu is behind a hold.
+        for (i, n) in names.enumerated() { if n == "Add Page", i + 1 < names.count { hold(n) } else { tap(n, file: file, line: line) } }
+    }
     func hold(_ name: String) { button(name).press(forDuration: 1); wait(0.5) }
     func wait(_ seconds: Double) { RunLoop.current.run(until: Date(timeIntervalSinceNow: seconds)) }
     /// A new blank note, open in the editor.

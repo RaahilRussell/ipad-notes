@@ -180,6 +180,19 @@ import XCTest
         p.tapPage(0.95, 0.95); p.tapPage(0.95, 0.95); p.library()
         XCTAssertTrue(p.has("Scores")); XCTAssertEqual(p.notes, 1)
     }
+    /// One tap: the next page, right after this one and open, with no menu.
+    func testAddPageIsOneTap() {
+        let p = Person()
+        p.newNote(); p.marks(1)
+        p.tap("Add Page"); p.wait(0.8)
+        XCTAssertFalse(p.button("At the End").exists, "a menu opened")
+        XCTAssertEqual(p.page, "2 of 2"); p.marks(2)
+        p.goTo(1); p.tap("Add Page"); p.wait(0.8)
+        XCTAssertEqual(p.page, "2 of 3"); p.expect(strokes: 0); p.marks(3)
+        XCTAssertEqual(p.everyPage(), [1, 3, 2])
+        p.goTo(3); p.tap("Add Page"); p.wait(0.8); XCTAssertEqual(p.page, "4 of 4")
+        p.tap("Undo"); XCTAssertEqual(p.everyPage(), [1, 3, 2])
+    }
     func testCase20_AddingPagesUndoAndRedo() {
         let p = Person()
         p.newNote(); p.marks(1); p.menu("Add Page", "At the End"); p.marks(2)

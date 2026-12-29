@@ -576,7 +576,7 @@ struct PageView: UIViewRepresentable {
             var fixed: PKDrawing?
             if !isNew {} else if t.tool == .eraser, t.erases.count < WritingKind.allCases.count {
                 fixed = InkRules.protect(last, d, erases: t.erases)
-            } else if t.tool == .writing, t.kind != .highlighter, t.scribbleErases, case let all = d.strokes, InkRules.scribbleArea(all.last) != nil, all.count == last.strokes.count + 1 {
+            } else if t.tool == .writing, t.kind != .highlighter, t.scribbleErases, case let all = d.strokes, InkRules.mayScribble(all.last), all.count > last.strokes.count {
                 fixed = InkRules.scribble(d)
                 gone = InkRules.scribbled(d, v.session.editor.page(p)?.items ?? [])
                 if fixed == nil, !gone.isEmpty { fixed = PKDrawing(strokes: d.strokes.dropLast()) }

@@ -113,7 +113,9 @@ struct EditorScreen: View {
             } label: { menuIcon("chevron.down", tint) }.accessibilityLabel("More tools")
         case .record: RecordButton(session: session, inMenu: false, tint: tint)
         case .addPage:
-            Menu { addPageButtons } label: { menuIcon("doc.badge.plus", tint) }.accessibilityLabel("Add Page").disabled(locked)
+            // A tap adds the next page at once. Holding it gives the other places, and PDFs.
+            Menu { addPageButtons } label: { menuIcon("doc.badge.plus", tint) } primaryAction: { addPage(at: session.pageNumber) }
+                .accessibilityLabel("Add Page").accessibilityHint("Adds a page after this one. Hold for more.").disabled(locked)
         case .share:
             Menu { shareButtons } label: { menuIcon("square.and.arrow.up", tint) }.accessibilityLabel("Share")
         case .options: options(missing, tint)
@@ -140,7 +142,10 @@ struct EditorScreen: View {
             if missing.contains(.search) { Button("Search", systemImage: "magnifyingglass") { showsFind = true } }
             if missing.contains(.readOnly) { Toggle("Read Only", systemImage: "book", isOn: Binding { app.isReading } set: { app.isReading = $0 }) }
             if missing.contains(.record) { RecordButton(session: session, inMenu: true) }
-            if missing.contains(.addPage) { Menu("Add Page", systemImage: "doc.badge.plus") { addPageButtons }.disabled(locked) }
+            if missing.contains(.addPage) {
+                Button("Add Page", systemImage: "doc.badge.plus") { addPage(at: session.pageNumber) }.disabled(locked)
+                Menu("Add Page Elsewhere or PDF") { addPageButtons }.disabled(locked)
+            }
             if missing.contains(.share) { Menu("Share", systemImage: "square.and.arrow.up") { shareButtons } }
             if !missing.isEmpty { Divider() }
             Button("Rename", systemImage: "pencil") { name = session.editor.title; asksName = true }.disabled(locked)

@@ -40,7 +40,8 @@ final class ChecklistTests: XCTestCase {
         if XCTWaiter().wait(for: [done], timeout: 6) != .completed { XCTFail("\(why): \(ink(kind).count) strokes, not \(n)", line: line) }
     }
     @MainActor private func menu(_ name: String, _ item: String) {
-        button(name).tap()
+        // A tap on Add Page adds one at once. Its menu is behind a hold.
+        if name == "Add Page" { button(name).press(forDuration: 1) } else { button(name).tap() }
         let b = app.buttons[item].firstMatch
         XCTAssertTrue(b.waitForExistence(timeout: 4), item)
         b.tap()
