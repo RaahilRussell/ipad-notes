@@ -16,6 +16,22 @@ import XCTest
         XCTAssertTrue(app.buttons["Close Video"].firstMatch.waitForExistence(timeout: 6), "The video opened")
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.8))
     }
+    /// The ruled lines go all the way across: at the left, in the middle and at the right there are equally many.
+    private func expectLines(_ from: Double, _ to: Double, line: UInt = #line) {
+        guard let i = XCUIScreen.main.screenshot().image.cgImage else { return XCTFail("No picture", line: line) }
+        let w = i.width, h = i.height
+        var grey = [UInt8](repeating: 0, count: w * h)
+        guard let c = CGContext(data: &grey, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return XCTFail("No picture", line: line) }
+        c.draw(i, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let counts = [0.08, 0.7, 0.9].map { x -> Int in
+            var n = 0, isIn = false
+            let column = Int(x * Double(w)), rows = Int(from * Double(h))..<Int(to * Double(h)), paper = rows.map { grey[$0 * w + column] }.max() ?? 255
+            for y in rows { let dark = Int(paper) - Int(grey[y * w + column]) > 12; if dark, !isIn { n += 1 }; isIn = dark }
+            return n
+        }
+        XCTAssertGreaterThan(counts[0], 3, "Lines on the page: \(counts)", line: line)
+        XCTAssertEqual(Set(counts).count, 1, "Lines are missing in places: \(counts)", line: line)
+    }
     private func start(_ p: Person) {
         p.newNote()
         p.draw(0.3, 0.3, 0.6, 0.32)
@@ -28,7 +44,7 @@ import XCTest
         let p = Person()
         XCUIDevice.shared.orientation = .portrait
         start(p)
-        picture("1-above")
+        picture("1-above"); expectLines(0.68, 0.92)
         XCTAssertFalse(p.button("Close Ask AI").exists, "The chat made room")
         XCTAssertEqual(p.zoom, "100%")
         // Writing, two fingers and pinching work below it.
@@ -36,15 +52,17 @@ import XCTest
         p.expect(strokes: 2, nil, "Writing below the video.")
         p.fingers(2)
         p.expect(strokes: 1, nil, "Two fingers undo below the video.")
-        p.pinch(1.6)
+        p.pinch(1.6); p.expect(strokes: 1, nil, "A small pinch is not an undo.")
+        p.pinch(8)
         XCTAssertNotEqual(p.zoom, "100%", "Pinching zooms below the video")
         p.expect(strokes: 1, nil, "A pinch is not an undo.")
+        p.tap(p.zoom); p.wait(0.6)      // back to the whole page
         // The chat and back.
         p.tap("Show ChatGPT"); p.wait(0.8); picture("2-chat")
         XCTAssertTrue(p.button("Close Ask AI").exists)
         p.tap("Back to Notes"); p.wait(0.6)
         XCTAssertFalse(p.button("Close Ask AI").exists)
-        p.tap("Close Video"); p.wait(1); picture("3-closed")
+        p.tap("Close Video"); p.wait(1); picture("3-closed"); expectLines(0.2, 0.5)
         XCTAssertFalse(p.button("Close Video").exists)
         XCTAssertTrue(p.button("Close Ask AI").exists, "The chat came back")
         p.expect(strokes: 1)
@@ -74,7 +92,7 @@ import XCTest
         p.expect(strokes: 1)
         XCTAssertTrue(p.button("Options").waitForNonExistence(timeout: 3), "The bars went away")
         picture("bars-2-away")
-        XCTAssertTrue(p.button("Eraser").isHittable, "The palette has the main tools now")
+        XCTAssertTrue(p.button("Lasso").isHittable && p.button("Erase").isHittable, "The palette has the main tools now")
         let before = p.ink().firstMatch.frame
         p.draw(0.3, 0.5, 0.6, 0.52); p.expect(strokes: 2)
         p.fingers(2); p.expect(strokes: 1, nil, "Two fingers undo without the bars.")
@@ -83,7 +101,9 @@ import XCTest
         XCTAssertEqual(p.ink().firstMatch.frame.minY, before.minY, accuracy: 1, "The page stayed where it was")
         p.tap("Hide Toolbar"); p.wait(0.5)
         XCTAssertFalse(p.button("Options").exists)
-        p.pinch(1.6); XCTAssertNotEqual(p.zoom, "100%"); p.expect(strokes: 1, nil, "A pinch is not an undo.")
+        p.pinch(1.6); p.expect(strokes: 1, nil, "A small pinch is not an undo.")
+        p.pinch(8); XCTAssertNotEqual(p.zoom, "100%"); p.expect(strokes: 1, nil, "A pinch is not an undo.")
+        p.tap(p.zoom); p.wait(0.6)      // back to the whole page
         // Recording stays in sight.
         p.tap("Show Toolbar"); p.tap("Record Sound"); p.wait(2)
         p.draw(0.3, 0.6, 0.6, 0.62); p.wait(1); picture("bars-3-recording")

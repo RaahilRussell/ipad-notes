@@ -180,6 +180,7 @@ final class PageStackView: UIView, UIScrollViewDelegate, UIPencilInteractionDele
             let y = anchor.flatMap { new.frame($0) }.map { (CGFloat($0.y) + (from ?? 0)) * zoom - room } ?? scroll.contentOffset.y
             scroll.contentOffset = clamped(CGPoint(x: widthChanged ? content.bounds.width * middleX - bounds.width / 2 : scroll.contentOffset.x, y: y))
         }
+        if !first { canvases.forEach { $0.paper.surroundingsChanged() } }
         // The keyboard may have covered what is being typed.
         for s in slots.values {
             guard let r = s.canvas?.items.editorFrame, let f = new.frame(s.id) else { continue }

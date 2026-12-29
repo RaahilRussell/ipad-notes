@@ -86,6 +86,15 @@ final class PaperView: UIView {
         f()
         CATransaction.commit()
     }
+    private var settling: DispatchWorkItem?
+    /// The layer asks for tiles only when it changes itself, and not when the views around it move, such as for a video.
+    /// Then parts that came into sight stayed without lines. So all of them are drawn once more when everything is in place.
+    func surroundingsChanged() {
+        settling?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.layer.contents = nil; self?.setNeedsDisplay() }
+        settling = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: w)
+    }
     private func redraw() {
         lock.lock()
         drawn = look

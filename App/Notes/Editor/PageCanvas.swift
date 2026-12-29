@@ -130,6 +130,7 @@ final class PageCanvas: PKCanvasView {
     private func refit() {
         let first = fitted == .zero, relative = first ? 1 : relativeZoom
         fitted = bounds.size
+        if !first { paper.surroundingsChanged() }
         let page = pageSize.cg
         fit = min((bounds.width - 40) / page.width, 1000 / page.width)
         let whole = min(fit, (bounds.height - topRoom - 20) / page.height)

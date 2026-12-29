@@ -783,9 +783,10 @@ struct ToolMenu: View {
         .frame(width: 48).padding(.vertical, 4)
         .onChange(of: app.tools.tool) { app.canvas.addsSpace = false; app.canvas.showsStyle = false }
     }
-    /// While the bars are away, the three tools one changes between are here.
+    /// While the bars are away, the three tools one changes between are here. Pens and eraser have the eraser and pens beside them already.
     private var mainTools: some View {
-        row { ForEach([Tool.lasso, .writing, .eraser], id: \.self) { t in IconButton(name: t.name, symbol: t.symbol, selected: app.tools.tool == t, tint: Theme.text) { app.tools.pick(t) } } }.card()
+        let tools: [Tool] = [.writing, .eraser].contains(app.tools.tool) ? [.lasso] : [.lasso, .writing, .eraser]
+        return row { ForEach(tools, id: \.self) { t in IconButton(name: t.name, symbol: t.symbol, selected: app.tools.tool == t, tint: Theme.text) { app.tools.pick(t) } } }.card()
     }
     private func tall(_ v: some View) -> some View {
         ViewThatFits(in: .vertical) { v; ScrollView(showsIndicators: false) { v } }.card()

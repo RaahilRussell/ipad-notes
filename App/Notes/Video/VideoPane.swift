@@ -8,6 +8,8 @@ struct VideoPane: View {
     let session: Session, place: VideoLayout
     let mayBeBeside: Bool, window: CGSize
     let line: DragLine
+    /// Handed over by the view that draws the bars, so that the button can never say something else than what shows.
+    let barsAreShown: Bool
 
     var body: some View {
         HStack(spacing: 0) {
@@ -15,7 +17,7 @@ struct VideoPane: View {
                 VideoHost(video: app.video, controller: app.video.controller, isWriting: { [weak ask = app.ask] in ask?.isWriting == true })
                     .overlay { state }
                     .frame(height: place.video)
-                VideoBar(session: session, mayBeBeside: mayBeBeside, isBeside: place.isBeside)
+                VideoBar(session: session, mayBeBeside: mayBeBeside, isBeside: place.isBeside, barsAreShown: barsAreShown)
                     .frame(height: VideoLayout.bar)
                     .overlay { if !place.isBeside { grip(isUpright: false) } }
                     .contentShape(Rectangle())
@@ -67,17 +69,20 @@ struct VideoPane: View {
 private struct VideoBar: View {
     @Environment(AppState.self) private var app
     @Environment(\.openURL) private var openURL
-    let session: Session, mayBeBeside: Bool, isBeside: Bool
+    let session: Session, mayBeBeside: Bool, isBeside: Bool, barsAreShown: Bool
     var body: some View {
         HStack(spacing: 0) {
+            // Beside the notes the chat is right below, with its own name and cross.
+            if !(isBeside && app.ask.isOpen) {
             Button { if app.ask.isOpen { withAnimation(.easeOut(duration: 0.2)) { app.ask.tuck(true) } } else { app.ask.toggle() } } label: {
                 let isBack = app.ask.isOpen && !isBeside
                 Label(isBack ? "Notes" : app.ask.site.name, systemImage: isBack ? "pencil.tip" : "sparkles").font(.footnote.weight(.semibold)).foregroundStyle(app.ask.isOpen ? Theme.tileIcon : Theme.text)
                     .padding(.horizontal, 12).frame(height: 32).background(app.ask.isOpen ? Theme.tile : Theme.small.opacity(0.14), in: Capsule()).frame(height: Theme.button).contentShape(Rectangle())
             }
             .buttonStyle(.plain).accessibilityLabel(app.ask.isOpen ? "Back to Notes" : "Show \(app.ask.site.name)")
+            }
             // The bars come down from here, because the edge of the screen belongs to the video.
-            if app.barsMayHide, !isBeside, !app.ask.isOpen { IconButton(name: app.barsAreShown ? "Hide Toolbar" : "Show Toolbar", symbol: "menubar.rectangle", selected: app.barsAreShown, tint: Theme.text) { app.showBars(!app.barsAreShown) } }
+            if app.barsMayHide, !isBeside, !app.ask.isOpen { IconButton(name: barsAreShown ? "Hide Toolbar" : "Show Toolbar", symbol: "menubar.rectangle", selected: barsAreShown, tint: Theme.text) { app.showBars(!barsAreShown) } }
             Spacer(minLength: 88)
             if mayBeBeside {
                 IconButton(name: isBeside ? "Video Above Notes" : "Video Beside Notes", symbol: isBeside ? "rectangle.split.1x2" : "rectangle.split.2x1", tint: Theme.text) { app.video.putBeside(!isBeside) }

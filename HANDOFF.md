@@ -10,6 +10,8 @@
 2. **Ruled lines are missing in patches of the page after a video opens or closes,** still 5 seconds later. The ink is there. Not seen with only the chat open. Likely the tiles of `PaperView` are not drawn again after the page area changes size. Not proven.
 3. **After Show Toolbar, Ask AI and opening a video, the video's own button still says Hide Toolbar** and looks chosen, while the bars are away. So the first tap does not bring them. `VideoWatch` sets `barsAreShown` around there.
 
+**All three have a fix now, written in the cloud and not yet run:** (1) `FingerWatch` also measures how far the fingers go apart, and a zoom that changed is never a tap; `testSmallPinchIsNotUndo`. (2) `PaperView.surroundingsChanged` draws the tiles once more when the page area has settled. The cause is a guess: the layer does not notice when the views around it move. `VideoTests.expectLines` counts the lines on screen. (3) The button gets its state from the view that draws the bars, and opening a video is one animation and not one within another. In the video tests the pinch that must zoom is now 8 (the size `testPinchAndTapsLeaveNoInk` uses), after a small one that must not undo. The palette showed pen and eraser twice while the bars were away; now it adds only the lasso there, so that test looks for Lasso and Erase.
+
 ## Newest, 2026-12-29, evening: branch `claude/project-thread-srkgnt`
 
 Built on `claude/cable-build-14`. Two changes, each in its own commit so that either can be taken out. **Written in the cloud, where only the core can be compiled. See the bottom of this part for what has run.**

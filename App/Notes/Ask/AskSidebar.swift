@@ -26,7 +26,7 @@ struct AskBeside<Content: View>: View {
             let outer = place?.isBeside == true ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             outer {
                 if let place {
-                    VideoPane(session: session, place: place, mayBeBeside: VideoLayout.mayBeBeside(all.width, all.height), window: all, line: videoLine)
+                    VideoPane(session: session, place: place, mayBeBeside: VideoLayout.mayBeBeside(all.width, all.height), window: all, line: videoLine, barsAreShown: app.barsAreShown)
                         .frame(width: place.isBeside ? place.width + VideoLayout.strip : nil)
                         .padding(.top, top)
                         .zIndex(1)

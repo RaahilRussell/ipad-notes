@@ -55,9 +55,9 @@ final class VideoWatch {
             (load, isPlaying, isOnItsSite) = (.loading, false, false)
             if controller == nil { controller = isTest ? UIViewController() : VideoController(self) }
             withAnimation(.easeOut(duration: 0.2)) {
-                now = v
+                app.setBars(false)      // the room is for the notes now
                 app.ask.tuck(true)
-                app.showBars(false)      // the room is for the notes now
+                now = v
             }
             (controller as? VideoController)?.play(v)
         }
@@ -74,7 +74,7 @@ final class VideoWatch {
             withAnimation(.easeOut(duration: 0.2)) {
                 now = nil
                 if hadChat { app.ask.tuck(false) }
-                app.showBars(hadBars)
+                app.setBars(hadBars)
             }
             controller = nil
         }

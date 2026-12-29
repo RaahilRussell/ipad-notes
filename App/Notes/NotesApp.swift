@@ -63,8 +63,12 @@ final class AppState {
     /// The bars go when the first stroke has ended, so that nothing moves under the Pencil. The page itself never moves.
     func strokeEnded() { penLifted = Date(); showBars(false) }
     func showBars(_ on: Bool) {
-        guard barsMayHide, on != barsAreShown, on || !UIAccessibility.isVoiceOverRunning else { return }
-        withAnimation(.easeOut(duration: 0.2)) { barsAreShown = on }
+        guard barsMayHide, on != barsAreShown else { return }
+        withAnimation(.easeOut(duration: 0.2)) { setBars(on) }
+    }
+    /// Within an animation that is about more than the bars.
+    func setBars(_ on: Bool) {
+        if barsMayHide, on != barsAreShown, on || !UIAccessibility.isVoiceOverRunning { barsAreShown = on }
     }
     /// The page moves up by itself after writing near the bottom.
     var followsWriting = true {
