@@ -2,12 +2,13 @@
 
 ## Newest, 2026-12-29, 3:30 PM EST: branch `claude/cable-build-14`
 
-The code of `claude/project-thread-ma6lvf` (581b398), built and signed on the owner's Mac. No app code was changed. **It is not on the iPad yet.** Ask the owner before installing.
+The code of `claude/project-thread-ma6lvf` (581b398), built and signed on the owner's Mac. No app code was changed. **Installed on the iPad by cable on 2026-12-29 at 3:32 PM EST**, over build 3. All 114 files of the app's library folder were identical before and after.
 
-- **Signed app, only on that Mac:** `/Users/raahil/ipadnotes/ipad-notes-cable/build/Ready/Notes.app`, build 14.
-- **The app on the iPad is `private.notes.ipad.28N3GP9MWX`** (build 3, read from the iPad itself), not the project's `private.notes.ipad`. Set that ID before signing. With the plain ID a second, empty app appears.
+- **Signed app, only on that Mac:** `/Users/raahil/ipadnotes/ipad-notes-cable/build/Ready-renewed/Notes.app`, build 14.
+- **The app on the iPad is `private.notes.ipad.28N3GP9MWX`** (read from the iPad itself), not the project's `private.notes.ipad`. Set that ID before signing. With the plain ID a second, empty app appears.
 - That is also the ID the notes below say SideStore makes from `private.notes.ipad`. So a SideStore install may replace the cable copy, and not sit beside it as stated below and in MAC.md. Not tried. Copy the notes off first.
-- The signing profile ends 2027-01-05, 03:01 UTC (January 4, 10:01 PM EST). Installing this build does not extend that: only a new profile does.
+- The signing profile ends 2027-01-05, 20:29 UTC (3:29 PM EST). To renew: move the old profile for this ID out of Xcode's `Provisioning Profiles` folder, build with `-allowProvisioningUpdates` and `PRODUCT_BUNDLE_IDENTIFIER` set to this ID, then sign with the new profile. The build itself stopped on a stale profile name, but the new profile had arrived.
+- **Notes copies, only on that Mac, never to be pushed:** `/Users/raahil/ipadnotes/ipad-backups/`.
 
 **Checked on the 13-inch simulator, iPadOS 26.5:** 7 writing tests (two-finger undo, pinch, zoom and turning, mixed undo and redo, force quit), the three steps of Choose Folder (pick, update, delete and pick again) and all 10 `FolderPatterns` pass. 349 core tests pass on the Mac. A copy of the iPad's notes of 1:20 AM opens, its ink shows, and opening it changed no file. Not run: the other screen and inside tests, landscape, speed. The iPad has iPadOS 27.2, which was not tested.
 
