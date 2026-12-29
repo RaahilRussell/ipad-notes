@@ -1,6 +1,24 @@
 # Handoff
 
-## Newest, 2026-12-29, 3:45 AM EST: branch `claude/letters-in-math`
+## Newest, 2026-12-29, 5 AM EST: branch `claude/project-thread-juy10f`
+
+Continue here. It holds everything from `claude/letters-in-math` (fcf45a4), the finished recording and transcripts, and the **Ask AI sidebar**. The spec is [docs/ask-ai-spec.md](docs/ask-ai-spec.md). All of it was made in the cloud: the core tests pass on Linux and the app compiles on a GitHub Mac, but **nothing here has run on a simulator or an iPad.**
+
+**Install file.** Change `.github/build-request` and push. A GitHub Mac makes `Notes.ipa` in about 2 minutes and keeps it as a draft release. The account has few free Mac minutes, so do this sparingly and never turn on paid usage.
+
+**SideStore puts its copy beside the one installed by cable.** It adds the team's ID to `private.notes.ipad` (`FetchProvisioningProfilesOperation.swift` in AltStore, which SideStore is made from). So it starts empty, and the cable copy with the real notes stays. The file is named "Notes 2" to keep them apart (`NOTES_NAME`). Never delete the cable copy.
+
+**The scroll handle is off** (`AppState.showsHandle`), because two-finger tests failed since it came. It is now a strip of 34 points and not the whole page area, which may be the fix. Turn it on only after those tests pass.
+
+To test, in this order:
+
+1. `tools/test-app.sh inside` and `tools/test-app.sh screens`, all of them. First the four two-finger tests listed below, and `testTheNumberSlider`, which failed once.
+2. By hand, on its side, upright, and in a half window: open, resize and close the sidebar while writing; the transcript panel, which nobody has looked at.
+3. The list at the end of the spec, on the real iPad with the owner's accounts.
+4. Speed, with the sidebar closed and open.
+5. Known and left alone: `SoundPatterns/testRecordWritePauseAndPlay` expects 7.2 s and gets 8.2 s.
+
+## Earlier, 2026-12-29, 3:45 AM EST: branch `claude/letters-in-math`
 
 Continue on `claude/letters-in-math`. It is built on `claude/all-features` (6ab3f90), which belongs to another tool: do not push there.
 

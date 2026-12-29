@@ -15,6 +15,8 @@ xcodebuild build -project App/Notes.xcodeproj -target Notes -configuration Relea
 ditto $out/products/Release-iphoneos/Notes.app $out/Payload/Notes.app
 fi
 app=$out/Payload/Notes.app
+# SideStore gives the app its own ID, so it sits beside a copy installed by cable. Another name keeps them apart.
+[[ -z "${NOTES_NAME:-}" ]] || plutil -replace CFBundleDisplayName -string "$NOTES_NAME" "$app/Info.plist"
 [[ $(plutil -extract DTPlatformName raw "$app/Info.plist") == iphoneos ]] || exit 1
 xcrun vtool -show-build "$app/Notes" | grep -Eq "platform +IOS$"
 for f in writer.bin vocab.json MathEncoder.mlmodelc/coremldata.bin MathDecoder.mlmodelc/coremldata.bin; do
