@@ -21,10 +21,12 @@ extension DocumentSession {
                 let last = recordings.first { $0.id == r }?.pieces.last?.last ?? 0
                 guard let new = try await Task.detached(operation: { try store.joinedBits(r, after: last) }).value else { break }
                 guard new.seconds > 0 else { if isOver { break } else { return true } }
-                guard let f = await addFile(new.sound, type: "aac", name: "Recording") else { return false }
+                let before = recordings.first { $0.id == r }?.pieces.last.flatMap { p in editor.files.first { $0.id == p.file } }
+                let lead = await Task.detached { before.flatMap { try? store.readFile($0) }.map { AACFrames.end($0, 3) } }.value
+                guard let f = await addFile((lead?.sound ?? Data()) + new.sound, type: "aac", name: "Recording") else { return false }
                 var x = recordings.first { $0.id == r } ?? Recording(id: r, name: about?.name ?? "Recovered recording")
                 x.starts = about?.starts ?? x.starts
-                x.pieces.append(.init(file: f.id, seconds: new.seconds, last: new.last))
+                x.pieces.append(.init(file: f.id, seconds: new.seconds, last: new.last, lead: lead?.frames))
                 change { $0.setRecording(x) }
                 if !isOver { break }
             }

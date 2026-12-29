@@ -10,6 +10,8 @@ final class SoundWriter: @unchecked Sendable {
     private let plain = AVAudioFormat(standardFormatWithSampleRate: AACFrames.rate, channels: 1)!
     private let encoder: AVAudioConverter, packed: AVAudioFormat
     private var toPlain: AVAudioConverter?
+    /// Goes up at each pause. Sound from before it can still be on its way, and must not count as the start of what comes after.
+    private var run = 0
     private var samples = 0, begins = true, frames = Data(), count = 0, number = 0
     /// Bits that could not be saved. They are tried again with the next one.
     private var unsaved: [(n: Int, data: Data)] = []
@@ -31,17 +33,17 @@ final class SoundWriter: @unchecked Sendable {
     private struct Carried<T>: @unchecked Sendable { let value: T }
 
     /// Safe from any thread. The buffer may be used again by the system afterwards.
-    func add(_ b: AVAudioPCMBuffer, at date: Date) {
+    func add(_ b: AVAudioPCMBuffer, at date: Date, run: Int = 0) {
         guard b.frameLength > 0, let copy = AVAudioPCMBuffer(pcmFormat: b.format, frameCapacity: b.frameLength) else { return }
         copy.frameLength = b.frameLength
         for (from, to) in zip(UnsafeMutableAudioBufferListPointer(b.mutableAudioBufferList), UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)) {
             if let f = from.mData, let t = to.mData { memcpy(t, f, Int(min(from.mDataByteSize, to.mDataByteSize))) }
         }
         let c = Carried(value: copy)
-        queue.async { self.take(c.value, date) }
+        queue.async { if run == self.run { self.take(c.value, date) } }
     }
-    /// The next sound comes after a gap. What there is gets saved.
-    func pause() { queue.async { self.begins = true; self.saveBit() } }
+    /// The next sound comes after a gap, with this number. What there is gets saved.
+    func pause(next: Int) { queue.async { self.run = next; self.begins = true; self.saveBit() } }
     /// Everything is saved when this returns, or it is false.
     func finish() async -> Bool {
         await withCheckedContinuation { c in

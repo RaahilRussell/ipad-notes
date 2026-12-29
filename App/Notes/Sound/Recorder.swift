@@ -17,7 +17,9 @@ import UIKit
     @ObservationIgnored private var writer: SoundWriter?
     @ObservationIgnored private var joining: Task<Void, Never>?
     @ObservationIgnored private var watching: Task<Void, Never>?
+    @ObservationIgnored private var rescuing: Task<Void, Never>?
     @ObservationIgnored private var joined = 0
+    @ObservationIgnored private var run = 0
     @ObservationIgnored private var heard = Date()
     @ObservationIgnored private var wasInterrupted = false
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
@@ -43,6 +45,8 @@ import UIKit
     func start(in s: Session) async {
         guard phase == .off, !s.isReadOnly else { return }
         phase = .starting
+        // Or it could take this recording for one that was cut off.
+        await rescuing?.value
         guard await source.mayRecord() else { phase = .off; isRefused = true; return }
         // The note may have been closed during the question.
         guard let app, app.model.sessions[s.id] === s else { phase = .off; return }
@@ -53,7 +57,7 @@ import UIKit
             let w = try SoundWriter(store: s.store, about: r)
             w.told = { [weak self] t, bits in Task { @MainActor in self?.told(t, bits, r.id) } }
             w.failed = { [weak self] in Task { @MainActor in self?.couldNotSave(r.id) } }
-            (writer, id, session, seconds, joined, wasInterrupted) = (w, r.id, s, 0, 0, false)
+            (writer, id, session, seconds, joined, run, wasInterrupted) = (w, r.id, s, 0, 0, 0, false)
             source.changed = { [weak self] in Task { @MainActor in self?.startAgain() } }
             try listen()
         } catch {
@@ -73,7 +77,13 @@ import UIKit
     private func listen() throws {
         guard let writer else { return }
         heard = Date()
-        try source.start { writer.add($0, at: $1) }
+        let run = run
+        try source.start { writer.add($0, at: $1, run: run) }
+    }
+    private func rest() {
+        source.stop()
+        run += 1
+        writer?.pause(next: run)
     }
     private func told(_ t: Double, _ bits: Int, _ r: RecordingID) {
         guard r == id else { return }
@@ -90,8 +100,7 @@ import UIKit
 
     func pause(_ why: String? = nil) {
         guard phase == .recording else { return }
-        source.stop()
-        writer?.pause()
+        rest()
         phase = .paused(why)
     }
     func goOn() {
@@ -117,7 +126,7 @@ import UIKit
         let isIn = await s.takeIn(r, isOver: isWritten)
         if !isWritten { app?.model.notice = "The last seconds of the recording could not be saved. Your iPad may be full." }
         else if !isIn { app?.model.notice = "The recording is on this iPad but not in the note yet. It is added when you open the note again." }
-        else if s.recordings.contains(where: { $0.id == r }) { app?.tell("Recording saved") }
+        else if s.recordings.contains(where: { $0.id == r }) { UIAccessibility.post(notification: .announcement, argument: "Recording saved") }
         s.onClose = nil
         (writer, id, session, joining, phase) = (nil, nil, nil, nil, .off)
     }
@@ -134,8 +143,7 @@ import UIKit
     /// Headphones came or went: the same recording goes on with the microphone there is now.
     func startAgain() {
         guard phase == .recording else { return }
-        source.stop()
-        writer?.pause()
+        rest()
         do { try listen() } catch { phase = .paused("The microphone is busy"); wasInterrupted = true }
     }
     private func couldNotSave(_ r: RecordingID) {
@@ -157,6 +165,11 @@ import UIKit
 
     /// Sound from before a crash.
     func rescue(_ s: Session) async {
+        let before = rescuing, t = Task { await before?.value; await lookForLost(s) }
+        rescuing = t
+        await t.value
+    }
+    private func lookForLost(_ s: Session) async {
         if await s.rescueRecordings(except: isOn(in: s) ? id : nil) > 0 { app?.model.notice = "A recording was cut off when the app stopped. What was recorded is in this note." }
     }
 }

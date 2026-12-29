@@ -60,7 +60,7 @@ import XCTest
         return PKStroke(ink: PKInk(marker ? .marker : .pen, color: marker ? .systemYellow : .black), path: PKStrokePath(controlPoints: p, creationDate: date))
     }
     /// Counts how often the sound goes up and down around a moment.
-    private func pitch(_ files: [(url: URL?, seconds: Double)], at t: Double) async throws -> Double {
+    private func pitch(_ files: [SoundFile], at t: Double) async throws -> Double {
         let i = await Player.join(files).item, track = try await i.asset.loadTracks(withMediaType: .audio)[0]
         let r = try AVAssetReader(asset: i.asset), out = AVAssetReaderTrackOutput(track: track, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false])
         r.add(out)
@@ -73,9 +73,7 @@ import XCTest
         return Double(zip(all, all.dropFirst()).filter { $0 < 0 && $1 >= 0 }.count) * 44_100 / Double(all.count)
     }
     private func tone(_ second: Int) -> Double { 300 + 50 * Double(second % 20) }
-    private func files(_ r: Recording, _ s: Session) -> [(url: URL?, seconds: Double)] {
-        r.pieces.map { p in (s.editor.files.first { $0.id == p.file }.map { root.appendingPathComponent(s.store.filePath($0)) }, p.seconds) }
-    }
+    private func files(_ r: Recording, _ s: Session) -> [SoundFile] { app.player.files(r, s) }
 
     // MARK: Recording
 
@@ -189,8 +187,14 @@ import XCTest
         let one = await until { self.app.canvas.canvas?.replay.hiddenCount == 1 }
         XCTAssertTrue(one, "new writing is not faint")
         XCTAssertEqual(app.canvas.canvas?.drawing.strokes.count, 4)
+        s.change { $0.edit(p) { $0.paper.color = .dark } }
+        await pause(0.6)
+        picture("dark")
+        XCTAssertEqual(app.canvas.canvas?.replay.hiddenCount, 1)
         // Narrow window.
         show(app, width: 500)
+        await pause(0.5)
+        await app.player.open(r, in: s, at: 5)
         await pause(0.5)
         picture("narrow")
         // Through several pages under one another.
@@ -207,6 +211,7 @@ import XCTest
     }
     /// Sound made without waiting for it.
     private func makeRecording(_ seconds: Int, in s: Session, began: Date) async throws -> Recording {
+        await pause(0.5)      // the note looks for lost recordings when it opens
         let r = Recording(name: "Recording 1"), w = try SoundWriter(store: s.store, about: r)
         for i in 0..<seconds { w.add(ToneSource.tone(from: i * 48_000, count: 48_000, rate: 48_000), at: began + Double(i)) }
         let done = await w.finish(), isIn = await s.takeIn(r.id, isOver: true)
@@ -307,7 +312,8 @@ import XCTest
         XCTAssertGreaterThan(r.seconds, 7.5 - 3.6)
         print("PATTERN | crash at 7.5 s kept \(r.seconds) s")
         XCTAssertEqual(r.name, "Recording 1")
-        XCTAssertNotNil(again.model.notice)
+        let told = await until { again.model.notice != nil }
+        XCTAssertTrue(told)
         library = old
     }
 

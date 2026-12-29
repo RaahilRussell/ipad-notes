@@ -87,7 +87,8 @@ private func record(_ n: Int, _ s: DocumentStore, id: RecordingID = RecordingID(
         #expect(await m.close(s.id))
         let again = await m.open(s.id)
         #expect(again?.recordings == s.recordings)
-        #expect(try s.store.readFile(s.editor.files[1]) == sound(500..<800))
+        #expect(try s.store.readFile(s.editor.files[1]) == sound(497..<800), "it begins with the end of the one before")
+        #expect(s.recordings[0].pieces.map(\.lead) == [nil, 3])
     }
 
     /// Stopped at any step: everything recorded is there afterwards, once.

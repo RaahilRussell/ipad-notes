@@ -2,6 +2,9 @@ import AVFoundation
 import NotesCore
 import PencilKit
 
+/// One piece of a recording, ready to be played.
+struct SoundFile: Sendable { let url: URL?, seconds: Double, lead: Double }
+
 /// Plays a note's recordings, and tells the page which ink was there at each moment.
 @MainActor @Observable final class Player {
     static let speeds: [Double] = [1, 1.25, 1.5, 2]
@@ -44,7 +47,7 @@ import PencilKit
         guard app?.recorder.isOn != true else { app?.tell("Stop recording first"); return }
         close()
         opened += 1
-        let mine = opened, paths = r.pieces.map { p in (url: s.editor.files.first { $0.id == p.file }.map { root.appendingPathComponent(s.store.filePath($0)) }, seconds: p.seconds) }
+        let mine = opened, paths = files(r, s)
         (recording, session, time) = (r, s, t)
         let made = await Self.join(paths)
         guard mine == opened, recording?.id == r.id else { return }
@@ -54,21 +57,24 @@ import PencilKit
         if t > 0 { seek(to: t) }
         if plays { play() }
     }
+    func files(_ r: Recording, _ s: Session) -> [SoundFile] {
+        r.pieces.map { p in SoundFile(url: s.editor.files.first { $0.id == p.file }.map { root.appendingPathComponent(s.store.filePath($0)) }, seconds: p.seconds, lead: AACFrames.seconds(p.lead ?? 0)) }
+    }
     /// One sound from all the files. They are read from disk as they are played, so the length does not matter.
-    nonisolated static func join(_ files: [(url: URL?, seconds: Double)]) async -> (item: AVPlayerItem, missing: Int) {
+    nonisolated static func join(_ files: [SoundFile]) async -> (item: AVPlayerItem, missing: Int) {
         let c = AVMutableComposition(), track = c.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
         var at = 0.0, missing = 0
         func time(_ s: Double) -> CMTime { CMTime(seconds: s, preferredTimescale: CMTimeScale(AACFrames.rate)) }
-        for f in files {
-            let start = time(at)
+        for (n, f) in files.enumerated() {
+            // Each piece goes on a little into the next one, which takes over there.
+            let start = time(at - f.lead)
             at += f.seconds
-            guard let u = f.url, case let a = AVURLAsset(url: u, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true]),
-                  let sound = try? await a.loadTracks(withMediaType: .audio).first, let d = try? await a.load(.duration),
-                  (try? track?.insertTimeRange(CMTimeRange(start: .zero, duration: min(d, time(f.seconds))), of: sound, at: start)) != nil else {
-                track?.insertEmptyTimeRange(CMTimeRange(start: start, duration: time(f.seconds)))
-                missing += 1
-                continue
-            }
+            let end = time(at - (n + 1 < files.count ? files[n + 1].lead : 0)), wanted = end - start
+            var there = CMTime.zero
+            if let u = f.url, case let a = AVURLAsset(url: u, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true]),
+               let sound = try? await a.loadTracks(withMediaType: .audio).first, let d = try? await a.load(.duration),
+               (try? track?.insertTimeRange(CMTimeRange(start: .zero, duration: min(d, wanted)), of: sound, at: start)) != nil { there = min(d, wanted) } else { missing += 1 }
+            if there < wanted { track?.insertEmptyTimeRange(CMTimeRange(start: start + there, duration: wanted - there)) }
         }
         let i = AVPlayerItem(asset: c)
         i.audioTimePitchAlgorithm = .timeDomain      // voices stay natural when faster

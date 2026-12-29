@@ -75,6 +75,8 @@ final class ReplayView: UIView {
             setNeedsLayout()
         }
         for v in [markers!, pens!] {
+            // At once, because the lines and the PDF take a moment to be drawn.
+            v.backgroundColor = p.background != nil ? .white : PaperDrawing.background(p.paper.color, dark: dark)
             v.paper.look = PaperView.Look(paper: p.paper, size: p.size, dark: dark, isPDF: p.background != nil)
             if v.paper.fit != fit { v.paper.fit = fit }
             if v.paper.zoom != zoom { v.paper.zoom = zoom }

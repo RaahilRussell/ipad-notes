@@ -10,7 +10,10 @@ public struct Recording: Hashable, Codable, Sendable, Identifiable {
         public var file: FileID, seconds: Double
         /// The last bit from the working folder that is in this piece.
         public var last: Int
-        public init(file: FileID, seconds: Double, last: Int) { self.file = file; self.seconds = seconds; self.last = last }
+        /// Frames at its start that are also the end of the piece before. They are not in `seconds`.
+        /// A player loses the end of what a file holds, so without them there would be a short hole between two pieces.
+        public var lead: Int?
+        public init(file: FileID, seconds: Double, last: Int, lead: Int? = nil) { self.file = file; self.seconds = seconds; self.last = last; self.lead = lead }
     }
     /// Recording began, or went on after a pause: when, and how much sound there was by then.
     public struct Start: Hashable, Codable, Sendable {
@@ -79,7 +82,7 @@ public enum AACFrames {
         d.withUnsafeBytes { b in
             var i = 0, n = 0
             while i + header <= b.count, b[i] == 0xFF, b[i + 1] & 0xF0 == 0xF0 {
-                let size = Int(b[i + 3] & 3) << 11 | Int(b[i + 4]) << 3 | Int(b[i + 5]) >> 5
+                let size = size(b[i + 3], b[i + 4], b[i + 5])
                 guard size > header, i + size <= b.count else { break }
                 i += size
                 n += 1
@@ -87,5 +90,13 @@ public enum AACFrames {
             return (n, i)
         }
     }
+    /// The last few frames.
+    public static func end(_ d: Data, _ n: Int) -> (sound: Data, frames: Int) {
+        let d = Data(d), all = count(d), keep = min(n, all.frames)
+        var i = 0
+        for _ in 0..<(all.frames - keep) { i += size(d[i + 3], d[i + 4], d[i + 5]) }
+        return (d.subdata(in: i..<all.bytes), keep)
+    }
+    private static func size(_ a: UInt8, _ b: UInt8, _ c: UInt8) -> Int { Int(a & 3) << 11 | Int(b) << 3 | Int(c) >> 5 }
     public static func seconds(_ frames: Int) -> Double { Double(frames * samples) / rate }
 }
