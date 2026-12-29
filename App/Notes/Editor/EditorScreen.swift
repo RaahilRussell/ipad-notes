@@ -141,6 +141,7 @@ struct EditorScreen: View {
                 }.pickerStyle(.inline)
                 Text("In Suggest mode, tap a faint answer to keep it and include it in PDFs.")
             }
+            Toggle("Check Handwritten Spelling", isOn: Binding { app.checksSpelling } set: { app.checksSpelling = $0 })
             Toggle("Angles in Degrees", isOn: Binding { app.tools.degrees } set: { app.tools.degrees = $0 })
             Toggle("Compact Mode", isOn: Binding { app.tools.isCompact } set: { app.tools.isCompact = $0 })
             Divider()
@@ -445,6 +446,7 @@ struct ZoomControl: View {
 /// The floating menu: undo, writing types, sizes and colors, or the eraser's choices.
 struct ToolMenu: View {
     @Environment(AppState.self) private var app
+    @Environment(\.colorScheme) private var scheme
     let session: Session
     @State private var showsStyle = false
     @State private var showsEraser = false
@@ -479,6 +481,9 @@ struct ToolMenu: View {
         }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
 
+    /// On dark paper, PencilKit turns dark ink light and light ink dark. The buttons show what will be drawn.
+    private var isDark: Bool { session.editor.page(session.current)?.isDark(app: scheme == .dark) ?? false }
+
     private var writing: some View {
         HStack(spacing: 0) {
             ForEach(WritingKind.allCases, id: \.self) { k in
@@ -495,7 +500,7 @@ struct ToolMenu: View {
             line
             ForEach(s.colors.indices, id: \.self) { i in
                 Button { app.tools.style.pickColor(i) } label: {
-                    Circle().fill(s.colors[i].color).frame(width: 22, height: 22).overlay { Circle().stroke(Theme.small.opacity(0.4), lineWidth: 0.5) }
+                    Circle().fill(Color(uiColor: s.colors[i].ui(dark: isDark))).frame(width: 22, height: 22).overlay { Circle().stroke(Theme.small.opacity(0.4), lineWidth: 0.5) }
                         .padding(3).overlay { Circle().stroke(i == s.colorIndex ? Theme.accent : .clear, lineWidth: 2) }.frame(width: 38, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).accessibilityLabel("Color \(i + 1)").accessibilityAddTraits(i == s.colorIndex ? .isSelected : [])
@@ -506,7 +511,7 @@ struct ToolMenu: View {
                     .popover(isPresented: $showsColor) {
                         VStack(spacing: 16) {
                             ColorPicker("New color", selection: $picked, supportsOpacity: false)
-                            Button("Add") { _ = app.tools.style.add(RGBA(picked)); showsColor = false }.buttonStyle(.borderedProminent)
+                            Button("Add") { _ = app.tools.style.add(RGBA(Color(uiColor: isDark ? PKInkingTool.convertColor(UIColor(picked), from: .dark, to: .light) : UIColor(picked)))); showsColor = false }.buttonStyle(.borderedProminent)
                         }.padding(20).frame(width: 260)
                     }
             }

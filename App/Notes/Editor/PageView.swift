@@ -34,7 +34,7 @@ struct PageView: UIViewRepresentable {
         private var isSetting = false, changed = false, commitWaiting = false, penDown = false
         private var tool: ToolState?, dark = false, isAppDark = false
         /// The tool of the stroke being drawn, even if another is chosen before it ends.
-        private var toldMissing: Set<PageID> = [], asked: Asked?, reading: Task<Void, Never>?
+        private var toldMissing: Set<PageID> = [], asked: Asked?, reading: Task<Void, Never>?, spelled: Spelled?, spelling: Task<Void, Never>?
         private let fingers = FingerWatch()
         /// For links: only a finger follows one, and not the hand that has just written.
         private var tapIsFinger = false, penLifted = 0.0
@@ -99,6 +99,8 @@ struct PageView: UIViewRepresentable {
             }
             c.math.graph = { [weak self, weak c] l, copy in if self?.mayChange == true { c?.items.addGraph(of: copy, under: l.frame) } }
             c.math.retype = { [weak self] in self?.retype($0, source: $1) }
+            c.spelling.fix = { [weak self] in self?.rewrite($0, as: $1) }
+            c.spelling.ignore = { [weak self] in SpellingRules.ignore($0.word); self?.checkAgain() }
             c.items.endGroup = { [weak self] in self?.view?.session.change { $0.endGroup() } }
 
             let watch = UILongPressGestureRecognizer(target: self, action: #selector(watched))
@@ -243,6 +245,9 @@ struct PageView: UIViewRepresentable {
             reading?.cancel()
             asked = nil
             c.math.show([], dark: dark)
+            spelling?.cancel()
+            spelled = nil
+            c.spelling.show([])
         }
         private func turn(_ c: PageCanvas, animated: Bool) {
             guard let v = view, let page = v.page else { return }
@@ -297,6 +302,7 @@ struct PageView: UIViewRepresentable {
             defer {
                 canvas?.lasso.refresh(last, page)
                 readMath(page)
+                checkSpelling(page)
             }
             // Most changes are ink, and then the items and answers are the same as before.
             if solved?.page.items == page.items, solved?.page.id == page.id, solved?.degrees == v.tools.degrees {
@@ -355,6 +361,62 @@ struct PageView: UIViewRepresentable {
                 self.write(left) { $0.items.append(.math(m)) }
                 v.app.tools.pick(.math)
                 c.items.edit(m.id)
+            }
+        }
+
+        // MARK: Spelling
+
+        private struct Spelled: Equatable { var page: PageID, ink: InkID? }
+        private func checkAgain() {
+            spelled = nil
+            if let p = shown, let page = view?.session.editor.page(p) { checkSpelling(page) }
+        }
+        /// Marks misspelled words in the ink, once the writing has rested for a while.
+        private func checkSpelling(_ page: Page) {
+            guard let c = canvas, let v = view else { return }
+            guard v.app.checksSpelling, canEdit else {
+                spelling?.cancel()
+                spelled = nil
+                c.spelling.show([])
+                return
+            }
+            let new = Spelled(page: page.id, ink: shownInk)
+            guard new != spelled else { return }
+            // The strokes are other ones now, so an old mark must not be used.
+            c.spelling.show([])
+            spelled = new
+            spelling?.cancel()
+            let ink = last, size = page.size.cg
+            guard !ink.strokes.isEmpty else { return }
+            spelling = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1.5))
+                guard !Task.isCancelled, let self, self.spelled == new, let c = self.canvas else { return }
+                // By now the sums are known.
+                let sums = c.math.lines.map(\.frame)
+                let work = Task.detached(priority: .utility) { await Spelling.find(ink, size: size, ink: new.ink, avoid: sums) }
+                let found = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+                guard !Task.isCancelled, self.spelled == new, self.canEdit else { return }
+                c.spelling.show(found)
+            }
+        }
+        /// The misspelled word goes, and the right one comes in its place. One undo step.
+        private func rewrite(_ m: Misspelled, as word: String) {
+            guard mayChange, !penDown, let v = view, let p = shown, m.ink == shownInk else { return }
+            let ink = last, app = v.app
+            Task { [weak self] in
+                let made = await Task.detached(priority: .userInitiated) { () -> PKDrawing? in
+                    guard let writer = Spelling.writer, let new = Spelling.rewrite(m, as: word, in: ink, writer: writer), let first = m.strokes.min() else { return nil }
+                    let gone = Set(m.strokes)
+                    var all: [PKStroke] = []
+                    for (n, s) in ink.strokes.enumerated() {
+                        if n == first { all += new }
+                        if !gone.contains(n) { all.append(s) }
+                    }
+                    return PKDrawing(strokes: all)
+                }.value
+                guard let self, self.shown == p, self.shownInk == m.ink, !self.penDown, !self.changed, self.last == ink, self.mayChange else { return }
+                guard let made else { return app.tell("There is no good way to write “\(word)” here") }
+                self.write(made) { _ in }
             }
         }
 
@@ -507,6 +569,7 @@ struct PageView: UIViewRepresentable {
             guard canEdit else { if hit == nil { followLink(at: p) }; return }
             // With the pen, only a finger can ask about an answer, because the Pencil writes there.
             if hit == nil, !c.items.isEditing, !v.tools.draws || c.drawingPolicy == .pencilOnly && !penDown, let l = c.math.line(at: p) { return c.math.showMenu(l) }
+            if hit == nil, !c.items.isEditing, !v.tools.draws || c.drawingPolicy == .pencilOnly && !penDown, let w = c.spelling.word(at: p) { return c.spelling.showMenu(w) }
             if hit == nil, c.drawingPolicy == .pencilOnly, followLink(at: p) { return }
             switch v.tools.tool {
             case .text, .math:

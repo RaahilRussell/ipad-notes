@@ -141,7 +141,7 @@ enum HandwritingReader {
         }
     }
     /// The ink as black on white, and the part of the page it covers.
-    private static func picture(_ d: PKDrawing, _ page: CGSize) -> (image: CGImage, area: CGRect)? {
+    static func picture(_ d: PKDrawing, _ page: CGSize) -> (image: CGImage, area: CGRect)? {
         guard !d.strokes.isEmpty else { return nil }
         let area = d.bounds.insetBy(dx: -24, dy: -24).intersection(CGRect(origin: .zero, size: page))
         guard area.width > 4, area.height > 4, !area.isNull else { return nil }

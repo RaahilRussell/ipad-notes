@@ -286,7 +286,7 @@ import XCTest
 
     func testCase27_LeavingInTheMiddleOfAWord() {
         let ways: [(String, (Person) -> Void)] = [
-            ("closing the tab", { p in p.tap("Close Word"); p.open("Word") }),
+            ("closing the tab", { p in p.tap("Close Word"); p.library(); p.open("Word") }),
             ("going to the library", { p in p.library(); p.open("Word") }),
             ("turning the page", { p in p.tap("Next Page"); p.tap("Previous Page") }),
             ("another tab", { p in p.tap("Other"); p.tap("Word") }),

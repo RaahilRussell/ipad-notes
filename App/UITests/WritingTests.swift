@@ -311,6 +311,56 @@ import XCTest
         openOnlyNote(p)
         XCTAssertTrue(p.sees("answer 2", within: 15))
     }
+    private func onePlusOne(_ p: Person) {
+        for (x, y, x2, y2) in [(0.25, 0.40, 0.25, 0.44), (0.29, 0.42, 0.33, 0.42), (0.31, 0.405, 0.31, 0.435), (0.37, 0.40, 0.37, 0.44), (0.41, 0.415, 0.45, 0.415), (0.41, 0.427, 0.45, 0.427)] {
+            p.at(x, y).press(forDuration: 0.02, thenDragTo: p.at(x2, y2), withVelocity: .default, thenHoldForDuration: 0)
+        }
+    }
+    /// Suggested answers wait for a tap, Off shows none, and a wrong reading can be put right.
+    func testAnswerModesAndCorrections() {
+        let p = Person()
+        p.newNote()
+        p.menu("Options", "Answer Handwritten Math", "Suggest")
+        onePlusOne(p)
+        XCTAssertTrue(p.sees("Suggested", within: 15))
+        p.tap("Lasso")
+        p.words("Suggested").tap()
+        XCTAssertTrue(p.doesNotSee("Suggested"), "accepted")
+        XCTAssertTrue(p.sees("answer 2"))
+        p.menu("Options", "Answer Handwritten Math", "Off")
+        XCTAssertTrue(p.doesNotSee("answer 2"))
+        p.menu("Options", "Answer Handwritten Math", "Auto")
+        XCTAssertTrue(p.sees("answer 2", within: 15))
+        p.expect(strokes: 6)
+        p.words("answer 2").tap()
+        choose(p, "Correct Reading…")
+        let field = p.app.alerts.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.buttons.firstMatch.tap()      // clears it
+        field.typeText("1+2=")
+        p.app.alerts.buttons["Replace Once"].tap()
+        p.answer("3")
+        p.expect(strokes: 0, nil, "the ink was replaced")
+        p.tap("Lasso")
+        p.tap("Undo")
+        p.expect(strokes: 6, nil, "one step brings the ink back")
+        XCTAssertTrue(p.sees("answer 2", within: 15))
+    }
+    /// The slider over the keyboard changes a number, and one Undo takes the whole drag back.
+    func testTheNumberSlider() {
+        let p = Person()
+        p.newNote()
+        p.write("Math", "5+5=", 0.3, 0.4)
+        p.answer("10")
+        let slider = p.app.sliders["Adjust number"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
+        slider.adjust(toNormalizedSliderPosition: 0.8)
+        XCTAssertTrue(p.doesNotSee("5+5="), "the number changed")
+        p.tap("Lasso")
+        p.tap("Undo")
+        XCTAssertTrue(p.sees("5+5="))
+        p.answer("10")
+    }
     /// A typed equation becomes a graph, and one Undo takes it away.
     func testAnEquationBecomesAGraph() {
         let p = Person()

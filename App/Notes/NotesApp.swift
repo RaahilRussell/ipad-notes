@@ -41,6 +41,10 @@ final class AppState {
         willSet { if newValue != scrollsPages { canvas.settle(); canvas.finishEditing() } }
         didSet { if !isTest { UserDefaults.standard.set(scrollsPages, forKey: "scrollsPages") } }
     }
+    /// Marks misspelled handwritten words. Nothing is changed unless a suggestion is chosen.
+    var checksSpelling = true {
+        didSet { if !isTest { UserDefaults.standard.set(checksSpelling, forKey: "checksSpelling") } }
+    }
     private let isTest: Bool
 
     init() {
@@ -63,6 +67,7 @@ final class AppState {
         }
         tools = UserDefaults.standard.data(forKey: "tools").flatMap { ToolState(saved: $0) } ?? ToolState()
         scrollsPages = UserDefaults.standard.bool(forKey: "scrollsPages")
+        checksSpelling = UserDefaults.standard.object(forKey: "checksSpelling") as? Bool ?? true
     }
 
     private func store(_ t: ToolState) {

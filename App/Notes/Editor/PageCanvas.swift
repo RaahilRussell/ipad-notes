@@ -5,7 +5,7 @@ import UIKit
 /// The writing surface. The drawing is always in page units, and zoom scales it to the screen.
 /// Turning the iPad therefore never changes the ink. The layering follows OpenLeaf's canvas (GPL-3.0).
 final class PageCanvas: PKCanvasView {
-    let paper = PaperView(), pictures = PicturesView(), marks = FindMarksView(), items = ItemsView(), math = WrittenMathView(), lasso = LassoLayer(), lassoGesture = LassoGesture()
+    let paper = PaperView(), pictures = PicturesView(), marks = FindMarksView(), items = ItemsView(), math = WrittenMathView(), spelling = SpellingView(), lasso = LassoLayer(), lassoGesture = LassoGesture()
     var pageSize = PageSize.letter { didSet { if pageSize != oldValue { fitted = .zero; if isInStack { placed = 0 }; setNeedsLayout() } } }
     /// Room kept clear for the floating tool menu.
     var topRoom: CGFloat = 64 {
@@ -64,6 +64,8 @@ final class PageCanvas: PKCanvasView {
         items.layer.zPosition = 1
         addSubview(math)
         math.layer.zPosition = 1
+        addSubview(spelling)
+        spelling.layer.zPosition = 1
         lasso.canvas = self
         lasso.layer.zPosition = 2
         addSubview(lasso)
@@ -95,7 +97,7 @@ final class PageCanvas: PKCanvasView {
 
     /// PencilKit describes only the ink, so VoiceOver would never find typed text and math.
     override var accessibilityElements: [Any]? {
-        get { (super.accessibilityElements ?? []) + pictures.subviews + items.spoken + math.spoken + (lasso.isAccessibilityElement ? [lasso] : []) }
+        get { (super.accessibilityElements ?? []) + pictures.subviews + items.spoken + math.spoken + (spelling.accessibilityElements ?? []) + (lasso.isAccessibilityElement ? [lasso] : []) }
         set { super.accessibilityElements = newValue }
     }
 
@@ -144,7 +146,7 @@ final class PageCanvas: PKCanvasView {
         if subviews.first !== paper || subviews[1] !== pictures || subviews[2] !== marks { sendSubviewToBack(marks); sendSubviewToBack(pictures); sendSubviewToBack(paper) }
         guard z != placed else { return }
         placed = z
-        for v in [paper, pictures, marks, items, math, lasso] as [UIView] {
+        for v in [paper, pictures, marks, items, math, spelling, lasso] as [UIView] {
             v.transform = .identity
             v.bounds = CGRect(origin: .zero, size: page)
             v.center = CGPoint(x: page.width * z / 2, y: page.height * z / 2)
