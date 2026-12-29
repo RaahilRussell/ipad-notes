@@ -16,19 +16,44 @@ import UIKit
     @ObservationIgnored var write: Write?
     @ObservationIgnored private var queue: [(id: RecordingID, session: Session)] = []
     @ObservationIgnored private var running: Task<Void, Never>?
+    @ObservationIgnored private var work: (id: RecordingID, task: Task<Transcript, Error>)?
+    /// How often the app was left. The system can stop the work then, and that is not a failure.
+    @ObservationIgnored private var leaves = 0, isCutOff = false
 
-    init(isTest: Bool) { if !isTest { write = Self.system } }
+    init(isTest: Bool) { if !isTest, #available(iOS 26, *) { write = Self.system } }
 
     /// Finds what has no transcript yet in this note. What failed is only tried again when asked.
     func look(at s: Session) {
         guard write != nil, !s.isReadOnly, app?.recorder.isOn(in: s) != true else { return }
-        for r in s.recordings where r.transcript == nil && r.seconds > 0.5 && states[r.id] == nil {
-            states[r.id] = .waiting
-            queue.append((r.id, s))
-        }
+        let there = Set(s.editor.files.map(\.id))
+        for r in s.recordings where r.transcript.map(there.contains) != true && r.seconds > 0.5 && states[r.id] == nil { add(r.id, s) }
+    }
+    private func add(_ id: RecordingID, _ s: Session) {
+        states[id] = .waiting
+        queue.append((id, s))
         go()
     }
-    func tryAgain(_ r: Recording, in s: Session) { if case .failed = states[r.id] { states[r.id] = nil; look(at: s) } }
+    /// Also for a transcript that cannot be read. The new one takes its place.
+    func tryAgain(_ r: Recording, in s: Session) {
+        guard write != nil, !s.isReadOnly else { return }
+        switch states[r.id] {
+        case nil, .failed: add(r.id, s)
+        default: break
+        }
+    }
+    /// The recording was deleted.
+    func forget(_ id: RecordingID) {
+        queue.removeAll { $0.id == id }
+        states[id] = nil
+        if work?.id == id { work?.task.cancel() }
+    }
+    func left() { leaves += 1 }
+    /// Starts again what was cut off while the app was away.
+    func comeBack() {
+        guard isCutOff, let app else { return }
+        isCutOff = false
+        for s in app.model.sessions.values { look(at: s) }
+    }
 
     private func go() {
         guard running == nil, !queue.isEmpty else { return }
@@ -43,21 +68,45 @@ import UIKit
         }
     }
     private func one(_ id: RecordingID, _ s: Session) async {
-        func isOpen() -> Bool { app?.model.sessions[s.id] === s && s.recordings.contains { $0.id == id } }
-        guard isOpen(), let app, let write, let r = s.recordings.first(where: { $0.id == id }) else { states[id] = nil; return }
-        let sound = await Player.join(app.player.files(r, s))
+        guard isOpen(id, s), let app, let write, let r = s.recordings.first(where: { $0.id == id }) else { return drop(id, s) }
+        let before = leaves, sound = await Player.join(app.player.files(r, s))
+        guard isOpen(id, s) else { return drop(id, s) }
         guard sound.missing < r.pieces.count else { states[id] = .failed("The sound could not be read."); return }
         states[id] = .working(0)
-        do {
-            let t = try await write(sound.item.asset) { [weak self] now in Task { @MainActor in if let self, self.states[id] != nil { self.states[id] = now } } }
-            guard isOpen() else { states[id] = nil; return }
+        let asset = sound.item.asset
+        let t = Task { try await write(asset) { [weak self] now in Task { @MainActor in self?.told(now, id, s) } } }
+        work = (id, t)
+        let made = await t.result
+        work = nil
+        guard isOpen(id, s) else { return drop(id, s) }
+        switch made {
+        case .success(let t):
+            // More of the sound came in meanwhile, so this is not all of it.
+            guard s.recordings.first(where: { $0.id == id })?.pieces == r.pieces else { return add(id, s) }
             let isKept = await s.setTranscript(t, of: id)
-            states[id] = isKept || !isOpen() ? nil : .failed("The transcript could not be saved.")
-        } catch { states[id] = isOpen() ? .failed(Self.reason(error)) : nil }
+            if isKept || !isOpen(id, s) { drop(id, s) } else { states[id] = .failed("The transcript could not be saved.") }
+        case .failure where leaves != before:
+            states[id] = nil
+            if UIApplication.shared.applicationState == .active { look(at: s) } else { isCutOff = true }
+        case .failure(let e): states[id] = .failed(Self.reason(e))
+        }
     }
+    private func isOpen(_ id: RecordingID, _ s: Session) -> Bool { app?.model.sessions[s.id] === s && s.recordings.contains { $0.id == id } }
+    private func told(_ now: State, _ id: RecordingID, _ s: Session) {
+        guard work?.id == id else { return }
+        // Nobody would get it, and others may be waiting.
+        if isOpen(id, s) { states[id] = now } else { work?.task.cancel() }
+    }
+    /// It is done, or its note was closed. The note may be open again by now, and then this one is made for that.
+    private func drop(_ id: RecordingID, _ s: Session) {
+        states[id] = nil
+        if let now = app?.model.sessions[s.id], now !== s { look(at: now) }
+    }
+    private static let noModel = "Apple's speech model could not be downloaded. Connect to the internet once and try again."
     private static func reason(_ e: Error) -> String {
         if #available(iOS 26, *), case Listener.Problem.language = e { return "This iPad can't write down speech in your language." }
-        if e is URLError || (e as NSError).domain == NSURLErrorDomain { return "Apple's speech model could not be downloaded. Connect to the internet once and try again." }
+        if #available(iOS 26, *), case Listener.Problem.model = e { return noModel }
+        if e is URLError || (e as NSError).domain == NSURLErrorDomain { return noModel }
         return "It did not work this time. The recording is fine."
     }
     private static let system: Write = { sound, told in
@@ -104,8 +153,11 @@ struct TranscriptPanel: View {
                 TextField("Search transcript", text: $search).textFieldStyle(.roundedBorder).autocorrectionDisabled()
                 TranscriptLines(transcript: t, shown: t.matches(search), isSearching: !search.isEmpty)
             }
-        } else if r.transcript != nil {
-            if isRead { message("The transcript could not be read. The recording is fine.") } else { ProgressView().padding(.top, 40) }
+        } else if r.transcript != nil, app.transcripts.states[r.id] == nil {
+            if isRead {
+                message("The transcript could not be read. The recording is fine.")
+                if app.transcripts.write != nil, !session.isReadOnly { again(r) }
+            } else { ProgressView().padding(.top, 40) }
         } else {
             switch app.transcripts.states[r.id] {
             case .waiting: working("Waiting to start", nil)
@@ -113,11 +165,12 @@ struct TranscriptPanel: View {
             case .working(let d): working("Writing down what was said", d)
             case .failed(let why):
                 message(why)
-                Button("Try Again") { app.transcripts.tryAgain(r, in: session) }.buttonStyle(.borderedProminent)
-            case nil: message(app.recorder.isOn(in: session) ? "It is made when you stop recording." : "There is no transcript of this recording.")
+                again(r)
+            case nil: message(app.transcripts.write == nil ? "Transcripts need iPadOS 26. The recording is fine." : "There is no transcript of this recording.")
             }
         }
     }
+    private func again(_ r: Recording) -> some View { Button("Try Again") { app.transcripts.tryAgain(r, in: session) }.buttonStyle(.borderedProminent) }
     private func message(_ s: String) -> some View { Text(s).font(.callout).foregroundStyle(Theme.small).multilineTextAlignment(.center).padding(.top, 40).padding(.horizontal, 8) }
     private func working(_ s: String, _ d: Double?) -> some View {
         VStack(spacing: 12) {

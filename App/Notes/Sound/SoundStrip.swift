@@ -43,7 +43,7 @@ struct SoundStrip: View {
     var body: some View {
         if app.recorder.isOn(in: session) { RecordingStrip() }
         else if app.player.isOpen(in: session) { PlayingStrip(session: session) }
-        else if !session.recordings.isEmpty { 
+        else if !session.recordings.isEmpty {
             HStack(spacing: 0) {
                 Button { if let r = session.recordings.last { Task { await app.player.open(r, in: session, plays: true) } } } label: {
                     Label("Play Recording", systemImage: "play.fill").font(.callout).foregroundStyle(Theme.text).padding(.leading, 16).padding(.trailing, 8).frame(height: 44).contentShape(Rectangle())

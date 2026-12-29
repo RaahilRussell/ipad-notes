@@ -262,6 +262,21 @@ private func saveList(_ d: any Disk, _ change: (inout Library) -> Void = { _ in 
         #expect(await now.save())
         #expect(m.library.entries.count == 2)
     }
+    /// The recording puts its sound into the note as it is open now.
+    @Test func aNoteBeingRecordedIsNotReadAgainUntilItIsOver() async throws {
+        let (d, m, s) = try await open(), r = Recording(name: "Recording 1", starts: [.init(date: Date(), at: 0)])
+        try s.store.writeAbout(r)
+        try s.store.writeBit(AACFrames.frame(Data(repeating: 7, count: 100)), 1, of: r.id)
+        s.onClose = {}
+        try write("Bio", "theirs", on: d, id: s.id)
+        await m.refresh()
+        #expect(m.session === s)
+        #expect(await s.takeIn(r.id, isOver: true))
+        s.onClose = nil
+        await m.refresh()
+        #expect(m.session?.recordings.map(\.id) == [r.id])
+        #expect(try notes(d) == ["Bio": "mine", "Bio (changed outside)": "theirs"], "both are kept")
+    }
     @Test func aPageWrittenOverInPlaceShowsToo() async throws {
         let (d, m, s) = try await open()
         let file = d.files.keys.filter { $0.hasSuffix(".ink") }.max()!

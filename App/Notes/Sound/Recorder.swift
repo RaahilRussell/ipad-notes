@@ -109,13 +109,14 @@ import UIKit
         do { try listen(); phase = .recording } catch {
             source.stop()
             phase = .paused("The microphone is busy")
+            wasInterrupted = true      // it is tried again when the person comes back
         }
     }
-    /// Returns once the sound is in the note.
-    func stop() async {
+    /// Returns once the sound is in the note, with what was recorded. Nil if nothing was, or someone else stopped it.
+    @discardableResult func stop() async -> Recording? {
         guard phase == .recording || isPaused, let s = session, let r = id, let w = writer else {
             while phase == .saving { try? await Task.sleep(for: .milliseconds(20)) }
-            return
+            return nil
         }
         phase = .saving
         watching?.cancel()
@@ -130,6 +131,7 @@ import UIKit
         s.onClose = nil
         (writer, id, session, joining, phase) = (nil, nil, nil, nil, .off)
         app?.transcripts.look(at: s)
+        return s.recordings.first { $0.id == r }
     }
     var isPaused: Bool { if case .paused = phase { true } else { false } }
 

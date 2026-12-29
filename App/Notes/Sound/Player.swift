@@ -24,6 +24,8 @@ struct SoundFile: Sendable { let url: URL?, seconds: Double, lead: Double }
     @ObservationIgnored private var looking: Task<Void, Never>?
     @ObservationIgnored private var seeks = 0
     @ObservationIgnored private var opened = 0
+    /// Play was tapped while the sound was still being opened.
+    @ObservationIgnored private var waitsToPlay = false
     @ObservationIgnored private var ticks: Any?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
@@ -54,8 +56,9 @@ struct SoundFile: Sendable { let url: URL?, seconds: Double, lead: Double }
         if made.missing > 0 { app?.model.notice = made.missing == r.pieces.count ? "This recording could not be read." : "A part of this recording could not be read. It is silent there." }
         player.replaceCurrentItem(with: made.item)
         lookThrough(r, s)
-        if t > 0 { seek(to: t) }
-        if plays { play() }
+        // The person can have chosen a place or tapped Play already.
+        if time > 0 { seek(to: time) }
+        if plays || waitsToPlay { play() }
     }
     func files(_ r: Recording, _ s: Session) -> [SoundFile] {
         r.pieces.map { p in SoundFile(url: s.editor.files.first { $0.id == p.file }.map { root.appendingPathComponent(s.store.filePath($0)) }, seconds: p.seconds, lead: AACFrames.seconds(p.lead ?? 0)) }
@@ -83,6 +86,7 @@ struct SoundFile: Sendable { let url: URL?, seconds: Double, lead: Double }
     func close() {
         guard recording != nil else { return }
         opened += 1
+        (seeks, waitsToPlay) = (0, false)
         looking?.cancel()
         player.pause()
         player.replaceCurrentItem(with: nil)
@@ -97,6 +101,7 @@ struct SoundFile: Sendable { let url: URL?, seconds: Double, lead: Double }
             try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
             try? AVAudioSession.sharedInstance().setActive(true)
         }
+        guard player.currentItem != nil else { waitsToPlay = true; return }
         hasBegun = true
         follower.chosen()
         if time > length - 0.2 { seek(to: 0) }
@@ -104,7 +109,7 @@ struct SoundFile: Sendable { let url: URL?, seconds: Double, lead: Double }
         player.play()
         moved()
     }
-    func pause() { player.pause() }
+    func pause() { waitsToPlay = false; player.pause() }
     func toggle() { if isPlaying { pause() } else { play() } }
     func skip(_ by: Double) { seek(to: time + by) }
     func seek(to t: Double) {
@@ -112,6 +117,7 @@ struct SoundFile: Sendable { let url: URL?, seconds: Double, lead: Double }
         time = min(max(t, 0), length)
         hasBegun = true
         follower.chosen()
+        guard player.currentItem != nil else { return moved() }
         seeks += 1
         let mine = seeks
         player.seek(to: CMTime(seconds: time, preferredTimescale: CMTimeScale(AACFrames.rate)), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
@@ -121,7 +127,7 @@ struct SoundFile: Sendable { let url: URL?, seconds: Double, lead: Double }
     }
     private func tick(_ t: Double) {
         // The old place is still reported for a moment after choosing a new one.
-        guard recording != nil, seeks == 0, t.isFinite else { return }
+        guard recording != nil, player.currentItem != nil, seeks == 0, t.isFinite else { return }
         // The very end is a little earlier or later than what was counted.
         let now = min(max(t, 0), length)
         if abs(now - time) > 0.01 { time = now; moved() }
@@ -186,5 +192,6 @@ struct SoundFile: Sendable { let url: URL?, seconds: Double, lead: Double }
     func delete(_ r: Recording, in s: Session) {
         if recording?.id == r.id { close() }
         s.removeRecording(r.id)
+        app?.transcripts.forget(r.id)
     }
 }

@@ -268,8 +268,8 @@ public final class NotesModel<Drawing> {
         guard before.entries.isEmpty || !l.entries.isEmpty else { return }
         problems = p
         for (id, s) in sessions where l.entries[id] == nil && !p.contains(where: { $0.document == id }) {
-            // With unsaved writing it stays, and is saved again.
-            guard !s.editor.hasUnsaved, !s.isDrawing else { return }
+            // With unsaved writing or a recording going on it stays, and is saved again.
+            guard !s.editor.hasUnsaved, !s.isDrawing, s.onClose == nil else { return }
             notice = "“\(s.editor.title)” is no longer in your notes folder."
             remove(tab: id)
         }
@@ -281,7 +281,7 @@ public final class NotesModel<Drawing> {
     private func refresh(_ id: DocumentID) async {
         guard let old = sessions[id], await old.isChangedOutside() else { return }
         let store = old.store
-        guard let o = try? await worker.run({ try store.open() }), sessions[id] === old, !old.editor.hasUnsaved, !old.isDrawing else { return }
+        guard let o = try? await worker.run({ try store.open() }), sessions[id] === old, !old.editor.hasUnsaved, !old.isDrawing, old.onClose == nil else { return }
         let was = current, page = old.current
         let s = add(o, store)
         current = was

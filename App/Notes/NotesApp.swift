@@ -18,7 +18,7 @@ struct NotesApp: App {
                 .task { await app.start() }
                 .onOpenURL { u in Task { await app.openFromOutside(u) } }
         }
-        .onChange(of: phase) { _, new in if new != .active { app.saveBeforeLeaving() } else { app.recorder.comeBack(); Task { await app.cameBack() } } }
+        .onChange(of: phase) { _, new in if new != .active { app.saveBeforeLeaving() } else { app.recorder.comeBack(); app.transcripts.comeBack(); Task { await app.cameBack() } } }
     }
 }
 
@@ -145,6 +145,7 @@ final class AppState {
     /// Asks the system for time to finish saving.
     func saveBeforeLeaving() {
         canvas.finishEditing()
+        transcripts.left()
         var task = UIBackgroundTaskIdentifier.invalid
         func end() {
             guard task != .invalid else { return }
@@ -240,10 +241,7 @@ final class AppState {
     private(set) var hint: String?
     /// Stops, and has the recording ready to play, so that nobody has to look for it.
     func finishRecording() async {
-        guard let s = recorder.session else { return }
-        let had = s.recordings.last?.id
-        await recorder.stop()
-        guard model.session === s, let r = s.recordings.last, r.seconds > 0.5 || r.id != had else { return }
+        guard let s = recorder.session, let r = await recorder.stop(), model.session === s else { return }
         await player.open(r, in: s)
         tell("Recording saved. Tap your writing with a finger to hear that moment")
     }

@@ -13,6 +13,7 @@ import Testing
         let long = Transcript(words: words(Array(repeating: "word", count: 200).joined(separator: " "), from: 0))
         #expect(long.lines.count >= 5 && long.lines.allSatisfy { $0.end - $0.at < 16 })
         #expect(Transcript(words: [.init(at: 0, end: 1, text: " ")]).lines.isEmpty)
+        #expect(Transcript(words: [.init(at: .nan, end: 1, text: "a"), .init(at: 1, end: 2, text: "b")]).lines.map(\.text) == ["b"])
     }
     @Test func placesAndSearch() {
         let t = Transcript(lines: [.init(at: 1, end: 2, text: "Café au lait"), .init(at: 5, end: 6, text: "The exam is Tuesday")])

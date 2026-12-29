@@ -18,7 +18,7 @@ enum Listener {
         let t = SpeechTranscriber(locale: l, transcriptionOptions: [], reportingOptions: [], attributeOptions: [.audioTimeRange])
         if await AssetInventory.status(forModules: [t]) != .installed, let ask = try await AssetInventory.assetInstallationRequest(supporting: [t]) {
             getting()
-            try await ask.downloadAndInstall()
+            do { try await ask.downloadAndInstall() } catch { try Task.checkCancellation(); throw Problem.model }
         }
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [t]) else { throw Problem.model }
         let a = SpeechAnalyzer(modules: [t]), length = try await sound.load(.duration).seconds
@@ -37,7 +37,10 @@ enum Listener {
             do {
                 if let end = try await a.analyzeSequence(Sound(asset: sound, format: format)) { try await a.finalizeAndFinish(through: end) } else { await a.cancelAndFinishNow() }
             } catch { heard.cancel(); await a.cancelAndFinishNow(); throw error }
-            return Transcript(words: try await heard.value, language: l.identifier)
+            let words = try await heard.value
+            // Stopped halfway, it must not count as the whole of it.
+            try Task.checkCancellation()
+            return Transcript(words: words, language: l.identifier)
         } onCancel: { Task { await a.cancelAndFinishNow() } }
     }
 
@@ -65,7 +68,7 @@ enum Listener {
                     guard n > 0, let b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: n) else { continue }
                     b.frameLength = n
                     guard CMSampleBufferCopyPCMDataIntoAudioBufferList(s, at: 0, frameCount: Int32(n), into: b.mutableAudioBufferList) == noErr else { continue }
-// Counted in samples, because times rounded on their own can overlap a little, and that is refused.
+                    // Counted in samples, because times rounded on their own can overlap a little, and that is refused.
                     let rate = format.sampleRate, there = Int64((CMSampleBufferGetPresentationTimeStamp(s).seconds * rate).rounded())
                     let at = there > frames + Int64(rate / 50) ? there : frames
                     frames = at + Int64(n)

@@ -17,7 +17,8 @@ public struct Transcript: Hashable, Codable, Sendable {
         var all: [Line] = []
         for w in words {
             let t = w.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !t.isEmpty else { continue }
+            // A time that is not a number could not be saved.
+            guard !t.isEmpty, w.at.isFinite, w.end.isFinite else { continue }
             if let l = all.last, w.at - l.end < 1.5, !(l.text.last.map { ".?!".contains($0) } ?? false && l.end - l.at > 2), l.end - l.at < 15 {
                 // Punctuation can come on its own.
                 all[all.count - 1].text += (t.first.map { ".,?!;:".contains($0) } ?? false ? "" : " ") + t

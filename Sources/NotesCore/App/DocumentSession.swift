@@ -85,10 +85,11 @@ public final class DocumentSession<Drawing> {
     func expect(_ m: Manifest) { if store.disk.isShared { seenFiles.list = store.mark(of: m) } }
     /// Another app changed this note, and there is nothing of ours that would be lost by reading it again.
     func isChangedOutside() async -> Bool {
-        guard store.disk.isShared, !isReadOnly, !isDrawing, !isAddingPDF, !editor.hasUnsaved, saveState == .saved, saving == nil else { return false }
+        // A recording going on belongs to this session, so the note is not read again under it.
+        guard store.disk.isShared, !isReadOnly, !isDrawing, !isAddingPDF, onClose == nil, !editor.hasUnsaved, saveState == .saved, saving == nil else { return false }
         let store = store, seen = seenFiles, refs = (editor.order + editor.trashed).filter { editor.page($0) != nil }.compactMap { editor.ref($0) }
         let changed = (try? await worker.run { store.hasGoodChange(since: seen, pages: refs) }) ?? false
-        return changed && !editor.hasUnsaved && saveState == .saved && saving == nil && !isDrawing
+        return changed && !editor.hasUnsaved && saveState == .saved && saving == nil && !isDrawing && onClose == nil
     }
 
     private static func time() -> TimeInterval { ProcessInfo.processInfo.systemUptime }

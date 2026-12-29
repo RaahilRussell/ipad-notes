@@ -162,6 +162,39 @@ private func record(_ n: Int, _ s: DocumentStore, id: RecordingID = RecordingID(
         #expect(try copy.store.readFile(copy.editor.files[0]) == sound(0..<400))
     }
 
+    /// What was said comes, goes and is made anew beside the sound, and never changes it.
+    @MainActor @Test func aTranscriptNeverTouchesTheSound() async throws {
+        let d = MemoryDisk(), (m, s) = try await note(d), r = try record(4, s.store), said = Transcript(lines: [.init(at: 1, end: 2, text: "Water is split.")])
+        #expect(await s.takeIn(r.id, isOver: true))
+        let path = s.store.filePath(s.editor.files[0])
+        // The disk is full.
+        d.cutAfter = 0
+        #expect(await s.setTranscript(said, of: r.id) == false)
+        d.cutAfter = nil
+        #expect(s.recordings[0].transcript == nil && s.editor.files.count == 1)
+        #expect(await s.setTranscript(said, of: r.id))
+        s.renameRecording(r.id, "Cells")
+        #expect(await m.close(s.id))
+        let again = try #require(await m.open(s.id))
+        #expect(await again.transcript(of: again.recordings[0]) == said)
+        #expect(again.recordings[0].name == "Cells" && again.recordings[0].pieces == s.recordings[0].pieces)
+        // It cannot be read any more, and a new one takes its place.
+        let old = try #require(again.editor.files.first { $0.id == again.recordings[0].transcript })
+        d.files[again.store.filePath(old)] = Data("no".utf8)
+        #expect(await again.transcript(of: again.recordings[0]) == nil)
+        #expect(await again.setTranscript(said, of: r.id))
+        #expect(again.editor.files.count == 2 && !again.editor.files.contains(old))
+        // Sound that was still in the working folder comes in, so what was written down is not all of it.
+        for i in 5...6 { try again.store.writeBit(sound((i - 1) * 100..<i * 100), i, of: r.id) }
+        #expect(await again.rescueRecordings(except: nil) == 1)
+        #expect(again.recordings[0].transcript == nil && again.recordings[0].pieces.count == 2)
+        #expect(d.files[path] == sound(0..<400))
+        // Deleted while it is being written down.
+        again.removeRecording(r.id)
+        #expect(await again.setTranscript(said, of: r.id) == false)
+        #expect(again.editor.files.isEmpty && again.recordings.isEmpty)
+    }
+
     @MainActor @Test func closingWaitsForTheRecording() async throws {
         let d = MemoryDisk(), (m, s) = try await note(d), r = try record(2, s.store)
         s.isQuickNote = true
