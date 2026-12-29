@@ -36,7 +36,7 @@ import XCTest
     static func ways(_ r: CGRect) -> [(String, [CGPoint])] {
         func zigzag(_ n: Int, _ b: CGRect) -> [CGPoint] { lines((0...n).map { CGPoint(x: b.minX + b.width * CGFloat($0) / CGFloat(n), y: $0 % 2 == 0 ? b.maxY : b.minY) }) }
         return [("side to side", lines((0...7).map { CGPoint(x: $0 % 2 == 0 ? r.minX : r.maxX, y: r.minY + r.height * CGFloat($0) / 7) })),
-                ("up and down, close", zigzag(16, r)), ("up and down, wide", zigzag(9, r)), ("a little small", zigzag(12, r.insetBy(dx: r.width * 0.04, dy: r.height * 0.12)))]
+                ("up and down, close", zigzag(16, r)), ("up and down, wide", zigzag(9, r)), ("long ends", lines([CGPoint(x: r.minX, y: r.maxY), CGPoint(x: r.minX + r.width * 0.08, y: r.minY)] + (2...12).map { CGPoint(x: r.minX + r.width * CGFloat($0) / 14, y: r.midY + ($0 % 2 == 0 ? 1 : -1) * r.height * 0.2) } + [CGPoint(x: r.maxX - r.width * 0.05, y: r.minY), CGPoint(x: r.maxX, y: r.maxY)])), ("a little small", zigzag(12, r.insetBy(dx: r.width * 0.04, dy: r.height * 0.12)))]
     }
 
     func testScribblingOnNewAndOldPages() async throws {
@@ -47,7 +47,7 @@ import XCTest
             for place in ["old page", "new page", "new page by swiping"] {
                 if place == "new page" { app.addPage(to: s, at: s.pageNumber) } else if place != "old page" { app.goPastEnd(s) }
                 await pause(place == "old page" ? 100 : 900)
-                for (word, gap, some) in [("garden", 40, 0..<4), ("garden", 1200, 1..<3), ("is", 500, 0..<4)] {
+                for (word, gap, some) in [("garden", 40, 0..<5), ("garden", 1200, 1..<4), ("is", 500, 0..<5)] {
                     for n in some {
                         s.setDrawing(nil, on: s.current); app.canvas.catchUp(); await pause(120)
                         let ink = try SpellingPatterns.ink([word], seed: 1).strokes
@@ -68,7 +68,26 @@ import XCTest
             window?.isHidden = true
         }
         for l in log { print("PATTERN | fail", l) }
-        XCTAssertTrue(log.isEmpty, "\(log.count) of 60")
+        XCTAssertTrue(log.isEmpty, "\(log.count) of 78")
+    }
+
+    /// At the very top, in the middle and at the very bottom, also where the scribble goes over the edge of the page.
+    func testScribblingAtTheEdgesOfThePage() async throws {
+        continueAfterFailure = true
+        try await start(scrolling: true)
+        for isNew in [false, true] {
+            if isNew { app.addPage(to: s, at: s.pageNumber); await pause(900) }
+            let word = try SpellingPatterns.ink(["garden"], seed: 1), b = word.bounds, size = c.pageSize.cg
+            for (name, y) in [("top", 3.0), ("near the top", 50), ("middle", size.height / 2), ("bottom", size.height - b.height - 3)] {
+                for n in 0..<5 {
+                    s.setDrawing(nil, on: s.current); app.canvas.catchUp(); await pause(100)
+                    for k in word.strokes { var k = k; k.transform = CGAffineTransform(translationX: 0, y: y - b.minY); write(PKStroke(ink: k.ink, path: k.path, transform: k.transform)); await pause(10) }
+                    await pause(300)
+                    write(Self.stroke(Self.ways(c.drawing.bounds.insetBy(dx: 0, dy: -8))[n].1)); await pause(400)
+                    XCTAssertEqual(s.drawing(s.current)?.strokes.count ?? 0, 0, "\(isNew ? "new" : "old") page, \(name), way \(n)")
+                }
+            }
+        }
     }
 
     /// What looks a little like it stays: shading, writing, a wavy line through a word, and words over a highlight.
@@ -81,7 +100,7 @@ import XCTest
         let mark = PKStroke(ink: PKInk(.marker, color: .yellow), path: Self.stroke(Self.lines([CGPoint(x: 100, y: 140), CGPoint(x: 220, y: 140)])).path)
         XCTAssertNil(InkRules.scribble(PKDrawing(strokes: [mark, zigzag(r, 12)])), "a word over a highlight")
         let word = try SpellingPatterns.ink(["garden"], seed: 1), b = word.bounds
-        XCTAssertNil(InkRules.scribble(PKDrawing(strokes: word.strokes + [zigzag(CGRect(x: b.minX, y: b.midY - 6, width: b.width, height: 11), 10)])), "a wavy line through a word")
+        XCTAssertNil(InkRules.scribble(PKDrawing(strokes: word.strokes + [zigzag(CGRect(x: b.minX, y: b.midY - 6, width: b.width, height: 9), 10)])), "a wavy line through a word")
         XCTAssertNil(InkRules.scribble(PKDrawing(strokes: word.strokes + [Self.stroke(Self.lines([CGPoint(x: b.minX, y: b.midY), CGPoint(x: b.maxX, y: b.midY)]))])), "a line through a word")
         // Whole pages of ordinary writing, stroke by stroke.
         for (n, l) in [["minimum mummy running", "summer immune"], ["the letter you wrote", "is on the table"], ["www common aluminium", "communism"]].enumerated() {

@@ -31,23 +31,6 @@ public enum Geometry {
         return box.width >= 18 && turns(p.map(\.x), over: max(6, box.width * 0.2)) >= 4 && length(p) > 3.5 * box.diagonal
             || upright && turns(p.map(\.y), over: max(6, box.height * 0.2)) >= 6 && length(p) > 3.5 * box.diagonal
     }
-    /// Up and down again and again while moving along, as when scratching out a word. Joined writing can look the same,
-    /// so this only counts together with ink that it goes across.
-    public static func isZigzag(_ p: [Point]) -> Bool {
-        guard p.count >= 12, let box = Rect(around: p), box.width >= 14, box.height >= 10 else { return false }
-        return turns(p.map(\.y), over: box.height * 0.35) >= 5 && length(p) > 3.5 * box.height
-    }
-    /// How often one path goes across another.
-    public static func crossings(_ a: [Point], _ b: [Point]) -> Int {
-        func side(_ p: Point, _ q: Point, _ r: Point) -> Double { (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x) }
-        var n = 0
-        for (p, q) in zip(a, a.dropFirst()) {
-            for (r, s) in zip(b, b.dropFirst()) where min(r.x, s.x) <= max(p.x, q.x) && max(r.x, s.x) >= min(p.x, q.x) && min(r.y, s.y) <= max(p.y, q.y) && max(r.y, s.y) >= min(p.y, q.y) {
-                if side(p, q, r) * side(p, q, s) < 0, side(r, s, p) * side(r, s, q) < 0 { n += 1 }
-            }
-        }
-        return n
-    }
     private static func length(_ p: [Point]) -> Double { zip(p, p.dropFirst()).reduce(0) { $0 + $1.0.distance(to: $1.1) } }
     /// How often the hand turned back, not counting moves smaller than `least`.
     private static func turns(_ v: [Double], over least: Double) -> Int {
