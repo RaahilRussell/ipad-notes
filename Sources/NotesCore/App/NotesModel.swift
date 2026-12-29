@@ -20,10 +20,10 @@ public final class NotesModel<Drawing> {
     public private(set) var backupState = BackupState.idle
     public private(set) var lastBackup: Date?
 
-    @ObservationIgnored private let disk: any Disk
-    @ObservationIgnored private let libraryStore: LibraryStore
+    @ObservationIgnored let disk: any Disk
+    @ObservationIgnored let libraryStore: LibraryStore
     @ObservationIgnored private let codec: InkCodec<Drawing>
-    @ObservationIgnored private let worker = DiskWorker()
+    @ObservationIgnored let worker = DiskWorker()
     @ObservationIgnored private let indexer = DiskWorker()
     @ObservationIgnored private var libraryChanged = false
     @ObservationIgnored private var librarySaving: Task<Void, Never>?
@@ -223,7 +223,9 @@ public final class NotesModel<Drawing> {
                 return nil
             }
         }
-        let s = sessions[id]!, place = isNew ? library.entries[id]?.place : nil
+        if !isNew, disk.isShared { await refresh(id) }
+        guard let s = sessions[id] else { return nil }
+        let place = isNew ? library.entries[id]?.place : nil
         if !tabs.contains(id) { tabs.append(id) }
         current = id
         await s.show([page, place].compactMap { $0 }.first { s.editor.order.contains($0) } ?? s.current)
@@ -240,11 +242,66 @@ public final class NotesModel<Drawing> {
             self.saves[id, default: 0] += 1
             if self.saves[id]! % 40 == 0, self.backupState != .running { Task { [worker] in _ = try? await worker.run { try store.cleanUp(whileOpen: true) } } }
         }
+        s.onOutside = { [weak self] m in
+            guard let self else { return }
+            let folder = self.library.entries[id]?.folder
+            self.changeLibrary { $0.update(m); $0.move(m.id, to: folder) }
+            self.queueIndex(m.id)
+            self.notice = "Another app changed this note while you were writing. Both versions are kept: the other one is “\(m.title)”."
+        }
         sessions[id] = s
         if !tabs.contains(id) { tabs.append(id) }
         current = id
         return s
     }
+
+    // MARK: A folder other apps can change
+
+    /// Looks for changes that other apps made. Call when the app comes back. Only once the folder is known to be there.
+    public func refresh() async {
+        guard isReady, disk.isShared else { return }
+        for id in tabs { await refresh(id) }
+        await writeLibrary()
+        let store = libraryStore, before = library
+        guard let (l, p) = try? await worker.run({ try store.open() }), isReady, library == before, !libraryChanged else { return }
+        // All at once is not somebody deleting a note.
+        guard before.entries.isEmpty || !l.entries.isEmpty else { return }
+        problems = p
+        for (id, s) in sessions where l.entries[id] == nil && !p.contains(where: { $0.document == id }) {
+            // With unsaved writing it stays, and is saved again.
+            guard !s.editor.hasUnsaved, !s.isDrawing else { return }
+            notice = "“\(s.editor.title)” is no longer in your notes folder."
+            remove(tab: id)
+        }
+        if l != before { library = l }
+        waiting = Set(library.entries.keys)
+        startIndexing(after: indexDelay)
+    }
+    /// Reads an open note again if another app changed it. Unsaved writing always stays; the next save then keeps both.
+    private func refresh(_ id: DocumentID) async {
+        guard let old = sessions[id], await old.isChangedOutside() else { return }
+        let store = old.store
+        guard let o = try? await worker.run({ try store.open() }), sessions[id] === old, !old.editor.hasUnsaved, !old.isDrawing else { return }
+        let was = current, page = old.current
+        let s = add(o, store)
+        current = was
+        changeLibrary { $0.update(o.manifest) }
+        queueIndex(id)
+        await s.show(s.editor.order.contains(page) ? page : s.current)
+    }
+
+    /// Saves and closes everything, and then changes nothing more, so that the library can be copied. False if something cannot be saved.
+    public func stop() async -> Bool {
+        guard isReady, backupState != .running else { return false }
+        for id in tabs { guard await close(id) else { return false } }
+        await writeLibrary()
+        guard !libraryChanged, sessions.isEmpty else { return false }
+        isReady = false
+        indexing?.cancel()
+        return true
+    }
+    /// After `stop`, if the library stays in use after all.
+    public func goOn() { isReady = true; startIndexing(after: 1) }
 
     /// Back to the library. Tabs stay open.
     public func goHome() async {
@@ -323,7 +380,7 @@ public final class NotesModel<Drawing> {
             }
             edits[id, default: 0] += 1
             // It may have been opened just before that, and still have the old list.
-            if let s = sessions[id] { s.change(body); _ = await s.save(); return }
+            if let s = sessions[id] { s.expect(m); s.change(body); _ = await s.save(); return }
             changeLibrary { $0.update(m) }
             queueIndex(id)
         } catch { notice = "That change could not be saved. \(error)" }

@@ -47,6 +47,7 @@ struct SettingsScreen: View {
         @Bindable var app = app
         NavigationStack {
             Form {
+                NotesPlaceSection { dismiss() }
                 Section("Look") {
                     Picker("Theme", selection: $appearance) { Text("Match iPad").tag(0); Text("Light").tag(1); Text("Dark").tag(2) }
                     Toggle("Compact mode", isOn: $app.tools.isCompact)

@@ -52,12 +52,16 @@ public final class DocumentSession<Drawing> {
     @ObservationIgnored public var onSave: ((Manifest) -> Void)?
     /// Called before the document is closed, so that a recording can be finished.
     @ObservationIgnored public var onClose: (() async -> Void)?
+    /// Called when another app's version was kept as a new note.
+    @ObservationIgnored var onOutside: ((Manifest) -> Void)?
 
     @ObservationIgnored public let store: DocumentStore
     @ObservationIgnored private let worker: DiskWorker
     @ObservationIgnored private let codec: InkCodec<Drawing>
     @ObservationIgnored private var inks: [InkID: Drawing] = [:]
     @ObservationIgnored private var clock = SaveClock()
+    /// What its files held when they were last read or written here. Only used in a folder that other apps can change.
+    @ObservationIgnored private var seenFiles = Seen()
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var saving: Task<Bool, Never>?
     /// A PDF being added. Closing waits for it.
@@ -74,6 +78,17 @@ public final class DocumentSession<Drawing> {
         self.store = store
         self.worker = worker
         self.codec = codec
+        if store.disk.isShared, opened.source == .current { seenFiles.list = opened.mark ?? store.mark(of: opened.manifest) }
+    }
+
+    /// The list was saved from elsewhere in this app, so it is not a change from outside.
+    func expect(_ m: Manifest) { if store.disk.isShared { seenFiles.list = store.mark(of: m) } }
+    /// Another app changed this note, and there is nothing of ours that would be lost by reading it again.
+    func isChangedOutside() async -> Bool {
+        guard store.disk.isShared, !isReadOnly, !isDrawing, !isAddingPDF, !editor.hasUnsaved, saveState == .saved, saving == nil else { return false }
+        let store = store, seen = seenFiles, refs = (editor.order + editor.trashed).filter { editor.page($0) != nil }.compactMap { editor.ref($0) }
+        let changed = (try? await worker.run { store.hasGoodChange(since: seen, pages: refs) }) ?? false
+        return changed && !editor.hasUnsaved && saveState == .saved && saving == nil && !isDrawing
     }
 
     private static func time() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -160,14 +175,16 @@ public final class DocumentSession<Drawing> {
         let store = store
         let decode = Carried(value: codec.decode)
         // Ink is unpacked away from the screen too, because a full page takes a while.
-        let (result, drawing) = (try? await worker.run { () -> (PageLoad, Carried<Drawing?>) in
+        let (result, drawing, marks) = (try? await worker.run { () -> (PageLoad, Carried<Drawing?>, [String: String]) in
+            let marks = store.disk.isShared ? store.marks(ref) : [:]
             let r = store.load(ref)
             switch r {
-            case .ready(let c), .older(let c): return (r, Carried(value: c.ink.flatMap(decode.value)))
-            case .damaged, .unreadable: return (r, Carried(value: nil))
+            case .ready(let c), .older(let c): return (r, Carried(value: c.ink.flatMap(decode.value)), marks)
+            case .damaged, .unreadable: return (r, Carried(value: nil), marks)
             }
-        }) ?? (.unreadable(""), Carried(value: nil))
+        }) ?? (.unreadable(""), Carried(value: nil), [:])
         guard editor.page(p) == nil else { states[p] = .ready; return }
+        seenFiles.files.merge(marks) { _, new in new }
         switch result {
         case .ready(let c): accept(c, drawing.value, as: .ready)
         case .older(let c): accept(c, drawing.value, as: .older)
@@ -353,15 +370,24 @@ public final class DocumentSession<Drawing> {
             }
             let store = store, pages = p.pages, inkChanged = p.inkChanged, list = p.manifest
             let ink = Carried(value: drawings), encode = Carried(value: codec.encode)
-            let m = try await worker.run {
+            let seen = seenFiles
+            let (m, now, kept) = try await worker.run {
+                var list = list
+                // If another app changed the note meanwhile, its version is kept as a note of its own.
+                let kept = try store.keepOutside(seen, saving: Set(pages.keys), &list)
                 var changed: [PageID: PageContent] = [:]
                 for (id, page) in pages { changed[id] = PageContent(page: page, ink: ink.value[id].map(encode.value)) }
-                return try store.save(list, changed: changed, inkChanged: inkChanged, now: Date())
+                let m = try store.save(list, changed: changed, inkChanged: inkChanged, now: Date())
+                return (m, store.disk.isShared ? seen.after(m, changed: Set(pages.keys), in: store) : seen, kept)
             }
+            // Pages may have been loaded during the save.
+            seenFiles.list = now.list
+            seenFiles.files.merge(now.files) { _, new in new }
             _editor.saved(m)
             clock.succeeded()
             saveState = clock.state
             onSave?(m)
+            if let kept { onOutside?(kept) }
             schedule()
             return !editor.hasUnsaved
         } catch {

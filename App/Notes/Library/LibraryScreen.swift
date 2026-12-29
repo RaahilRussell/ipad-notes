@@ -156,6 +156,7 @@ struct LibraryScreen: View {
             Spacer()
             if shelf == .trash, !docs.isEmpty { Button("Empty Trash…", role: .destructive) { deleting = docs.map(\.id) } }
         }
+        if shelf == .all { FolderOffer() }
         if docs.isEmpty, folders.isEmpty {
             Text(shelf == .trash ? "Trash is empty. Notes stay here until you delete them." : shelf == .favorites ? "Star a note to find it here." : "No notes here yet. Tap New to start one.")
                 .foregroundStyle(Theme.small)

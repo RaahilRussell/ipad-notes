@@ -330,7 +330,7 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
         guard let p = picked, let now = read?(), let size = canvas?.pageSize.cg else { return }
         let mine = PKDrawing(strokes: now.drawing.strokes.enumerated().filter { p.strokes.contains($0.offset) }.map(\.element))
         Task { [weak self] in
-            let lines = await Task.detached(priority: .userInitiated) { HandwritingReader.picture(mine, size).map { HandwritingReader.lines($0.image) } ?? [] }.value
+            let lines = await Task.detached(priority: .userInitiated) { HandwritingReader.picture(mine, size).map { HandwritingReader.typed($0.image) } ?? [] }.value
             guard let self else { return }
             guard !lines.isEmpty else { tell?("No words could be read there"); return }
             guard replacing else { UIPasteboard.general.string = lines.joined(separator: "\n"); tell?("Copied as text"); return }

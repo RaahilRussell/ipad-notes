@@ -21,9 +21,12 @@ public protocol Disk: Sendable {
     func remove(_ path: String) throws
     /// Moves a folder to a place where nothing is yet.
     func move(_ folder: String, to new: String) throws
+    /// Other apps can change its files too, so look before saving over anything.
+    var isShared: Bool { get }
 }
 
 extension Disk {
+    public var isShared: Bool { false }
     /// Nil only if the file is certainly not there.
     func readIfPresent(_ path: String) throws -> Data? {
         do { return try read(path) } catch DiskError.missing { return nil }

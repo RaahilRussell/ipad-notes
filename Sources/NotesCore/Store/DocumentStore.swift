@@ -30,6 +30,8 @@ public struct OpenedDocument: Sendable {
     public var source: Source
     /// Made by a newer version of the app.
     public var isReadOnly: Bool
+    /// The checksum of the list as it was read, in a folder that other apps can change.
+    var mark: String?
 }
 
 /// Reads and writes one document's folder. Use it from one place at a time.
@@ -77,9 +79,11 @@ public struct DocumentStore: Sendable {
     }
 
     public func open() throws -> OpenedDocument {
+        // Taken first: a change right after it is noticed at the next save.
+        let mark = disk.isShared ? listMark() : nil
         for (path, source) in [(main, OpenedDocument.Source.current), (previous, .previous)] {
             switch try look(path) {
-            case .good(let m): return OpenedDocument(manifest: try source == .current ? m : pastEverySavedFile(m), source: source, isReadOnly: false)
+            case .good(let m): return OpenedDocument(manifest: try source == .current ? m : pastEverySavedFile(m), source: source, isReadOnly: false, mark: source == .current ? mark : nil)
             case .newer(let m): return OpenedDocument(manifest: m, source: source, isReadOnly: true)
             case .bad, .none: continue
             }
@@ -93,7 +97,7 @@ public struct DocumentStore: Sendable {
     }
 
     /// After going back to an older list, new saves must not write over newer page files.
-    private func pastEverySavedFile(_ m: Manifest) throws -> Manifest {
+    func pastEverySavedFile(_ m: Manifest) throws -> Manifest {
         var m = m
         do {
             for p in try disk.listIfPresent(folder + "/pages") {
@@ -324,7 +328,8 @@ public struct DocumentStore: Sendable {
                     if let k = all.filter({ $0.hasSuffix(end) }).compactMap(number).filter({ $0 < n }).max() { spare.insert("\(k)\(end)") }
                 }
             }
-            for f in all where !spare.contains(f) { extra.append("\(folder)/pages/\(p)/\(f)") }
+            // In a shared folder, a file newer than the list may be from an app that is still saving.
+            for f in all where !spare.contains(f) && !(disk.isShared && (number(f) ?? .max) > current.revision) { extra.append("\(folder)/pages/\(p)/\(f)") }
         }
         if !whileOpen { for f in try disk.listIfPresent(folder + "/files") { extra.append("\(folder)/files/\(f)") } }
         extra.removeAll { needed.contains($0) }
