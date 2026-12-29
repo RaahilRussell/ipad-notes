@@ -37,6 +37,7 @@ struct PageView: UIViewRepresentable {
         /// The tool of the stroke being drawn, even if another is chosen before it ends.
         private var toldMissing: Set<PageID> = [], asked: Asked?, reading: Task<Void, Never>?, spelled: Spelled?, spelling: Task<Void, Never>?
         private let fingers = FingerWatch()
+        private var zoomBefore: CGFloat?
         /// For links: only a finger follows one, and not the hand that has just written.
         private var tapIsFinger = false, penLifted = 0.0
         private var strokeTool: ToolState?, watchedTool: ToolState?, erasedShapes: Set<ItemID> = []
@@ -141,7 +142,7 @@ struct PageView: UIViewRepresentable {
                 all.append(t)
             }
             fingers.landed = { [weak self, weak c] in self?.stack?.holdStill(); c?.glide.stop() }
-            fingers.joined = { [weak self] in self?.dropPinchedStroke() }
+            fingers.joined = { [weak self] in self?.zoomBefore = self?.view?.app.canvas.zoom; self?.dropPinchedStroke() }
             all.append(fingers)
             for g in all {
                 g.cancelsTouchesInView = false
@@ -750,7 +751,9 @@ struct PageView: UIViewRepresentable {
         @objc private func manyTapped(_ g: UITapGestureRecognizer) {
             // A quick pinch can look like a tap.
             // So can two parts of the hand beside the Pencil.
-            guard canEdit, let v = view, !fingers.haveMoved, CACurrentMediaTime() - FingerWatch.pencilAt > 0.6 else { return }
+            let before = zoomBefore
+            zoomBefore = nil
+            guard canEdit, let v = view, !fingers.haveMoved, before.map({ abs($0 - v.app.canvas.zoom) < 0.005 }) ?? true, CACurrentMediaTime() - FingerWatch.pencilAt > 0.6 else { return }
             switch g.numberOfTouchesRequired + fingers.onHandle {
             case 2: v.app.undo(v.session)
             case 3: v.app.redo(v.session)

@@ -226,7 +226,7 @@ final class FingerWatch: UIGestureRecognizer {
     private var starts: [UITouch: CGPoint] = [:], firstAt = 0.0, pencils: Set<UITouch> = []
     /// Two or more fingers that landed almost at once, and no Pencil. A palm beside the Pencil, or a finger that comes late, is not this.
     private(set) var areTogether = false
-    /// Whether any of the fingers has gone further than a tap does.
+    /// Whether any of the fingers has gone further than a tap does, or two of them have come closer or gone apart.
     private(set) var haveMoved = false
     /// Fingers down with these that landed on the scroll handle, so the page never got them.
     private(set) var onHandle = 0
@@ -251,10 +251,19 @@ final class FingerWatch: UIGestureRecognizer {
     }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         look(event)
-        for t in touches { if let s = starts[t] { let p = t.location(in: nil); if hypot(p.x - s.x, p.y - s.y) > 20 { haveMoved = true } } }
+        measure()
     }
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { look(event); lift(touches) }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { look(event); measure(); lift(touches) }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches) }
+    private func measure() {
+        guard !haveMoved else { return }
+        let all = starts.map { t, s in (from: s, to: t.location(in: nil)) }
+        for (i, a) in all.enumerated() {
+            if hypot(a.to.x - a.from.x, a.to.y - a.from.y) > 20 { haveMoved = true }
+            // In a small pinch no finger goes far. In a tap they stay as far from each other as they landed.
+            for b in all[..<i] where abs(hypot(a.to.x - b.to.x, a.to.y - b.to.y) - hypot(a.from.x - b.from.x, a.from.y - b.from.y)) > 10 { haveMoved = true }
+        }
+    }
     private func lift(_ touches: Set<UITouch>) {
         for t in touches { starts[t] = nil; pencils.remove(t) }
         if starts.isEmpty && pencils.isEmpty { state = .failed }
