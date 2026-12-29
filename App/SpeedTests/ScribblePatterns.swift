@@ -39,6 +39,27 @@ import XCTest
                 ("up and down, close", zigzag(16, r)), ("up and down, wide", zigzag(9, r)), ("long ends", lines([CGPoint(x: r.minX, y: r.maxY), CGPoint(x: r.minX + r.width * 0.08, y: r.minY)] + (2...12).map { CGPoint(x: r.minX + r.width * CGFloat($0) / 14, y: r.midY + ($0 % 2 == 0 ? 1 : -1) * r.height * 0.2) } + [CGPoint(x: r.maxX - r.width * 0.05, y: r.minY), CGPoint(x: r.maxX, y: r.maxY)])), ("a little small", zigzag(12, r.insetBy(dx: r.width * 0.04, dy: r.height * 0.12)))]
     }
 
+    /// Saving shows nothing. A failure does, until the writing is safe.
+    func testOnlyAFailedSaveShows() async throws {
+        try await start(scrolling: true)
+        let root = try XCTUnwrap((app.place.disk as? FolderDisk)?.root), files = FileManager.default
+        let all = [root] + (files.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey])?.compactMap { $0 as? URL }.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true } ?? [])
+        func lock(_ on: Bool) throws { for u in all { try files.setAttributes([.posixPermissions: on ? 0o555 : 0o755], ofItemAtPath: u.path) } }
+        defer { try? lock(false) }
+        write(Self.stroke(Self.lines([CGPoint(x: 100, y: 200), CGPoint(x: 300, y: 220)]))); await pause(1500)
+        XCTAssertEqual(s.saveState, .saved)
+        XCTAssertNil(app.model.notice)
+        try lock(true)
+        write(Self.stroke(Self.lines([CGPoint(x: 100, y: 300), CGPoint(x: 300, y: 320)]))); await pause(1500)
+        XCTAssertEqual(app.model.notice, SaveProblem.message)
+        try lock(false)
+        for _ in 0..<60 where s.saveState != .saved { await pause(200) }
+        await pause(200)
+        XCTAssertEqual(s.saveState, .saved)
+        XCTAssertNil(app.model.notice)
+        XCTAssertEqual(s.drawing(s.current)?.strokes.count, 2)
+    }
+
     func testScribblingOnNewAndOldPages() async throws {
         continueAfterFailure = true
         var log: [String] = []

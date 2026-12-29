@@ -311,7 +311,7 @@ struct PageCount: View {
     @State private var number = ""
     var body: some View {
         HStack(spacing: 0) {
-            SaveLabel(session: session).padding(.leading, 12)
+            SaveProblem(session: session).id(session.id)
             IconButton(name: "Previous Page", symbol: "chevron.left", tint: Theme.text) { turn(-1) }.disabled(session.neighbor(-1) == nil)
             Button { number = ""; asksPage = true } label: {
                 Text("\(session.pageNumber) of \(session.editor.order.count)").font(.footnote.monospacedDigit()).foregroundStyle(Theme.text).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
@@ -388,16 +388,30 @@ struct UndoButtons: View {
     }
 }
 
-struct SaveLabel: View {
+/// Saving is silent. Only a failure shows: a message once, and a sign that stays until everything is saved.
+struct SaveProblem: View {
+    @Environment(AppState.self) private var app
     let session: Session      // read here, so that saving does not redraw the whole editor
+    @State private var why: String?
+    static let message = "Your latest changes are not saved yet. The app keeps trying, so leave it open."
     var body: some View {
-        switch session.saveState {
-        case .saved: label("Saved", "checkmark", Theme.small)
-        case .waiting, .saving: label("Saving", "ellipsis", Theme.small)
-        case .failed(let why): label("Not saved", "exclamationmark.triangle.fill", Theme.danger).help(why).accessibilityHint(why)
+        HStack(spacing: 0) {
+            if let why {
+                Label("Not saved", systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(Theme.danger).help(why).accessibilityHint(why).padding(.leading, 12)
+            }
+        }
+        .onChange(of: session.saveState, initial: true) { _, now in
+            switch now {
+            case .failed(let reason):
+                if why == nil { app.model.notice = Self.message }
+                why = reason
+            case .saved:
+                why = nil
+                if app.model.notice == Self.message { app.model.notice = nil }
+            case .waiting, .saving: break      // it stays while the app tries again
+            }
         }
     }
-    private func label(_ t: String, _ s: String, _ c: Color) -> some View { Label(t, systemImage: s).font(.footnote).foregroundStyle(c) }
 }
 
 /// Covers a page that cannot be shown safely.
