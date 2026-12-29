@@ -49,9 +49,13 @@ struct InkMark: Sendable {
     }
 
     /// One nearly level line, not too bent.
-    var isLevel: Bool {
-        guard box.width >= 4, box.height <= box.width * 0.4, let a = points.first, let b = points.last else { return false }
-        return a.distance(to: b) >= box.width * 0.85 && points.allSatisfy { Geometry.distance($0, a, b) <= max(1.5, box.width * 0.1) }
+    var isLevel: Bool { isStraight(steep: 0.4, bend: 0.1) }
+    /// The lines of a quickly written = often climb. One alone could be anything, but two that climb together are a sign.
+    var isSlanted: Bool { isStraight(steep: 0.75, bend: 0.17) }
+    var climb: Double { points.isEmpty ? 0 : (points[points.count - 1].y - points[0].y) / (points[points.count - 1].x - points[0].x) }
+    private func isStraight(steep: Double, bend: Double) -> Bool {
+        guard box.width >= 4, box.height <= box.width * steep, let a = points.first, let b = points.last else { return false }
+        return a.distance(to: b) >= box.width * 0.85 && points.allSatisfy { Geometry.distance($0, a, b) <= max(1.5, box.width * bend) }
     }
     /// A tall straight line, such as the side of a table.
     var isUpright: Bool {
@@ -107,7 +111,7 @@ public struct LineFinder: Sendable {
     public func lines(in strokes: [InkStroke]) -> [InkLine] {
         let marks = strokes.enumerated().compactMap { InkMark($1, order: $0) }
         let level = marks.filter(\.isLevel)
-        let signs = equals(level, marks)
+        let signs = equals(marks.filter(\.isSlanted), marks)
         let taken = Set(signs.flatMap { $0.map(\.id) })
         // Growing a line asks for ink at one height, so keep it in order of height.
         let page = Ink(marks)
@@ -167,6 +171,8 @@ public struct LineFinder: Sendable {
         let wide = max(a.box.width, b.box.width), narrow = min(a.box.width, b.box.width)
         let gap = b.box.center.y - a.box.center.y
         let shared = min(a.box.maxX, b.box.maxX) - max(a.box.x, b.box.x)
+        // A steeper line only goes with one like it.
+        guard a.isLevel && b.isLevel || abs(a.climb - b.climb) < 0.35 else { return false }
         return narrow > wide * 0.5 && shared > narrow * 0.55 && gap > wide * 0.08 && gap < wide * 1.15
     }
 

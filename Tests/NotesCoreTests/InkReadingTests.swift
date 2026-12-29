@@ -215,3 +215,28 @@ private let cases: [Case] = [
     }
 }
 #endif
+
+#if canImport(CoreML)
+/// What a person really wrote on an iPad with a Pencil: "yo how is it going", 5 + 5 = under it, and then a drawing right beside it.
+@Suite struct RealInkTests {
+    static func strokes(_ name: String) throws -> [InkStroke] {
+        let f = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "Real/\(name).json")
+        return try JSONDecoder().decode([[[Double]]].self, from: Data(contentsOf: f)).map { InkStroke(points: $0.map { InkPoint($0[0], $0[1], time: $0[2]) }) }
+    }
+    @Test func fivePlusFiveIsAnswered() async throws {
+        let all = try Self.strokes("five-plus-five"), reader = try await Real.reader.value
+        for n in [22, 24] {
+            var p = InkPage()
+            try p.update(Array(all.prefix(n)), with: reader)
+            for l in p.lines {
+                let ids = Set(l.line.strokes + l.line.sign)
+                print("REAL \(n): \(l.result.verdict) strokes \(all.indices.filter { ids.contains(all[$0].id) }) loose \(all.indices.filter { l.line.loose.contains(all[$0].id) }) size \(l.line.size)", try reader.read(all.filter { l.line.strokes.contains($0.id) }).prefix(5).map { "\($0.latex) \(($0.score * 100).rounded() / 100) least \(($0.tokens.map(\.confidence).min() ?? 0))" })
+            }
+            print("REAL \(n) alone:", try reader.read(Array(all[16..<22])).prefix(5).map { "\($0.latex) \($0.score)" })
+            let answers = p.lines.compactMap { if case .answer(let q, _) = $0.result.verdict { q.text() } else { nil } }
+            // The drawing takes the place where the answer would go, so then it may stay away, but never be another number.
+            #expect(n == 22 ? answers == ["10"] : answers.allSatisfy { $0 == "10" })
+        }
+    }
+}
+#endif
