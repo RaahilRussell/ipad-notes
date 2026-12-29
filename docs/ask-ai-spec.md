@@ -6,7 +6,7 @@
 
 Ask AI is one new button in the toolbar. It opens ChatGPT, Claude or Gemini beside your page, with your own accounts and nothing extra to pay. A button such as **Teach me** makes a picture of the page and asks. **ChatGPT gets it in one tap. For Claude and Gemini the app copies it, and you paste and send.** Answers come back into the note as a new page or a text box.
 
-It is built. The app compiles and the tests of its core pass, but **it has never run on a simulator or an iPad, and nobody has signed in to any of the three sites with it.** The last section lists what to try first.
+It is built, and it runs on an iPad simulator, where all three websites load. **Nobody has signed in to any of them with it yet, and it has not run on a real iPad.** The last section lists what to try first.
 
 ## What the audit found
 
@@ -24,10 +24,10 @@ It is built. The app compiles and the tests of its core pass, but **it has never
 ![The screen, closed and open](ask-ai-screens.svg)
 
 - **Closed:** only the Ask AI button is new. No website loads until you open it for the first time. After that it is kept, so your chat is still there when you open it again, until the iPad runs short of memory.
-- **Open:** from top to bottom, the three AIs, the buttons, a strip that says what is going on, and the website. The strip is there only when it has something to say.
+- **Open:** from top to bottom, the name of the AI, the buttons, a strip that says what is going on, and the website. The strip is there only when it has something to say. Tap the name to choose another AI, add a copied answer, make a button, or start the website again.
 - **Size:** 400 points beside the page, or 45% of the height below it. Drag the bar to resize, or to the edge to close. The size is remembered. Closing while a question is being sent stops it.
 - **Small windows:** under 700 points wide, the sidebar covers the page. Close brings the page back.
-- **Claude and Gemini** show Safari's own bar as well. Its Close also closes the sidebar, and starts a new chat next time.
+- **Claude and Gemini** show Safari's own bar as well. Its Close closes the sidebar, so the app shows no second one. The website is still there when you open it again.
 - **While you write:** the buttons and the website ignore touches, also just after a stroke, so a resting palm can't send anything. The page never changes size in the middle of a stroke.
 
 ## Decision tree
@@ -38,18 +38,18 @@ What the strip says when something is in the way:
 
 | What happened | What you see | Was it sent? |
 | --- | --- | --- |
-| The page is still loading | "This page isn't ready yet. Nothing was sent." | No |
-| Part of the page can't be read | What would be missing, and **Continue Anyway** | No |
+| The page is still loading | "This page can't be read now. Nothing was sent." | No |
+| Part of the page can't be read | "Part of this page can't be read. Nothing was sent." and **Continue Anyway** | No |
 | No internet | "You're offline. Nothing was sent." Try Again waits there | No |
-| Signed out of ChatGPT | "Sign in to ChatGPT below, then try again" | No |
+| Signed out of ChatGPT | "Sign in below, then try again." | No |
 | ChatGPT checks that you are a person | It stops, and you do the check yourself | No |
-| Your own words are in the message box | "Send or clear it there, then try again" | No |
-| ChatGPT is still answering | "Try again when it is done" | No |
+| Your own words are in the message box | "The message box isn't empty. Clear it there, then try again." | No |
+| ChatGPT is still answering | "ChatGPT is still answering. Try again after that." | No |
 | ChatGPT did not load | "Nothing was sent." Try Again waits there | No |
 | The picture won't attach, or the site changed | It is copied, and you paste it by hand | No message |
-| Everything is in the box, but Send isn't ready | "It's in the message box, but not sent" | No message. You send it |
+| Everything is in the box, but Send isn't ready | "Not sent yet. It's in the message box, so send it there." | No message. You send it |
 | It can't be sure whether it was sent | "It may have been sent. Look at the chat first." It never tries twice by itself | Maybe |
-| You tapped Stop | "The page may still be in ChatGPT's message box" | Look there |
+| You tapped Stop | "Stopped. Look in ChatGPT's message box first." | Look there |
 
 ## The buttons
 
@@ -119,7 +119,7 @@ You can still change any of these: one tap for ChatGPT, which AI it starts on (C
 
 ## How it was reviewed
 
-Separate reviewers were told to break it, on speed, screen and ease of use, code quality, and the safety of your notes. **The findings on speed and on the screen come from reading the code, not from using the app.** The one part that ran is the script that sends to ChatGPT. It was tried on 30 imitation pages, such as slow uploads and lost clicks. It never sent twice, and never said "sent" when it wasn't.
+Separate reviewers were told to break it, on speed, screen and ease of use, code quality, and the safety of your notes. A second round looked at the whole app and at pictures from the simulator. **Speed with a real Pencil has not been measured.** The script that sends to ChatGPT was tried on 30 imitation pages, such as slow uploads and lost clicks. It never sent twice, and never said "sent" when it wasn't.
 
 | Found | Fixed |
 | --- | --- |

@@ -1,19 +1,4 @@
-pictures screens inside
-screens UITests/ChecklistTests/testTwoFingerTapUndoes
-screens UITests/ChecklistTests/testInkIsThereAfterLeavingAtOnce
-screens UITests/ChecklistTests/testZoomAndRotationKeepInkInPlace
-screens UITests/WritingTests/testPinchAndTapsLeaveNoInk
-screens UITests/WritingTests/testOneUndoOrderForEverything
-screens UITests/WritingTests/testReadOnlyStopsTouches
-screens UITests/WritingTests/testForceQuitAfterEraseAndUndo
-screens UITests/WritingTests/testAHandwrittenSumIsAnswered
-screens UITests/LibraryTests/testCase05and06_RemovingAFolderKeepsItsNotes
-inside SpeedTests/LassoPatterns
-inside SpeedTests/ScribblePatterns
-inside SpeedTests/SoundPatterns
-inside SpeedTests/SpellingPatterns
-inside SpeedTests/TidyingPatterns
-inside SpeedTests/WritingPatterns/testScribbleRules
-inside SpeedTests/WritingPatterns/testEveryEraserFilter
-inside SpeedTests/WritingPatterns/testUndoWhileDrawing
-inside SpeedTests/WritingPatterns/testFastUndoRedo
+pictures
+pictures UITests/PictureTests/testProbe
+pictures UITests/PictureTests/testOnItsSide
+pictures UITests/PictureTests/testSoundAndSettings

@@ -51,6 +51,9 @@ private final class NumberBar: UIInputView {
 /// Escape on an attached keyboard ends typing.
 private final class TypingView: UITextView {
     var done: (() -> Void)?
+    /// Typing in it is over. The system must not go back to it.
+    var isOver = false
+    override var canBecomeFirstResponder: Bool { !isOver && super.canBecomeFirstResponder }
     override var keyCommands: [UIKeyCommand]? {
         let k = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(end))
         k.wantsPriorityOverSystemBehavior = true
@@ -58,6 +61,54 @@ private final class TypingView: UITextView {
     }
     @objc private func end() { done?() }
 }
+
+/// TEMPORARY: finds out why the keyboard comes back with a menu.
+@MainActor enum Probe {
+    static let way = Int(ProcessInfo.processInfo.environment["NOTES_PROBE"] ?? "") ?? 2
+    static var watch: NSObjectProtocol?, lines = ""
+    static weak var found: UIResponder?
+    static func say(_ s: String) {
+        lines += "way \(way) " + s + "\n"
+        try? FileManager.default.createDirectory(atPath: "/tmp/notes-pictures", withIntermediateDirectories: true)
+        try? lines.write(toFile: "/tmp/notes-pictures/probe-\(way).txt", atomically: true, encoding: .utf8)
+    }
+    static func first() -> String {
+        found = nil
+        UIApplication.shared.sendAction(#selector(UIResponder.probeFirst), to: nil, from: nil, for: nil)
+        guard let f = found else { return "none" }
+        var c: [String] = [], r: UIResponder? = f
+        while let x = r, c.count < 5 { c.append(String(describing: type(of: x))); r = x.next }
+        return c.joined(separator: " < ")
+    }
+    fileprivate static func close(_ v: TypingView) {
+        if watch == nil {
+            watch = NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { say("SHOW first: \(first())"); say(Thread.callStackSymbols.dropFirst(3).prefix(45).map { $0.split(separator: " ", omittingEmptySubsequences: true).dropFirst().filter { !$0.hasPrefix("0x") }.joined(separator: " ").prefix(150).description }.joined(separator: "\n   ")) }
+            }
+        }
+        say("CLOSE first: \(first())")
+        v.delegate = nil
+        switch way {
+        case 0:
+            v.inputAccessoryView = nil; v.resignFirstResponder(); v.isEditable = false; v.isSelectable = false; v.removeFromSuperview()
+        case 1:
+            v.isHidden = true; v.resignFirstResponder(); v.isOver = true
+            Task { try? await Task.sleep(for: .seconds(0.8)); v.removeFromSuperview() }
+        case 2:
+            v.inputAccessoryView = nil; v.inputView = UIView(); v.reloadInputViews()
+            v.resignFirstResponder(); v.isOver = true; v.removeFromSuperview()
+        case 3:
+            v.window?.endEditing(true); v.isOver = true
+            DispatchQueue.main.async { v.removeFromSuperview() }
+        default:
+            let s = v.superview; v.resignFirstResponder(); v.isOver = true; v.removeFromSuperview()
+            let d = Dummy(); s?.addSubview(d); d.becomeFirstResponder(); d.resignFirstResponder(); d.removeFromSuperview()
+        }
+        say("CLOSED first: \(first())")
+    }
+    private final class Dummy: UIView { override var canBecomeFirstResponder: Bool { true } }
+}
+extension UIResponder { @objc fileprivate func probeFirst() { Probe.found = self } }
 
 /// Everything that changes how an item looks.
 private struct Look: Equatable { var item: Item, result: String, dark: Bool, typing: Bool }
@@ -132,7 +183,7 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
     private var views: [ItemID: ItemView] = [:], graphs: [ItemID: GraphView] = [:], readings: [ItemID: GraphReading] = [:]
     var degrees = false
     let box = SelectionBox(), move = UIPanGestureRecognizer()
-    private var editor: UITextView?, editing: ItemID?
+    private var editor: TypingView?, editing: ItemID?
     /// A box just opened. It joins the page with its first letter, so an empty one leaves no trace.
     private var draft: Item?
     private var start: (item: Item, resizing: Bool)?
@@ -576,13 +627,7 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         editing = nil
         draft = nil
         selected = nil
-        // Or the system brings its keyboard back with the next menu.
-        v?.inputAccessoryView = nil
-        v?.resignFirstResponder()
-        v?.delegate = nil
-        v?.isEditable = false
-        v?.isSelectable = false
-        v?.removeFromSuperview()
+        if let v { Probe.close(v) }
         if let id { views[id]?.hidesSource = false; views[id]?.setNeedsDisplay() }
         placeBox()
     }

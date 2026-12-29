@@ -52,8 +52,7 @@ import XCTest
         for _ in 0..<3 where !p.isOn("Lasso") { p.tap("Lasso"); p.wait(0.4) }
         XCTAssertTrue(p.isOn("Lasso"))
         picture(n + "12-lasso-bar")
-        let q = p.at(0.17, 0.30)
-        q.press(forDuration: 0.05, thenDragTo: p.at(0.6, 0.45), withVelocity: .slow, thenHoldForDuration: 0)
+        p.words("Derivatives, week 3").tap()      // tests can only draw straight lines, so nothing can be circled
         p.wait(1.2); picture(n + "13-chosen")
         // The one in the menu of what was circled, not the one in the bar.
         let ask = p.app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Ask AI'")).allElementsBoundByIndex.last { $0.isHittable && $0.frame.minY > 130 }
@@ -65,6 +64,17 @@ import XCTest
     }
     /// Puts a menu away.
     private func close(_ p: Person) { p.tapPage(0.3, 0.75); p.wait(0.8) }
+    func testProbe() {
+        for way in 0..<5 {
+            let p = Person()
+            p.app.terminate(); p.app.launchEnvironment["NOTES_PROBE"] = "\(way)"; p.app.launch(); p.wait(1)
+            p.newNote()
+            p.write("Text", "abc", 0.25, 0.25); p.tap("Write"); p.wait(1.5)
+            p.tap("Options"); p.wait(1)
+            print("PATTERN probe way \(way): keyboards \(p.app.keyboards.count)")
+            if way < 2 { picture("probe-\(way)") }
+        }
+    }
     func testUpright() { XCUIDevice.shared.orientation = .portrait; tour(Person(), "upright-") }
     func testOnItsSide() {
         let p = Person()
