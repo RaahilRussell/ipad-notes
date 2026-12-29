@@ -79,7 +79,8 @@ enum PDFRender {
 final class PDFTextReader: @unchecked Sendable {
     private let root: URL, lock = NSLock()
     private var last: (path: String, document: PDFDocument)?
-    init(root: URL) { self.root = root }
+    let scans: ScanReader
+    init(root: URL) { self.root = root; scans = ScanReader(root: root) }
 
     func text(path: String, page: Int) -> String? {
         lock.lock()
@@ -90,7 +91,8 @@ final class PDFTextReader: @unchecked Sendable {
     func places(of words: SearchWords, path: String, page: Int, size: CGSize) -> [CGRect] {
         lock.lock()
         defer { lock.unlock() }
-        guard let p = find(path, page), let text = p.string else { return [] }
+        guard let p = find(path, page) else { return [] }
+        guard let text = p.string, text.contains(where: { $0.isLetter || $0.isNumber }) else { return scans.places(of: words, path: path, page: page, size: size) }
         let t = PDFRender.toPage(p, size)
         return words.ranges(in: text).flatMap { p.selection(for: NSRange($0, in: text))?.selectionsByLine() ?? [] }
             .map { $0.bounds(for: p).applying(t) }.filter { $0.width > 0 && $0.height > 0 }

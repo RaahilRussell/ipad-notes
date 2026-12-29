@@ -21,8 +21,13 @@ public struct SearchIndex: Hashable, Codable, Sendable {
         var plainTitle = [UInt8](), plain: [PageID: [Plain]] = [:]
         /// The page file each entry was made from, so only changed pages are read again.
         var read: [PageID: PageRef] = [:]
+        /// Pages whose PDF page has no words of its own, and what was read from the pictures of such PDF pages.
+        /// A PDF page never changes, so it is read once, however much is written on it.
+        var bare: [PageID: PDFBackground] = [:], scans: [PDFBackground: String] = [:]
+        /// False for an index saved before PDF pages without words were noted down.
+        var knowsBare = true
 
-        private enum CodingKeys: String, CodingKey { case title, modified, order, pages, read }
+        private enum CodingKeys: String, CodingKey { case title, modified, order, pages, read, bare, scans }
         init() {}
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -31,6 +36,9 @@ public struct SearchIndex: Hashable, Codable, Sendable {
             order = try c.decode([PageID].self, forKey: .order)
             pages = try c.decode([PageID: [SearchSource: String]].self, forKey: .pages)
             read = try c.decode([PageID: PageRef].self, forKey: .read)
+            knowsBare = c.contains(.bare)
+            bare = try c.decodeIfPresent([PageID: PDFBackground].self, forKey: .bare) ?? [:]
+            scans = try c.decodeIfPresent([PDFBackground: String].self, forKey: .scans) ?? [:]
             plainTitle = SearchIndex.plain(title)
             for p in pages.keys { makePlain(p) }
         }
@@ -73,6 +81,9 @@ public struct SearchIndex: Hashable, Codable, Sendable {
         d.pages = d.pages.filter { here.contains($0.key) }
         d.read = d.read.filter { here.contains($0.key) }
         d.plain = d.plain.filter { here.contains($0.key) }
+        let files = Set(m.files.map(\.id))
+        d.bare = d.bare.filter { here.contains($0.key) }
+        d.scans = d.scans.filter { files.contains($0.key.file) }
         docs[m.id] = d
         return m.pages.filter { r in d.read[r.id].map { $0.revision != r.revision || $0.ink != r.ink } ?? true }
     }
@@ -88,10 +99,45 @@ public struct SearchIndex: Hashable, Codable, Sendable {
             default: break
             }
         }
+        var extra = extra
+        docs[d]!.bare[page.id] = nil
+        if let b = page.background, !Self.hasWords(extra[.pdf]) {
+            docs[d]!.bare[page.id] = b
+            extra[.pdf] = docs[d]!.scans[b]
+        }
         docs[d]!.pages[page.id] = found.mapValues { $0.joined(separator: "\n") }.merging(extra) { a, _ in a }.filter { !$0.value.isEmpty }
         docs[d]!.makePlain(page.id)
         docs[d]!.read[page.id] = ref
     }
+    private static func hasWords(_ s: String?) -> Bool { s?.contains { $0.isLetter || $0.isNumber } == true }
+
+    // MARK: Scanned pages
+
+    /// The next PDF page of a document that has to be read from its picture.
+    func nextScan(in d: DocumentID, except: Set<PDFBackground> = []) -> PDFBackground? {
+        guard let doc = docs[d], !doc.bare.isEmpty else { return nil }
+        return doc.order.lazy.compactMap { doc.bare[$0] }.first { doc.scans[$0] == nil && !except.contains($0) }
+    }
+    /// Text read from a picture. An empty one counts too, so that the page is not read again.
+    mutating func addScan(_ text: String, of b: PDFBackground, in d: DocumentID) {
+        guard let doc = docs[d] else { return }
+        docs[d]!.scans[b] = text
+        guard !text.isEmpty else { return }
+        for (p, other) in doc.bare where other == b {
+            docs[d]!.pages[p, default: [:]][.pdf] = text
+            docs[d]!.makePlain(p)
+        }
+    }
+    /// Pages of an older index that may be scans. The rest of what is known about them stays.
+    func unsure(in d: DocumentID) -> [PageRef] {
+        guard let doc = docs[d], !doc.knowsBare else { return [] }
+        return doc.order.compactMap { p in Self.hasWords(doc.pages[p]?[.pdf]) ? nil : doc.read[p] }
+    }
+    mutating func settle(_ bare: [PageID: PDFBackground], in d: DocumentID) {
+        docs[d]?.bare.merge(bare) { a, _ in a }
+        docs[d]?.knowsBare = true
+    }
+
     /// One document's part, to work on away from the screen.
     func only(_ d: DocumentID) -> SearchIndex {
         var i = SearchIndex()

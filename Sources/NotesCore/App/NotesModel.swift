@@ -44,16 +44,25 @@ public final class NotesModel<Drawing> {
     @ObservationIgnored private let pdfText: @Sendable (_ path: String, _ page: Int) -> String?
     /// Reads handwriting, given a page's ink as bytes.
     @ObservationIgnored private let inkText: @Sendable (_ ink: Data, _ page: Page) -> String?
+    /// Reads a PDF page that is only a picture, given the file's path in the library. Nil if it was stopped or could not be read.
+    @ObservationIgnored private let scanText: (@Sendable (_ path: String, _ page: Int) async -> String?)?
+    /// PDF pages that could not be read. They are tried again the next time the app starts.
+    @ObservationIgnored private var unreadable: Set<PDFBackground> = []
+    @ObservationIgnored private var lastDrawn = Date.distantPast
+    @ObservationIgnored private var scanned = 0
     @ObservationIgnored public var indexDelay = 4.0
+    /// How long the Pencil must have rested before a scanned page is read.
+    @ObservationIgnored public var scanRest = 2.0
     /// A new name when the index learns to read more, so that every page is read again.
     private static var indexPath: String { "search-2.json" }
 
     public init(disk: any Disk, codec: InkCodec<Drawing>, pdfText: @escaping @Sendable (String, Int) -> String? = { _, _ in nil },
-                inkText: @escaping @Sendable (Data, Page) -> String? = { _, _ in nil }) {
+                inkText: @escaping @Sendable (Data, Page) -> String? = { _, _ in nil }, scanText: (@Sendable (String, Int) async -> String?)? = nil) {
         self.disk = disk
         self.codec = codec
         self.pdfText = pdfText
         self.inkText = inkText
+        self.scanText = scanText
         libraryStore = LibraryStore(disk: disk)
     }
 
@@ -430,8 +439,9 @@ public final class NotesModel<Drawing> {
         indexing?.cancel()
         indexing = Task(priority: .utility) { [weak self] in
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
-            while let self, let id = self.waiting.first, !Task.isCancelled {
-                await self.indexOne(id)
+            while let self, !Task.isCancelled {
+                // Scans take long, so everything else comes first.
+                if let id = self.waiting.first { await self.indexOne(id) } else if await !self.scanOne() { break }
             }
             if self?.indexChanged == true, !Task.isCancelled { await self?.saveIndex() }
         }
@@ -455,6 +465,8 @@ public final class NotesModel<Drawing> {
                     extra[.handwriting] = c.ink.flatMap { inkText($0, c.page) }
                     i.add(c.page, ref: r, extra: extra, in: id)
                 }
+                let unsure = i.unsure(in: id)
+                i.settle(unsure.reduce(into: [:]) { $0[$1.id] = (try? store.background($1)) ?? nil }, in: id)
                 return (i, i != before, stale.count <= 6, m)
             }
             guard let step, library.entries[id] != nil else { return }
@@ -465,6 +477,39 @@ public final class NotesModel<Drawing> {
         }
         // Stopped half way: go on next time.
         waiting.insert(id)
+    }
+    /// Reads one scanned PDF page. False if there is none left. It stops at once when someone writes, and that page is read again later.
+    private func scanOne() async -> Bool {
+        guard let scanText else { return false }
+        let ids = [current].compactMap { $0 } + library.entries.values.filter { $0.trashed == nil && $0.id != current }.map(\.id)
+        guard let (id, b) = ids.lazy.compactMap({ id in self.index.nextScan(in: id, except: self.unreadable).map { (id, $0) } }).first else { return false }
+        while isDrawingNow || Date().timeIntervalSince(lastDrawn) < scanRest {
+            do { try await Task.sleep(for: .seconds(min(0.25, scanRest))) } catch { return true }
+        }
+        let store = DocumentStore(disk: disk, id: id)
+        guard let file = try? await indexer.run({ try store.open().manifest.files.first { $0.id == b.file } }) else { unreadable.insert(b); return true }
+        let path = store.filePath(file), work = Task.detached(priority: .utility) { await scanText(path, b.page) }
+        let watch = Task { [weak self] in
+            while !Task.isCancelled {
+                if self?.isDrawingNow == true { return work.cancel() }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        let text = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+        watch.cancel()
+        guard !work.isCancelled else { return true }
+        guard let text else { unreadable.insert(b); return true }
+        index.addScan(text, of: b, in: id)
+        indexChanged = true
+        scanned += 1
+        // A long scan takes many minutes, and the app may be closed before the end.
+        if scanned % 25 == 0 { await saveIndex() }
+        return true
+    }
+    private var isDrawingNow: Bool {
+        guard session?.isDrawing == true else { return false }
+        lastDrawn = Date()
+        return true
     }
     private func saveIndex() async {
         let i = index, disk = disk, path = Self.indexPath
