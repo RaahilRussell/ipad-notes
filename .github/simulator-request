@@ -1,4 +1,2 @@
 pictures
-pictures UITests/PictureTests/testSoundAndSettings
-pictures UITests/WritingTests/testPinchAndTapsLeaveNoInk
-pictures UITests/WritingTests/testOneUndoOrderForEverything
+pictures UITests/PictureTests/testTwoFingers

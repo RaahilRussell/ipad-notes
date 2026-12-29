@@ -64,6 +64,23 @@ import XCTest
     }
     /// Puts a menu away.
     private func close(_ p: Person) { p.tapPage(0.3, 0.75); p.wait(0.8) }
+    /// Two fingers undo and zoom, and never write.
+    func testTwoFingers() {
+        let p = Person()
+        p.newNote()
+        p.draw(0.2, 0.4, 0.7, 0.4); p.wait(1)
+        print("PATTERN fingers: before \(p.strokes())")
+        p.canvas.tap(withNumberOfTaps: 1, numberOfTouches: 2); p.wait(1)
+        print("PATTERN fingers: after undo \(p.strokes())")
+        p.draw(0.2, 0.5, 0.7, 0.5); p.wait(1)
+        p.canvas.pinch(withScale: 1.6, velocity: 2); p.wait(1)
+        print("PATTERN fingers: after pinch \(p.zoom), strokes \(p.strokes())")
+        // The whole window, in case the page cannot be used.
+        p.app.windows.firstMatch.pinch(withScale: 0.6, velocity: -2); p.wait(1)
+        print("PATTERN fingers: window pinch \(p.zoom), strokes \(p.strokes())")
+        p.app.windows.firstMatch.tap(withNumberOfTaps: 1, numberOfTouches: 2); p.wait(1)
+        print("PATTERN fingers: window undo \(p.strokes())")
+    }
     func testUpright() { XCUIDevice.shared.orientation = .portrait; tour(Person(), "upright-") }
     func testOnItsSide() {
         let p = Person()
@@ -78,7 +95,7 @@ import XCTest
         p.tap("Stop Recording"); p.wait(2); picture("sound-2-stopped")
         p.tap("Transcript"); p.wait(2); picture("sound-3-transcript")
         p.tap("Playing Options"); picture("sound-3b-player-menu"); close(p)
-        p.tap("Ask AI"); for n in 0..<4 { p.wait(0.7); print("PATTERN ask \(n) on \(p.isOn("Ask AI")) menu \(p.button("Website and Options").exists) transcript \(p.button("Close Transcript").exists)") }; picture("sound-4-sidebar")
+        p.tap("Ask AI"); p.wait(1.5); picture("sound-4-sidebar")
         p.tap("Close Ask AI"); p.wait(0.6)
         p.tap("Options"); picture("sound-5-options")
         XCTAssertEqual(p.app.keyboards.count, 0, "A menu does not bring up the keyboard")
