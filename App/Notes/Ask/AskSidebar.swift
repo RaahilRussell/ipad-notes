@@ -23,7 +23,7 @@ struct AskBeside<Content: View>: View {
             let row = isBelow ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
             row {
                 // The page changes size once. Only the sidebar slides.
-                content.accessibilityHidden(ask.isOpen && isSmall).animation(nil, value: ask.isOpen)
+                content.accessibilityHidden(ask.isOpen && isSmall)
                 if now > 0 {
                     let part = isBelow ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
                     part {

@@ -14,7 +14,6 @@ struct EditorScreen: View {
     @State private var showsVersions = false
     @State private var picksPDF = false
     @State private var pdfAfter: PageID?
-    @State private var width: CGFloat = 0
 
     var body: some View {
         GeometryReader { g in
@@ -58,7 +57,7 @@ struct EditorScreen: View {
             .padding(.horizontal, BarLayout.margin)
             .frame(height: 48)
             .background(Theme.bar)
-            page(topRoom: app.isReading ? 20 : 72)      // the same for every tool, so the page never jumps
+            page(topRoom: app.isReading ? 20 : 72, width)      // the same for every tool, so the page never jumps
         }
         .background(Theme.strip.ignoresSafeArea(edges: .top))
     }
@@ -66,7 +65,7 @@ struct EditorScreen: View {
     private func compact(_ width: CGFloat) -> some View {
         // Three cards, so there is less room than in one bar.
         let bar = BarLayout(width: Double(width) - 130)
-        return page(topRoom: app.model.tabs.count > 1 ? 180 : 136)
+        return page(topRoom: app.model.tabs.count > 1 ? 180 : 136, width)
             .overlay(alignment: .top) {
                 VStack(spacing: 6) {
                 HStack(spacing: 10) {
@@ -190,13 +189,13 @@ struct EditorScreen: View {
     /// What the floating bar of compact mode covers.
     private var barRoom: CGFloat { !app.tools.isCompact ? 0 : app.model.tabs.count > 1 ? 116 : 72 }
     /// The transcript lies beside the tools, not over them, where there is room.
-    private var besideTranscript: CGFloat { app.transcripts.isShown && app.player.isOpen(in: session) && width > 700 ? 340 : 0 }
-    private func page(topRoom: CGFloat) -> some View {
-        AskBeside(session: session, top: barRoom) { pageAlone(topRoom: topRoom) }
+    private func roomForTranscript(_ width: CGFloat) -> CGFloat { app.transcripts.isShown && app.player.isOpen(in: session) && width > 700 ? 340 : 0 }
+    private func page(topRoom: CGFloat, _ width: CGFloat) -> some View {
+        AskBeside(session: session, top: barRoom) { pageAlone(topRoom: topRoom, besideTranscript: roomForTranscript(width)) }
     }
-    private func pageAlone(topRoom: CGFloat) -> some View {
+    /// No `onGeometryChange` on the page: with it, or with the tools in `ViewThatFits`, the screen tests could no longer put two fingers on the page.
+    private func pageAlone(topRoom: CGFloat, besideTranscript: CGFloat) -> some View {
         PageArea(session: session, topRoom: topRoom)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .overlay {
                 if !app.isReading, !session.isReadOnly { Palette(session: session).padding(.top, max(barRoom, 8)).padding(.trailing, besideTranscript) }
             }
@@ -693,19 +692,20 @@ struct ToolMenu: View {
         ViewThatFits(in: .vertical) { v; ScrollView(showsIndicators: false) { v } }.card()
     }
     /// As wide as its buttons. It scrolls only if they do not fit.
-    private func wide(_ v: some View) -> some View {
-        ViewThatFits(in: .horizontal) { v; ScrollView(.horizontal, showsIndicators: false) { v }.fixedSize(horizontal: false, vertical: true) }.card()
+    private func wide(_ v: some View, _ most: CGFloat) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) { v }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: most).card()
     }
     private var flat: some View {
         HStack(spacing: 10) {
             UndoButtons(session: session)
             if app.tools.tool == .writing {
-                wide(writing)
+                let n = app.tools.style.colors.count
+                wide(writing, 387 + 38 * CGFloat(n) + (n < WritingStyle.mostColors ? Theme.button : 0))
             } else if app.tools.tool == .eraser {
-                wide(eraser)
+                wide(eraser, app.tools.eraser == .precise ? 610 : 494)
             } else if app.tools.tool == .image { PictureMenu(session: session).card() }
-            else if app.tools.tool == .lasso { wide(lassoTools).animation(.easeOut(duration: 0.2), value: app.canvas.canColor) }
-            else if app.tools.tool == .text { wide(typing) }
+            else if app.tools.tool == .lasso { lassoTools.card() }
+            else if app.tools.tool == .text { wide(typing, 520) }
         }
         .frame(height: 48).padding(.horizontal, 12)
         .onChange(of: app.tools.tool) { app.canvas.addsSpace = false; app.canvas.showsStyle = false }

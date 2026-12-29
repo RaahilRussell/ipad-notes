@@ -12,7 +12,9 @@ Continue here. It holds everything from `claude/letters-in-math` (fcf45a4), the 
 
 **The scroll handle is off** (`AppState.showsHandle`), because two-finger tests failed since it came. It is now a strip of 34 points and not the whole page area, which may be the fix. Turn it on only after those tests pass.
 
-**Simulator in the cloud.** Change `.github/simulator-request` and push. The first line names the jobs (`pictures screens inside`), the others the tests. Results and small pictures are in the job's log. The free Mac minutes are few: ask for single tests. The `inside` job hung twice in the middle, so give it one or two classes at a time.
+**Simulator in the cloud.** Change `.github/simulator-request` and push. The first line names the jobs (`pictures screens inside`), the others the tests. Results and small pictures are in the job's log. The free Mac minutes are few: ask for single tests. The `inside` job hung twice in the middle, so give it one or two classes at a time. On December 29 about 193 Mac minutes were used of roughly 200 free ones for the month, so wait for January.
+
+**Two fingers on the page.** The cleanup made XCTest unable to put two fingers on the page, and a pinch undid a stroke. It passed again without `onGeometryChange` around the page, `ViewThatFits` around the tools and `.animation(nil)` on the page (compared side by side in one run). Which of the three it was is not known. Run `testTwoFingerTapUndoes` and `testPinchAndTapsLeaveNoInk` after any change to `EditorScreen`.
 
 **The audit** (ten areas, each serious finding confirmed by a second reviewer). The two worst were also in every older version, the one on the iPad included:
 
