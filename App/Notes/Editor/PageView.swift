@@ -641,6 +641,8 @@ struct PageView: UIViewRepresentable {
             // Holds the session until its ink is on disk, even if its tab has gone.
             guard let s = view?.session else { return }
             s.isDrawing = false
+            penDown = false
+            view?.app.ask.pen(isDown: false)
             if s.editor.hasUnsaved { Task { _ = await s.finish() } }
         }
 

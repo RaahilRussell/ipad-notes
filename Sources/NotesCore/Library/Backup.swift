@@ -36,7 +36,13 @@ public struct BackupEngine: Sendable {
             let old = try snapshots()
             // Page files never change, so what this copy's earlier backup holds under the same name is right.
             var known: [String: Snapshot.File] = [:], others: [String: Snapshot.File] = [:]
-            for s in old.good { if s.writer == writer { known.merge(s.files) { _, new in new } } else { others.merge(s.files) { _, new in new } } }
+            for s in old.good where s.writer == writer { known.merge(s.files) { _, new in new } }
+            for s in old.good where s.writer != writer {
+                // Pictures, PDFs and recordings have names that no other copy gives to something else.
+                known.merge(s.files.filter { $0.key.contains("/files/") }) { old, _ in old }
+                // Made before copies had names, so most likely by this one.
+                if s.writer == nil { others.merge(s.files) { _, new in new } }
+            }
             var here: Set<String> = []
             for a in try target.listIfPresent("objects") { here.formUnion(try target.listIfPresent("objects/\(a)")) }
 
@@ -71,7 +77,8 @@ public struct BackupEngine: Sendable {
                 for f in needed.sorted() {
                     if !full, let k = known[f], here.contains(k.hash) { new.files[f] = k; continue }
                     let data = try source.readIfPresent(f)
-                    if let k = known[f], data.map({ SHA256.text($0) != k.hash }) ?? true, try contents(k) != nil {
+                    // A page with its own seal intact is good, even if an iPad set up from another gave it a name used before.
+                    if let k = known[f], data.map({ SHA256.text($0) != k.hash && Sealed.open($0) == nil }) ?? true, try contents(k) != nil {
                         // Lost or damaged here, but an earlier backup has the good one. Carry that on.
                         new.problems.append(f)
                         new.files[f] = k
@@ -79,7 +86,7 @@ public struct BackupEngine: Sendable {
                     }
                     let isBad = data.map { Sealed.isSealed($0) ? Sealed.open($0) == nil : f.hasSuffix(".ink") || (f.hasSuffix(".json") && (try? Coding.decode(Page.self, $0)) == nil) } ?? true
                     if isBad, known[f] == nil, let k = others[f], try contents(k) != nil {
-                        // Only another copy's backup has a good one.
+                        // Only an older backup, without a name, has a good one.
                         new.problems.append(f)
                         new.files[f] = k
                         continue
@@ -150,10 +157,10 @@ public struct BackupEngine: Sendable {
         }
         // The last backup that holds a note stays, or a new, empty library using the same folder would push out all the old notes.
         // Notes deleted on purpose go with their old backups.
-        var held = deleted
+        var held: [String?: Set<DocumentID>] = [writer: deleted]
         for (stamp, s) in zip(all, good).reversed() {
             let ids = Set(s.titles.keys)
-            if keep.contains(stamp) || !ids.isSubset(of: held) { keep.insert(stamp); held.formUnion(ids) }
+            if keep.contains(stamp) || !ids.isSubset(of: held[s.writer, default: []]) { keep.insert(stamp); held[s.writer, default: []].formUnion(ids) }
         }
         var needed: Set<String> = []
         for (stamp, s) in zip(all, good) {

@@ -469,6 +469,50 @@ private struct Shelf0: Equatable { var name: String, parent: FolderID? }
         #expect(read(new, m.id)?.pages[0].ink == ["good"])
     }
 
+    /// An iPad put back to an earlier state gives new pages names that its backups already hold.
+    @Test func newWritingAfterGoingBackIsBackedUp() throws {
+        let d = MemoryDisk(), box = MemoryDisk(), p = Page(), t = Date(timeIntervalSince1970: 1_800_000_000), e = BackupEngine(library: d, backup: box, writer: "a")
+        let m = try write(d, fresh(p), "start", p), before = d.files
+        _ = try write(d, m, "old way", p); _ = try e.run(now: t)
+        d.files = before
+        _ = try write(d, m, "new writing", p)
+        let new = MemoryDisk()
+        _ = try BackupEngine(library: new, backup: box).restore(try e.run(now: t + 90_000, full: true))
+        #expect(read(new, m.id)?.pages[0].ink == ["new writing"])
+    }
+    /// One copy loses a note that the other has too, with other writing.
+    @Test func theLastBackupOfEachCopyStays() throws {
+        let one = MemoryDisk(), two = MemoryDisk(), box = MemoryDisk(), p = Page(), day = 86_400.0, t = Date(timeIntervalSince1970: 1_800_000_000)
+        let a = BackupEngine(library: one, backup: box, writer: "a"), b = BackupEngine(library: two, backup: box, writer: "b")
+        let mine = try write(one, fresh(p), "start", p)
+        _ = try b.restore(try a.run(now: t))
+        _ = try write(two, try DocumentStore(disk: two, id: mine.id).open().manifest, "only in b", p)
+        _ = try b.run(now: t + 60)
+        two.files = [:]
+        let q = Page()
+        _ = try write(two, fresh(q), "other", q)
+        for n in 1...45 { for (e, late) in [(a, 0.0), (b, 60)] { _ = try e.run(now: t + Double(n) * day + late) } }
+        #expect(try a.list().contains { s in
+            let new = MemoryDisk()
+            _ = try BackupEngine(library: new, backup: box).restore(s)
+            return read(new, mine.id)?.pages[0].ink == ["only in b"]
+        })
+    }
+    /// A PDF has no seal of its own, so only its checksum in older backups shows that it is damaged.
+    @Test func aRottenPDFNeverReplacesTheGoodOne() throws {
+        let d = MemoryDisk(), box = MemoryDisk(), p = Page(), t = Date(timeIntervalSince1970: 1_800_000_000), r = FileRef(type: "pdf", name: "x")
+        var m = fresh(p); m.files = [r]
+        let path = DocumentStore(disk: d, id: m.id).filePath(r)
+        d.files[path] = Data("good".utf8)
+        _ = try write(d, m, "x", p)
+        _ = try BackupEngine(library: d, backup: box).run(now: t)
+        d.files[path] = Data("rotten".utf8)
+        let s = try BackupEngine(library: d, backup: box, writer: "a").run(now: t + 90_000, full: true), new = MemoryDisk()
+        #expect(s.problems == [path])
+        _ = try BackupEngine(library: new, backup: box).restore(s)
+        #expect(new.files[path] == Data("good".utf8))
+    }
+
     @Test(arguments: [true, false]) func rotOrLossNeverPushesTheGoodCopyOut(isLost: Bool) throws {
         let d = MemoryDisk(), box = MemoryDisk(), e = BackupEngine(library: d, backup: box), p = Page()
         let m = try write(d, fresh(p), "good", p)

@@ -105,7 +105,8 @@ final class AppState {
         if !isTest {
             let name = UserDefaults.standard.string(forKey: "backupWriter") ?? UUID().uuidString
             UserDefaults.standard.set(name, forKey: "backupWriter")
-            model.writer = name
+            // An iPad set up from another one gets the settings too, but is not the same copy.
+            model.writer = name + (UIDevice.current.identifierForVendor.map { " " + $0.uuidString } ?? "")
         }
         return (model, PDFStore(root: root), PictureStore(root: root), reader)
     }
