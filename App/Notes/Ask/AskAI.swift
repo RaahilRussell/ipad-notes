@@ -112,7 +112,7 @@ final class AskAI {
             warning = warning ?? NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.letGo() }
             }
-            isOpen = true
+            withAnimation(.easeOut(duration: 0.2)) { isOpen = true }
             done?()
         }
     }
@@ -121,7 +121,7 @@ final class AskAI {
         letQuestionGo()
         Task {
             await strokeEnds()
-            isOpen = false
+            withAnimation(.easeOut(duration: 0.2)) { isOpen = false }
             network?.cancel()
             network = nil
         }
@@ -151,10 +151,15 @@ final class AskAI {
         let c: UIViewController
         if isTest { c = UIViewController() }      // tests never go online
         else if s.sendsByItself { c = ChatController(s, app: app) }
-        else { c = SafariSite.make(s) { [weak self] in self?.sites[s] = nil; self?.close() } }
+        else { c = SafariSite.make(s) { [weak self] in self?.close() } }
         sites[s] = c
         return c
     }
+    /// How far ChatGPT is. The others show that themselves.
+    enum Load { case loading, shown, failed }
+    var load = Load.loading
+    /// Before a recording, which would be stopped by a website that plays or listens.
+    func quiet() { sites.values.forEach { ($0 as? ChatController)?.quiet() } }
     func reload() {
         guard phase != .sending else { return }
         if let c = sites[site] as? ChatController { return c.reload() }
@@ -212,7 +217,7 @@ final class AskAI {
                 if hasGap, self.toldGap != page {
                     self.toldGap = page
                     self.isGap = true
-                    return self.stop("Part of this page can't be read, so it would be missing. Nothing was sent.")
+                    return self.stop("Part of this page can't be read. Nothing was sent.")
                 }
                 self.go()
             }
@@ -244,16 +249,16 @@ final class AskAI {
             guard run == mine else { return }
             switch r {
             case .sent: phase = .sent; fade()
-            case .hasWords: stop("The message box already has something in it. Send or clear it there, then try again.")
-            case .joined: maybeSent = wanted; stop("The page is in the message box, with something else. Nothing was sent. Look at it, then send it in ChatGPT.", mayRetry: false)
-            case .busy: stop("ChatGPT is still answering. Try again when it is done.")
-            case .signedOut: stop("Sign in to ChatGPT below, then try again.")
-            case .robot: stop("ChatGPT wants to check that you are a person. Do that below, then try again.")
+            case .hasWords: stop("The message box isn't empty. Clear it there, then try again.")
+            case .joined: maybeSent = wanted; stop("Not sent. The page joined what was in the message box. Look there first.", mayRetry: false)
+            case .busy: stop("ChatGPT is still answering. Try again after that.")
+            case .signedOut: stop("Sign in below, then try again.")
+            case .robot: stop("ChatGPT wants a quick check below. Then try again.")
             case .notLoaded: stop("ChatGPT did not load. Nothing was sent.")
-            case .inBox: maybeSent = wanted; stop("It's in the message box, but not sent. Look at it, then send it in ChatGPT.", mayRetry: false)
-            case .noWords: put([[UTType.utf8PlainText.identifier: q.words]]); stop("The page is in the message box, without the question. Tap the box, then Paste, then send it.", mayRetry: false)
-            case .late: copy(says: "No message was sent. It's copied, so empty the message box, tap it, then Paste, then send it.")
-            case .failed: copy(says: "Couldn't send it. It's copied, so tap the message box, then Paste, then send it.")
+            case .inBox: maybeSent = wanted; stop("Not sent yet. It's in the message box, so send it there.", mayRetry: false)
+            case .noWords: put([[UTType.utf8PlainText.identifier: q.words]]); stop("Not sent. Paste the question into the message box too, then send it.", mayRetry: false)
+            case .late: copy(says: "Not sent, but copied. Empty the message box, then paste and send.")
+            case .failed: copy(says: "Not sent, but copied. Paste it into the message box, then send it.")
             case .unsure: maybeSent = wanted; stop("It may have been sent. Look at the chat first.", mayRetry: false)
             case .stopped: break
             }
@@ -264,7 +269,7 @@ final class AskAI {
         (sites[.chatGPT] as? ChatController)?.stop()
         // The tap on Send may have come first, and the picture may be in the box.
         maybeSent = wanted
-        stop("Stopped. The page may still be in ChatGPT's message box, so look there first.", mayRetry: false)
+        stop("Stopped. Look in ChatGPT's message box first.", mayRetry: false)
     }
     /// For a website that the app cannot reach into. The person pastes and sends.
     func copy(says why: String? = nil, then done: (() -> Void)? = nil) {
@@ -283,9 +288,10 @@ final class AskAI {
     private static let copyLasts = 600.0
     /// Only on this iPad, and gone after ten minutes.
     private func put(_ items: [[String: Any]]) {
+        // On the words, so that a website still finds the picture and the words as they are.
+        let items = items.map { i in i[UTType.utf8PlainText.identifier] == nil ? i : i.merging([Self.mark: Data([1])]) { a, _ in a } }
         UIPasteboard.general.setItems(items, options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(Self.copyLasts)])
         seenCopy = UIPasteboard.general.changeCount
-        Self.ownCopy = seenCopy
         hasCopy = false
     }
     private func stop(_ why: String, mayRetry: Bool = true) { fading?.cancel(); phase = .stopped(why, mayRetry: mayRetry && wanted != nil) }
@@ -317,7 +323,7 @@ final class AskAI {
             if let q = question, let s = app?.model.session, q.page != s.current, let n = s.editor.order.firstIndex(of: q.page) { "Page \(n + 1) is ready for \(site.name)" } else { "Ready for \(site.name)" }
         case .sending: "Sending to \(site.name)"
         case .sent: "Sent to \(site.name)"
-        case .copied: "Copied. Tap the message box below, then Paste, then send it."
+        case .copied: "Copied. Paste it into the message box below."
         case .stopped(let why, _): why
         }
     }
@@ -333,7 +339,9 @@ final class AskAI {
             let b = UIPasteboard.general, n = b.changeCount
             if n != seenCopy {
                 seenCopy = n
-                hasCopy = b.hasStrings && n != Self.ownCopy
+                // The number can go up although nothing new was copied.
+                if Self.isOwnCopy { continue }
+                hasCopy = b.hasStrings
                 offered = 0
                 // Paste would now bring something else than the question.
                 if phase == .copied { clear() }
@@ -344,7 +352,7 @@ final class AskAI {
     }
     /// From the menu, when the offer is gone.
     func offerCopy() {
-        guard UIPasteboard.general.hasStrings, UIPasteboard.general.changeCount != Self.ownCopy else { app?.tell("Copy an answer first"); return }
+        guard UIPasteboard.general.hasStrings, !Self.isOwnCopy else { app?.tell("Copy an answer first"); return }
         if !isBusy { clear() }
         copiedFrom = site
         hasCopy = true
@@ -355,11 +363,12 @@ final class AskAI {
         asked = site
         copy(then: open)
     }
-    private static var ownCopy = -1
+    /// Marks what the app copied. Looking for it does not look at what was copied, so the system asks nothing.
+    private static let mark = "private.notes.own"
+    private static var isOwnCopy: Bool { UIPasteboard.general.types(forItemSet: nil)?.contains { $0.contains(mark) } == true }
     /// Copies words that came from the note, so they are not offered to it again.
     static func copyOut(_ s: String) {
-        UIPasteboard.general.string = s
-        ownCopy = UIPasteboard.general.changeCount
+        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: s, mark: Data([1])]])
     }
     /// From the Paste button, so the system asks nothing.
     func pasted(_ s: String?) {

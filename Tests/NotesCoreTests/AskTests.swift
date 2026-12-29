@@ -75,3 +75,14 @@ struct AskTests {
         #expect(AskWords.label(.chatGPT, isSummary: true, date: Date(timeIntervalSince1970: 1_798_540_000), locale: Locale(identifier: "en_GB"), zone: .gmt) == "AI summary, ChatGPT, 29 Dec")
     }
 }
+
+/// Found on December 29, 2026.
+@Suite struct AnswerMathTests {
+    @Test func fractionsKeepTheirMeaning() {
+        for (l, t) in [("\\frac{1}{2}x", "(1/2)x"), ("2\\frac{1}{2}", "2 1/2"), ("\\frac{a}{b}\\frac{c}{d}", "(a/b)(c/d)"), ("\\frac{1}{2} + \\frac{3}{4}", "1/2 + 3/4")] { #expect(PlainMath.text(l) == t, "\(l)") }
+        #expect(PlainMath.text("\\frac{1}{2x}") != PlainMath.text("\\frac{1}{2}x"))
+    }
+    @Test func aProgramWithoutANameStaysAProgram() {
+        #expect(Answer("```\nfor i in x:\n    # sum it\n    - y\n```").blocks == [.code("for i in x:\n    # sum it\n    - y")])
+    }
+}

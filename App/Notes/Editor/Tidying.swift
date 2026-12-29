@@ -6,27 +6,42 @@ import UIKit
 enum Tidying {
     /// `isNew` says which strokes may move. `avoid` is where there is math. Nil if everything stays as it is.
     static func tidy(_ d: PKDrawing, size: CGSize, paper: Paper, avoid: [CGRect], isNew: (PKStroke) -> Bool) -> PKDrawing? {
-        guard d.strokes.contains(where: isNew) else { return nil }
+        tidied(d, size: size, paper: paper, avoid: avoid, holdsLast: false, isNew: isNew).drawing
+    }
+    /// With `holdsLast`, the word written last stays as it is, because it may go on. `held` has its strokes, for the next time.
+    static func tidied(_ d: PKDrawing, size: CGSize, paper: Paper, avoid: [CGRect], holdsLast: Bool, isNew: (PKStroke) -> Bool) -> (drawing: PKDrawing?, held: Set<Date>) {
+        guard d.strokes.contains(where: isNew) else { return (nil, []) }
         let rows = joined(autoreleasepool { Spelling.read(d, size) }), signs = Set("=+×÷√<>|∫∑")
-        var strokes = d.strokes, isChanged = false
+        var strokes = d.strokes, isChanged = false, held: Set<Date> = [], boxes = strokes.map(\.renderBounds)
+        let last = holdsLast ? strokes.indices.filter { isNew(strokes[$0]) }.max { strokes[$0].path.creationDate < strokes[$1].path.creationDate } : nil
+        func over(_ a: CGRect, _ b: CGRect) -> CGFloat { let i = a.intersection(b); return i.isNull ? 0 : i.width * i.height }
         for row in rows {
-            if Task.isCancelled { return nil }
+            if Task.isCancelled { return (nil, []) }
             // A row with a sum in it is left alone, and so is what does not look like words.
             if row.contains(where: { w in w.text.contains(where: signs.contains) || avoid.contains { $0.intersects(w.box) } }) { continue }
             let words = row.filter { w in !w.strokes.isEmpty && w.text.filter(\.isLetter).count * 3 >= w.text.count * 2 }
             guard words.contains(where: { $0.text.count > 1 }) else { continue }
             let ink = words.map { $0.strokes.map { points(d.strokes[$0]) } }
             for (w, m) in zip(words, Tidy.moves(ink, rule: rule(paper, size))) where w.strokes.allSatisfy({ isNew(d.strokes[$0]) }) {
+                if let last, w.strokes.contains(last) { held.formUnion(w.strokes.map { d.strokes[$0].path.creationDate }); continue }
+                // H2O and dy/dx are not words.
+                if w.text.contains(where: { $0.isNumber || "/^_".contains($0) }) { continue }
                 let t = CGAffineTransform(a: m.a, b: m.b, c: -m.b, d: m.a, tx: m.dx, ty: m.dy)
+                if !m.isNothing {
+                    // Never onto something else: another word, a line under it, a drawing.
+                    let old = w.strokes.reduce(CGRect.null) { $0.union(boxes[$1]) }, new = old.applying(t), own = Set(w.strokes), most = new.width * new.height * 0.02
+                    if boxes.indices.contains(where: { !own.contains($0) && over(boxes[$0], new) > over(boxes[$0], old) + most }) { continue }
+                }
                 for n in w.strokes {
                     var s = smooth(strokes[n])
                     if !m.isNothing { s.transform = s.transform.concatenating(t) }
                     strokes[n] = s
+                    boxes[n] = s.renderBounds
                     isChanged = true
                 }
             }
         }
-        return isChanged ? PKDrawing(strokes: strokes) : nil
+        return (isChanged ? PKDrawing(strokes: strokes) : nil, held)
     }
     /// Writing that goes up and down is read as two rows side by side. For the eye it is one.
     private static func joined(_ rows: [[Spelling.Word]]) -> [[Spelling.Word]] {

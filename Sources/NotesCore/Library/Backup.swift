@@ -57,6 +57,7 @@ public struct BackupEngine: Sendable {
             for name in try source.listIfPresent("Documents") {
                 guard let id = DocumentID(name) else { continue }
                 let store = DocumentStore(disk: source, id: id)
+                for f in try store.recordingFiles() { if let d = try source.readIfPresent(f) { new.files[f] = try keep(d, &here, check: full) } }
                 let opened: OpenedDocument
                 do { opened = try store.open() } catch StoreError.notFound { new.problems.append("Documents/\(name)"); continue }
                 new.titles[id] = opened.manifest.title
@@ -75,8 +76,10 @@ public struct BackupEngine: Sendable {
                     needed.formUnion(store.files(of: m))
                 }
                 for f in needed.sorted() {
-                    if !full, let k = known[f], here.contains(k.hash) { new.files[f] = k; continue }
-                    let data = try source.readIfPresent(f)
+                    let had = full ? nil : known[f].flatMap { here.contains($0.hash) ? $0 : nil }
+                    if let had, f.contains("/files/") { new.files[f] = had; continue }
+                    let data: Data?
+                    do { data = try source.readIfPresent(f) } catch DiskError.unreadable where had != nil { new.files[f] = had; continue }
                     // A page with its own seal intact is good, even if an iPad set up from another gave it a name used before.
                     if let k = known[f], data.map({ SHA256.text($0) != k.hash && Sealed.open($0) == nil }) ?? true, try contents(k) != nil {
                         // Lost or damaged here, but an earlier backup has the good one. Carry that on.
@@ -102,6 +105,16 @@ public struct BackupEngine: Sendable {
             // Always after the last one, even if the clock was moved back. Otherwise the newest backup would count as an old one.
             let stamp = max(Int(now.timeIntervalSince1970), (old.all.last ?? 0) + 1)
             try target.swapIn(try Coding.file(new), at: path(stamp))
+            var there: Set<String> = []
+            for a in try target.listIfPresent("objects") { there.formUnion(try target.listIfPresent("objects/\(a)")) }
+            let lost = new.files.filter { !there.contains($0.value.hash) }
+            if !lost.isEmpty {
+                let inHand = Dictionary(lists, uniquingKeysWith: { a, _ in a })
+                for (f, k) in lost {
+                    if let d = try inHand[f] ?? source.readIfPresent(f), SHA256.text(d) == k.hash { try target.swapIn(d, at: object(k.hash)) } else { new.problems.append(f); mayPrune = false }
+                }
+                try target.swapIn(try Coding.file(new), at: path(stamp))
+            }
             // Old backups go only after a new one that has everything they have.
             if mayPrune { try prune(deleted: gone) }
             return new
@@ -213,9 +226,16 @@ public struct BackupEngine: Sendable {
                     guard let d = try contents(f) else { bad.append(name); continue }
                     try source.writeChecked(d, to: "\(waiting)/\(name.dropFirst(folder.count))")
                 }
-                guard bad.isEmpty else {
+                let part = DocumentStore.waiting(disk: source, id: id, in: "Restoring")
+                func isUseful() throws -> Bool {
+                    guard !bad.contains(folder + "manifest.json"), let m = try? part.open().manifest,
+                          m.pages.contains(where: { if case .ready = part.load($0) { true } else { false } }) else { return false }
+                    // An earlier backup that has the whole note is better, and a note that is here is never replaced.
+                    return try !snapshots().good.contains { o in try o != s && o.titles[id] != nil && o.files.allSatisfy { try !$0.key.hasPrefix(folder) || contents($0.value) != nil } }
+                }
+                if !bad.isEmpty { out.damaged += bad.sorted() }
+                guard try bad.isEmpty || isUseful() else {
                     try source.remove(waiting)
-                    out.damaged += bad.sorted()
                     continue
                 }
                 // New saves must not reuse a file name that any backup already holds with other contents.

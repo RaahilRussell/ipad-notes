@@ -223,6 +223,9 @@ struct PageView: UIViewRepresentable {
             isSetting = false
         }
         private func dropStroke() {
+            // An eraser that was stopped must not take a shape away when it lifts, perhaps on another page.
+            hold?.invalidate()
+            track = []
             canvas?.cancelStroke()
             penDown = false
             strokeTool = nil
@@ -231,8 +234,6 @@ struct PageView: UIViewRepresentable {
         /// With finger drawing on, the first finger of a pinch or a two-finger tap must not write.
         private func dropPinchedStroke() {
             guard penDown, fingers.areTogether, canvas?.drawingPolicy == .anyInput else { return }
-            hold?.invalidate()
-            track = []
             dropStroke()
             // Whatever the canvas kept of it goes too.
             if !changed, let c = canvas, c.drawing != last { last = last.fresh; quietly { $0.drawing = last } }
@@ -410,11 +411,11 @@ struct PageView: UIViewRepresentable {
             if turned { c.math.show([], dark: dark) }
             asked = new
             reading?.cancel()
-            let ink = last, app = v.app
+            let ink = last, app = v.app, size = page.size.cg
             reading = Task { [weak self] in
                 do {
                     if !turned { try await Task.sleep(for: .seconds(0.45)) }
-                    let r = try await math.lines(new.page, ink, typed: typed, degrees: new.degrees, revision: new.ink)
+                    let r = try await math.lines(new.page, ink, typed: typed, degrees: new.degrees, revision: new.ink, size: size)
                     try Task.checkCancellation()
                     guard let self, self.asked == new else { return }
                     self.canvas?.math.show(r.lines.map { $0.presented(on: new.page, mode: new.mode) }, dark: new.dark)
@@ -444,19 +445,20 @@ struct PageView: UIViewRepresentable {
         private var untidy: Set<Date> = []
         private var tidying: Task<Void, Never>?
         /// After a pause, new words are made a little neater. One undo step, and what was undone is not done again.
+        /// Not after an undo, because a new step would take away Redo.
         private func tidySoon() {
             tidying?.cancel()
             guard let v = view, v.app.tidiesWriting, let p = shown else { untidy = []; return }
             tidying = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(0.9))
-                guard !Task.isCancelled, let self, self.shown == p, self.isQuiet, self.mayChange, let c = self.canvas, let page = v.session.editor.page(p), !c.lasso.isPicking, !c.items.isEditing else { return }
+                guard !Task.isCancelled, let self, self.shown == p, self.isQuiet, self.mayChange, !v.session.editor.canRedo, let c = self.canvas, let page = v.session.editor.page(p), !c.lasso.isBusy, !c.items.isEditing else { return }
                 let ink = self.last, new = self.untidy, sums = c.math.lines.map(\.frame), size = page.size.cg, paper = page.paper
-                let work = Task.detached(priority: .userInitiated) { Tidying.tidy(ink, size: size, paper: paper, avoid: sums) { new.contains($0.path.creationDate) } }
+                let work = Task.detached(priority: .userInitiated) { Tidying.tidied(ink, size: size, paper: paper, avoid: sums, holdsLast: true) { new.contains($0.path.creationDate) } }
                 let made = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
                 // If the pen came down again, the next pause does it.
-                guard !Task.isCancelled, self.shown == p, self.last == ink, self.isQuiet, self.mayChange, c.lasso.isPicking == false else { return }
-                self.untidy.subtract(new)
-                if let made { self.write(made) { _ in } }
+                guard !Task.isCancelled, self.shown == p, self.last == ink, self.isQuiet, self.mayChange, !v.session.editor.canRedo, !c.lasso.isBusy, !c.items.isEditing else { return }
+                self.untidy.subtract(new.subtracting(made.held))
+                if let d = made.drawing { self.write(d) { _ in } }
             }
         }
 
@@ -499,7 +501,7 @@ struct PageView: UIViewRepresentable {
                 guard !Task.isCancelled, self.spelled == new, self.canEdit else { return }
                 c.spelling.show(found)
                 // Only words written just now, one at a time. A word that was put back with undo is not corrected again.
-                if v.app.fixesSpelling, self.isQuiet, !c.lasso.isPicking, !c.items.isEditing,
+                if v.app.fixesSpelling, self.isQuiet, !v.session.editor.canRedo, !c.lasso.isBusy, !c.items.isEditing,
                    let m = found.first(where: { m in m.sure != nil && m.strokes.allSatisfy { ink.strokes.indices.contains($0) && self.fresh.contains(ink.strokes[$0].path.creationDate) } }), let word = m.sure {
                     self.rewrite(m, as: word, isAsked: false)
                 }
@@ -523,7 +525,10 @@ struct PageView: UIViewRepresentable {
                     return PKDrawing(strokes: all)
                 }.value
                 guard let self, self.shown == p, self.mayChange else { return }
-                guard self.shownInk == m.ink, !self.penDown, !self.changed, self.last == ink else { return isAsked ? app.tell("The page changed, so “\(m.word)” was left as it is. Tap it again to correct it.") : () }
+                // A stroke that was just finished may not have arrived yet, and would be lost.
+                for _ in 0..<20 where isAsked && !self.penDown && !self.isQuiet { try? await Task.sleep(for: .seconds(0.05)) }
+                let isFree = isAsked || !(v.session.editor.canRedo || self.canvas?.lasso.isBusy == true || self.canvas?.items.isEditing == true)
+                guard self.shown == p, self.mayChange, self.shownInk == m.ink, self.isQuiet, self.last == ink, isFree else { return isAsked ? app.tell("The page changed, so “\(m.word)” was left as it is. Tap it again to correct it.") : () }
                 for n in m.strokes { self.fresh.remove(ink.strokes[n].path.creationDate) }
                 guard let made else { return isAsked ? app.tell("There is no good way to write “\(word)” here") : () }
                 // It remembers strokes by their number, and those are others now.
@@ -740,7 +745,8 @@ struct PageView: UIViewRepresentable {
         }
         @objc private func manyTapped(_ g: UITapGestureRecognizer) {
             // A quick pinch can look like a tap.
-            guard canEdit, let v = view, !fingers.haveMoved else { return }
+            // So can two parts of the hand beside the Pencil.
+            guard canEdit, let v = view, !fingers.haveMoved, CACurrentMediaTime() - FingerWatch.pencilAt > 0.6 else { return }
             switch g.numberOfTouchesRequired + fingers.onHandle {
             case 2: v.app.undo(v.session)
             case 3: v.app.redo(v.session)

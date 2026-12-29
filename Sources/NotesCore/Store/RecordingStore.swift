@@ -17,6 +17,7 @@ extension DocumentStore {
     public func writeBit(_ data: Data, _ n: Int, of r: RecordingID) throws { try disk.swapIn(data, at: bit(r, n)) }
 
     public func unfinishedRecordings() throws -> [RecordingID] { try disk.listIfPresent(working).compactMap { RecordingID($0) } }
+    func recordingFiles() throws -> [String] { try unfinishedRecordings().flatMap { r in try disk.listIfPresent(working(r)).filter { !$0.hasSuffix(".new") }.map { "\(working(r))/\($0)" } } }
     /// Nil if it was lost or damaged. The sound still counts.
     func about(_ r: RecordingID) throws -> Recording? {
         try disk.readIfPresent(working(r) + "/about.json").flatMap { try? Coding.decode(Recording.self, $0) }

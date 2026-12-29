@@ -95,7 +95,7 @@ struct FolderMissing: View {
             Text("Your notes folder can't be opened").font(.system(.title2, design: .serif).bold()).foregroundStyle(Theme.text).multilineTextAlignment(.center)
             Text(app.place.problem ?? "").foregroundStyle(Theme.text).multilineTextAlignment(.center)
             Text("The app has not deleted or changed anything in it.").font(.footnote).foregroundStyle(Theme.small)
-            Button("Choose Folder Again") { choosing = true }.buttonStyle(.borderedProminent)
+            Button("Choose Folder Again") { choosing = true }.mainButton()
             Button("Try Again") { run { await app.tryFolderAgain() } }.frame(minHeight: 44)
             Button("Open the Older Copy in the App…") { asking = true }.font(.callout).frame(minHeight: 44)
         }

@@ -14,6 +14,7 @@ struct EditorScreen: View {
     @State private var showsVersions = false
     @State private var picksPDF = false
     @State private var pdfAfter: PageID?
+    @State private var width: CGFloat = 0
 
     var body: some View {
         GeometryReader { g in
@@ -45,7 +46,7 @@ struct EditorScreen: View {
 
     private func full(_ width: CGFloat) -> some View {
         VStack(spacing: 0) {
-            if app.model.tabs.count > 1 || !app.isReading { TabStrip() }
+            TabStrip()
             HStack(spacing: 0) {
                 let bar = BarLayout(width: Double(width))
                 group(bar.left)
@@ -110,14 +111,14 @@ struct EditorScreen: View {
         case .more:
             Menu {
                 ForEach(hidden, id: \.self) { t in Button(t.name, systemImage: t.symbol) { app.isReading = false; app.tools.pick(t) } }
-            } label: { menuIcon("chevron.down", tint) }.accessibilityLabel("More tools")
+            } label: { MenuIcon("chevron.down", tint: tint) }.accessibilityLabel("More tools")
         case .record: RecordButton(session: session, inMenu: false, tint: tint)
         case .addPage:
             // A tap adds the next page at once. Holding it gives the other places, and PDFs.
-            Menu { addPageButtons } label: { menuIcon("doc.badge.plus", tint) } primaryAction: { addPage(at: session.pageNumber) }
+            Menu { addPageButtons } label: { MenuIcon("doc.badge.plus", tint: tint) } primaryAction: { addPage(at: session.pageNumber) }
                 .accessibilityLabel("Add Page").accessibilityHint("Adds a page after this one. Hold for more.").disabled(locked)
         case .share:
-            Menu { shareButtons } label: { menuIcon("square.and.arrow.up", tint) }.accessibilityLabel("Share")
+            Menu { shareButtons } label: { MenuIcon("square.and.arrow.up", tint: tint) }.accessibilityLabel("Share")
         case .ask: AskButton(tint: tint)
         case .options: options(missing, tint)
         }
@@ -134,10 +135,6 @@ struct EditorScreen: View {
                 Button("This Page as PDF") { share([session.current]) }
                 Button("Whole Document as PDF") { share(session.editor.order) }
     }
-    private func menuIcon(_ s: String, _ tint: Color) -> some View {
-        Image(systemName: s).font(.system(size: 18, weight: .medium)).foregroundStyle(tint).frame(width: Theme.button, height: Theme.button).contentShape(Rectangle())
-    }
-
     private func options(_ missing: [BarLayout.Button], _ tint: Color) -> some View {
         Menu {
             if missing.contains(.search) { Button("Search", systemImage: "magnifyingglass") { showsFind = true } }
@@ -173,7 +170,7 @@ struct EditorScreen: View {
             Divider()
             Button("Earlier Versions", systemImage: "clock.arrow.circlepath") { app.canvas.finishEditing(); showsVersions = true }
             Button("Settings", systemImage: "gearshape") { showsSettings = true }
-        } label: { menuIcon("ellipsis", tint) }.accessibilityLabel("Options")
+        } label: { MenuIcon("ellipsis", tint: tint) }.accessibilityLabel("Options")
             .popover(isPresented: Binding { showsFind && missing.contains(.search) } set: { showsFind = $0 }) { FindPanel { showsFind = false }.frame(minWidth: 300, idealWidth: 360, minHeight: 420) }
     }
 
@@ -190,23 +187,28 @@ struct EditorScreen: View {
 
     // MARK: Page area
 
+    /// What the floating bar of compact mode covers.
+    private var barRoom: CGFloat { !app.tools.isCompact ? 0 : app.model.tabs.count > 1 ? 116 : 72 }
+    /// The transcript lies beside the tools, not over them, where there is room.
+    private var besideTranscript: CGFloat { app.transcripts.isShown && app.player.isOpen(in: session) && width > 700 ? 340 : 0 }
     private func page(topRoom: CGFloat) -> some View {
-        AskBeside(session: session, top: app.tools.isCompact ? (app.model.tabs.count > 1 ? 116 : 72) : 0) { pageAlone(topRoom: topRoom) }
+        AskBeside(session: session, top: barRoom) { pageAlone(topRoom: topRoom) }
     }
     private func pageAlone(topRoom: CGFloat) -> some View {
         PageArea(session: session, topRoom: topRoom)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .overlay {
-                if !app.isReading, !session.isReadOnly { Palette(session: session).padding(.top, app.tools.isCompact ? (app.model.tabs.count > 1 ? 116 : 72) : 8) }
+                if !app.isReading, !session.isReadOnly { Palette(session: session).padding(.top, max(barRoom, 8)).padding(.trailing, besideTranscript) }
             }
             .overlay { if let tip = app.canvas.tip, !app.isReading, !session.isReadOnly { TipMenu(session: session, tip: tip) } }
             .overlay(alignment: .bottomLeading) { ZoomControl().padding(16) }
-            .overlay(alignment: .bottomTrailing) { PageCount(session: session).padding(16) }
-            .overlay(alignment: .bottom) { VStack(spacing: 8) { WayBack(session: session); SoundStrip(session: session); if app.finder.document == session.id { FindBar(session: session) } }.padding(.bottom, 72) }
+            .overlay(alignment: .bottomTrailing) { PageCount(session: session).padding(16).padding(.trailing, besideTranscript) }
+            .overlay(alignment: .bottom) { VStack(spacing: 8) { WayBack(session: session); SoundStrip(session: session); if app.finder.document == session.id { FindBar(session: session) } }.padding(.bottom, 72).padding(.trailing, besideTranscript).animation(.easeOut(duration: 0.2), value: app.recorder.isOn(in: session)) }
             .overlay(alignment: .leading) {
-                if showsPages { PagesPanel(session: session).transition(.move(edge: .leading)).padding(.top, app.tools.isCompact ? (app.model.tabs.count > 1 ? 116 : 72) : 0) }
+                if showsPages { PagesPanel(session: session).transition(.move(edge: .leading)).padding(.top, barRoom) }
             }
             .overlay(alignment: .trailing) {
-                if app.transcripts.isShown, app.player.isOpen(in: session) { TranscriptPanel(session: session).transition(.move(edge: .trailing)).padding(.top, app.tools.isCompact ? (app.model.tabs.count > 1 ? 116 : 72) : 0) }
+                if app.transcripts.isShown, app.player.isOpen(in: session) { TranscriptPanel(session: session).transition(.move(edge: .trailing)).padding(.top, barRoom) }
             }
             .clipped()
             .ignoresSafeArea(.container, edges: .bottom)      // the keyboard still makes room
@@ -452,7 +454,7 @@ struct PageProblem: View {
             Image(systemName: "lock.doc").font(.largeTitle).foregroundStyle(Theme.danger)
             Text(title).font(.headline)
             Text(text).font(.callout).foregroundStyle(Theme.small).multilineTextAlignment(.center)
-            if let retry { Button("Try Again", action: retry).buttonStyle(.borderedProminent) }
+            if let retry { Button("Try Again", action: retry).mainButton() }
         }
         .foregroundStyle(Theme.text).padding(28).frame(maxWidth: 380).card()
     }
@@ -678,7 +680,7 @@ struct ToolMenu: View {
                 case .writing: tall(writing)
                 case .eraser: tall(eraser)
                 case .image: PictureMenu(session: session, isUpright: true).card()
-                case .lasso: lassoTools.card()
+                case .lasso: tall(lassoTools)
                 case .text: tall(typing)
                 default: EmptyView()
                 }
@@ -690,16 +692,20 @@ struct ToolMenu: View {
     private func tall(_ v: some View) -> some View {
         ViewThatFits(in: .vertical) { v; ScrollView(showsIndicators: false) { v } }.card()
     }
+    /// As wide as its buttons. It scrolls only if they do not fit.
+    private func wide(_ v: some View) -> some View {
+        ViewThatFits(in: .horizontal) { v; ScrollView(.horizontal, showsIndicators: false) { v }.fixedSize(horizontal: false, vertical: true) }.card()
+    }
     private var flat: some View {
         HStack(spacing: 10) {
             UndoButtons(session: session)
             if app.tools.tool == .writing {
-                ScrollView(.horizontal, showsIndicators: false) { writing }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: 760).card()
+                wide(writing)
             } else if app.tools.tool == .eraser {
-                ScrollView(.horizontal, showsIndicators: false) { eraser }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: app.tools.eraser == .precise ? 610 : 494).card()
+                wide(eraser)
             } else if app.tools.tool == .image { PictureMenu(session: session).card() }
-            else if app.tools.tool == .lasso { lassoTools.card() }
-            else if app.tools.tool == .text { ScrollView(.horizontal, showsIndicators: false) { typing }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: 520).card() }
+            else if app.tools.tool == .lasso { wide(lassoTools).animation(.easeOut(duration: 0.2), value: app.canvas.canColor) }
+            else if app.tools.tool == .text { wide(typing) }
         }
         .frame(height: 48).padding(.horizontal, 12)
         .onChange(of: app.tools.tool) { app.canvas.addsSpace = false; app.canvas.showsStyle = false }
@@ -744,7 +750,7 @@ struct ToolMenu: View {
                 ForEach(Array((app.tools.styles[.pen]?.colors ?? []).enumerated()), id: \.offset) { i, c in
                     Button { app.canvas.lasso?.color(c) } label: {
                         Circle().fill(Color(uiColor: c.ui(dark: isDark))).frame(width: 22, height: 22).overlay { Circle().stroke(Theme.small.opacity(0.4), lineWidth: 0.5) }.frame(width: 38, height: 44).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityLabel("Make Selected Color \(i + 1)")
+                    }.buttonStyle(.plain).accessibilityLabel("Color \(i + 1)").accessibilityHint("Changes what is selected")
                 }
                 IconButton(name: "Other Color for Selected", symbol: "paintpalette", tint: Theme.text) { app.canvas.lasso?.chooseColor() }
             }
@@ -795,7 +801,7 @@ struct ToolMenu: View {
                     .popover(isPresented: $showsColor) {
                         VStack(spacing: 16) {
                             ColorPicker("New color", selection: $picked, supportsOpacity: false)
-                            Button("Add") { _ = app.tools.style.add(RGBA(Color(uiColor: isDark ? PKInkingTool.convertColor(UIColor(picked), from: .dark, to: .light) : UIColor(picked)))); showsColor = false }.buttonStyle(.borderedProminent)
+                            Button("Add") { _ = app.tools.style.add(RGBA(Color(uiColor: isDark ? PKInkingTool.convertColor(UIColor(picked), from: .dark, to: .light) : UIColor(picked)))); showsColor = false }.mainButton()
                         }.padding(20).frame(width: 260)
                     }
             }

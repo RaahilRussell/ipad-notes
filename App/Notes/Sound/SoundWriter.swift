@@ -15,6 +15,9 @@ final class SoundWriter: @unchecked Sendable {
     private var samples = 0, begins = true, frames = Data(), count = 0, number = 0
     /// Bits that could not be saved. They are tried again with the next one.
     private var unsaved: [(n: Int, data: Data)] = []
+    private var aboutUnsaved = false
+    /// About a minute. A shared folder can be busy for a while, and the sound waits in memory.
+    private static let mostUnsaved = 20
     /// How many seconds there are, and how many bits are saved. Called on the queue.
     var told: (@Sendable (Double, Int) -> Void)?
     /// Saving did not work.
@@ -50,7 +53,7 @@ final class SoundWriter: @unchecked Sendable {
             queue.async {
                 self.encode(nil)
                 self.saveBit()
-                c.resume(returning: self.unsaved.isEmpty)
+                c.resume(returning: self.unsaved.isEmpty && !self.aboutUnsaved)
             }
         }
     }
@@ -58,9 +61,9 @@ final class SoundWriter: @unchecked Sendable {
     private func take(_ b: AVAudioPCMBuffer, _ date: Date) {
         if begins {
             begins = false
-            let old = about
             about.starts.append(.init(date: date, at: Double(samples) / AACFrames.rate))
-            do { try store.writeAbout(about) } catch { about = old; begins = true; failed?() }
+            aboutUnsaved = true
+            saveAbout()
         }
         guard let p = plain(b) else { return }
         samples += Int(p.frameLength)
@@ -104,7 +107,9 @@ final class SoundWriter: @unchecked Sendable {
             if s != .haveData || out.packetCount == 0 { return }
         }
     }
+    private func saveAbout() { if aboutUnsaved, (try? store.writeAbout(about)) != nil { aboutUnsaved = false } }
     private func saveBit() {
+        saveAbout()
         if count > 0 {
             number += 1
             unsaved.append((number, frames))
@@ -112,7 +117,7 @@ final class SoundWriter: @unchecked Sendable {
             count = 0
         }
         while let b = unsaved.first {
-            do { try store.writeBit(b.data, b.n, of: about.id); unsaved.removeFirst() } catch { failed?(); return }
+            do { try store.writeBit(b.data, b.n, of: about.id); unsaved.removeFirst() } catch { if unsaved.count >= Self.mostUnsaved { failed?() }; return }
         }
     }
 }

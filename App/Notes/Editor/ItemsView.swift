@@ -576,7 +576,12 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         editing = nil
         draft = nil
         selected = nil
+        // Or the system brings its keyboard back with the next menu.
+        v?.inputAccessoryView = nil
         v?.resignFirstResponder()
+        v?.delegate = nil
+        v?.isEditable = false
+        v?.isSelectable = false
         v?.removeFromSuperview()
         if let id { views[id]?.hidesSource = false; views[id]?.setNeedsDisplay() }
         placeBox()

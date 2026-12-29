@@ -260,6 +260,8 @@ public struct LineFinder: Sendable {
     /// A number and a dot in front, then a wide space, as in "1. 5 + 5 =". Read as part of the sum it would be 1.5.
     private func label(_ marks: [InkMark], baseline: Double, h: Double) -> (marks: [InkMark], isSure: Bool) {
         let sorted = marks.sorted { $0.box.x < $1.box.x }
+        // A dash with a wide space after it may be the bullet of a list, or a minus. Only the person knows.
+        if sorted.count > 1, sorted[0].isLevel, sorted[0].box.width < h, sorted[1].box.x - sorted[0].box.maxX > h * 0.85 { return ([sorted[0]], false) }
         guard let i = sorted.firstIndex(where: { dot in
             max(dot.box.width, dot.box.height) < h * 0.25 && abs(dot.box.center.y - baseline) < h * 0.3
                 // Not the dot of ! or ÷, which has ink above it.

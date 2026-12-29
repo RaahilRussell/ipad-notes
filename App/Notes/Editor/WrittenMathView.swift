@@ -40,6 +40,20 @@ struct WrittenLine: Equatable {
         let f = font, w = ceil((text as NSString).size(withAttributes: [.font: f]).width), x = place.endsAtX ? place.x - w : place.x + place.height * 0.3
         return CGRect(x: x, y: place.baseline - f.ascender, width: w + 2, height: f.lineHeight)
     }
+    /// Under the sum if there is something else, or the edge of the page, where the answer would go.
+    func placed(among boxes: [CGRect], on size: CGSize) -> WrittenLine {
+        // As high as the digits.
+        func fits(_ l: WrittenLine) -> Bool {
+            let f = l.answerFrame, h = l.place.height, r = CGRect(x: f.minX + 1, y: l.place.baseline - h * 0.85, width: f.width - 2, height: h * 0.7)
+            return CGRect(origin: .zero, size: size).contains(r) && !boxes.contains { $0.intersects(r) }
+        }
+        guard !text.isEmpty, !indices.isEmpty, !fits(self) else { return self }
+        var m = self
+        m.place.x = max(frame.maxX, answerFrame.width + 4)
+        m.place.endsAtX = true
+        m.place.baseline = frame.maxY + place.height * 1.3
+        return fits(m) || answerFrame.maxX > size.width && m.place.baseline < size.height ? m : self
+    }
     var spoken: String {
         switch show {
         case .answer(let s): "\(source) answer \(s)"
@@ -130,7 +144,7 @@ actor PageMath {
     }
 
     /// Throws only if it was cancelled, because the writing went on.
-    func lines(_ page: PageID, _ d: PKDrawing, typed: [InkPage.Typed], degrees: Bool, revision: InkID? = nil) async throws -> (lines: [WrittenLine], failed: Bool) {
+    func lines(_ page: PageID, _ d: PKDrawing, typed: [InkPage.Typed], degrees: Bool, revision: InkID? = nil, size: CGSize? = nil) async throws -> (lines: [WrittenLine], failed: Bool) {
         let (strokes, owner) = ink(d, page)
         let found = try await math.update(page, strokes: strokes, typed: typed, degrees: degrees)
         let byID = Dictionary(strokes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -155,7 +169,9 @@ actor PageMath {
             let complete = parts.count == ids.count && groups.values.allSatisfy { $0.first?.pieces == $0.count }
             return WrittenLine(show: show, source: l.result.source ?? "", revision: revision, indices: complete ? Set(groups.keys) : [], frame: l.line.frame.cg, place: l.line.answer)
         }
-        return (out, found.readerFailed)
+        guard let size, out.contains(where: { !$0.text.isEmpty }) else { return (out, found.readerFailed) }
+        let boxes = d.strokes.map(\.renderBounds), items = typed.map(\.frame.cg)
+        return (out.map { l in l.placed(among: boxes.enumerated().filter { !l.indices.contains($0.offset) }.map(\.element) + items, on: size) }, found.readerFailed)
     }
     /// The strokes of a page that are not part of a line, to replace the line with typed math. Nil if none of the line was found.
     func without(_ indices: Set<Int>, _ d: PKDrawing) -> PKDrawing? {

@@ -88,7 +88,7 @@ import UIKit
             if tools.answersInk, let ink, let math = app.math {
                 let solved = page.solved(degrees: tools.degrees)
                 let typed = page.items.compactMap { i -> InkPage.Typed? in if case .math(let l) = i { InkPage.Typed(frame: Rect(ItemDrawing.frame(i, solved[i.id])), source: l.source) } else { nil } }
-                written[r.id] = (try? await math.lines(r.id, ink, typed: typed, degrees: tools.degrees).lines.filter { !$0.text.isEmpty && $0.presented(on: r.id, mode: tools.inkAnswerMode).suggestion == nil }) ?? []
+                written[r.id] = (try? await math.lines(r.id, ink, typed: typed, degrees: tools.degrees, size: page.size.cg).lines.filter { !$0.text.isEmpty && $0.presented(on: r.id, mode: tools.inkAnswerMode).suggestion == nil }) ?? []
             }
         }
         let gate = Gate(), allGraphs = graphs, allWritten = written

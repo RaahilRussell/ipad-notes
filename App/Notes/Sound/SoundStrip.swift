@@ -18,7 +18,7 @@ struct RecordButton: View {
                     Image(systemName: on ? "stop.fill" : "mic.fill").font(.system(size: 14, weight: .semibold))
                     Text(on ? "Stop" : "Record").font(.footnote.weight(.semibold))
                 }
-                .foregroundStyle(on ? .white : tint).padding(.horizontal, 12).frame(height: 34).background(on ? Theme.danger : tint.opacity(0.16), in: Capsule())
+                .foregroundStyle(on ? Theme.panel : tint).padding(.horizontal, 12).frame(height: 34).background(on ? Theme.danger : tint.opacity(0.16), in: Capsule())
                 .padding(.horizontal, 4).frame(height: Theme.button).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : []).disabled(session.isReadOnly).opacity(session.isReadOnly ? 0.35 : 1)
         } else {
@@ -31,7 +31,6 @@ struct RecordButton: View {
             // One microphone, so one recording. The other one is saved first.
             if app.recorder.isOn { await app.recorder.stop() }
             await app.recorder.start(in: session)
-            if app.recorder.isOn(in: session) { app.tell("Recording. Keep writing, and tap Stop when you are done") }
         }
     }
 }
@@ -41,16 +40,11 @@ struct SoundStrip: View {
     @Environment(AppState.self) private var app
     let session: Session
     var body: some View {
-        if app.recorder.isOn(in: session) { RecordingStrip() }
-        else if app.player.isOpen(in: session) { PlayingStrip(session: session) }
-        else if !session.recordings.isEmpty {
-            HStack(spacing: 0) {
-                Button { if let r = session.recordings.last { Task { await app.player.open(r, in: session, plays: true) } } } label: {
-                    Label("Play Recording", systemImage: "play.fill").font(.callout).foregroundStyle(Theme.text).padding(.leading, 16).padding(.trailing, 8).frame(height: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                RecordingsButton(session: session)
-            }.card()
-        }
+        Group {
+            if app.recorder.isOn(in: session) { RecordingStrip() }
+            else if app.player.isOpen(in: session) { PlayingStrip(session: session) }
+            else if !session.recordings.isEmpty { RecordingsButton(session: session).card() }
+        }.transition(.opacity)
     }
 }
 
@@ -83,23 +77,22 @@ private struct RecordingStrip: View {
         let r = app.recorder, paused = r.isPaused
         HStack(spacing: 0) {
             Circle().fill(paused ? Theme.small : Theme.danger).frame(width: 10, height: 10).padding(.horizontal, 14).accessibilityHidden(true)
-            Text(clock(Double(r.seconds))).font(.callout.monospacedDigit()).accessibilityLabel("\(paused ? "Paused" : "Recording"), \(spoken(Double(r.seconds)))")
+            Text(clock(Double(r.seconds))).font(.callout.monospacedDigit()).accessibilityLabel("\(paused ? "Paused" : "Recording"), \(spoken(Double(r.seconds)))").accessibilityAddTraits(.updatesFrequently)
             if case .paused(let why) = r.phase { Text(why ?? "Paused").font(.footnote).foregroundStyle(Theme.small).lineLimit(1).padding(.leading, 10) }
             Group {
                 if r.phase == .saving { ProgressView().frame(width: 88, height: 44) } else {
-                    IconButton(name: paused ? "Go On Recording" : "Pause Recording", symbol: paused ? "mic" : "pause.fill", tint: Theme.text) { if paused { r.goOn() } else { r.pause() } }
-                    Button { Task { await app.finishRecording() } } label: {
-                        Label("Stop", systemImage: "stop.fill").font(.callout.weight(.semibold)).foregroundStyle(.white).padding(.horizontal, 14).frame(height: 34).background(Theme.danger, in: Capsule()).padding(.horizontal, 6).frame(height: 44).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityLabel("Stop Recording")
+                    IconButton(name: paused ? "Resume Recording" : "Pause Recording", symbol: paused ? "mic" : "pause.fill", tint: Theme.text) { if paused { r.goOn() } else { r.pause() } }
+                    IconButton(name: "Stop Recording", symbol: "stop.fill", tint: Theme.danger) { Task { await app.finishRecording() } }
                 }
             }.padding(.leading, 6)
-        }.foregroundStyle(Theme.text).frame(height: 48).card()
+        }.foregroundStyle(Theme.text).frame(height: Theme.button).card()
     }
 }
 
 private struct PlayingStrip: View {
     @Environment(AppState.self) private var app
     let session: Session
+    @State private var showsList = false
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 0) { buttons; PlayingTime().frame(minWidth: 260, idealWidth: 300, maxWidth: 340); rest }
@@ -114,12 +107,16 @@ private struct PlayingStrip: View {
     }
     @ViewBuilder private var rest: some View {
         @Bindable var p = app.player
+        IconButton(name: "Transcript", symbol: "text.quote", selected: app.transcripts.isShown, tint: Theme.text) {
+            // One thing beside the page is enough.
+            if app.ask.isOpen { app.ask.close() }
+            withAnimation(.easeOut(duration: 0.2)) { app.transcripts.isShown.toggle() }
+        }
         Menu {
-            Picker("Speed", selection: $p.speed) { ForEach(Player.speeds, id: \.self) { Text(label($0)).tag($0) } }
-        } label: { Text(label(p.speed)).font(.footnote.monospacedDigit().bold()).foregroundStyle(Theme.text).frame(width: 52, height: 44).contentShape(Rectangle()) }
-            .accessibilityLabel("Speed").accessibilityValue(label(p.speed))
-        IconButton(name: "Transcript", symbol: "text.quote", selected: app.transcripts.isShown, tint: Theme.text) { withAnimation(.easeOut(duration: 0.2)) { app.transcripts.isShown.toggle() } }
-        RecordingsButton(session: session)
+            Picker("Speed", selection: $p.speed) { ForEach(Player.speeds, id: \.self) { Text(label($0)).tag($0) } }.pickerStyle(.menu)
+            Button("All Recordings", systemImage: "waveform") { showsList = true }
+        } label: { MenuIcon("ellipsis") }.accessibilityLabel("Playing Options")
+            .popover(isPresented: $showsList) { RecordingsList(session: session) { showsList = false }.frame(minWidth: 320, idealWidth: 380, minHeight: 200, idealHeight: 320) }
         IconButton(name: "Close Recording", symbol: "xmark", tint: Theme.text) { p.close() }
     }
     private func label(_ s: Double) -> String { s.formatted(.number.precision(.fractionLength(0...2))) + "×" }
@@ -142,10 +139,7 @@ private struct RecordingsButton: View {
     let session: Session
     @State private var isShown = false
     var body: some View {
-        Button { isShown = true } label: {
-            Image(systemName: "list.bullet").font(.system(size: 18, weight: .medium)).frame(width: 44).foregroundStyle(Theme.text).frame(height: 44).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).accessibilityLabel("Recordings")
+        IconButton(name: "Recordings", symbol: "waveform", tint: Theme.text) { isShown = true }
         .popover(isPresented: $isShown) { RecordingsList(session: session) { isShown = false }.frame(minWidth: 320, idealWidth: 380, minHeight: 200, idealHeight: 320) }
     }
 }
@@ -168,7 +162,7 @@ private struct RecordingsList: View {
                 Menu {
                     Button("Rename", systemImage: "pencil") { name = r.name; named = r }
                     Button("Delete", systemImage: "trash", role: .destructive) { gone = r }
-                } label: { Image(systemName: "ellipsis").foregroundStyle(Theme.text).frame(width: 44, height: 44).contentShape(Rectangle()) }
+                } label: { MenuIcon("ellipsis") }
                     .accessibilityLabel("More for \(r.name)").disabled(session.isReadOnly)
             }
         }

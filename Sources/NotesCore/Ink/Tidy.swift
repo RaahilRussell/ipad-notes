@@ -34,6 +34,8 @@ public enum Tidy {
             let turn = body.isSure ? -atan(min(max(body.slope - calm, -0.2), 0.2) * k) : 0
             let to = level + calm * (body.middle - center)
             let shift = body.isSure ? min(max((to - body.base) * k, -small), small) : 0
+            // Much smaller and off the line: an index or a power.
+            if body.small < small * 0.7, abs(to - body.base) > small * 0.3 { return Move() }
             let a = size * cos(turn), b = size * sin(turn)
             // Turned and sized around the middle of the line it stands on.
             return Move(a: a, b: b, dx: body.middle - (a * body.middle - b * body.base), dy: body.base + shift - (b * body.middle + a * body.base))

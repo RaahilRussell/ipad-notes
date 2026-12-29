@@ -92,7 +92,8 @@ final class PageStackView: UIView, UIScrollViewDelegate, UIPencilInteractionDele
         let fingers = [NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
         scroll.panGestureRecognizer.allowedTouchTypes = fingers
         scroll.pinchGestureRecognizer?.allowedTouchTypes = fingers
-        scroll.isWriting = { [weak self] in self?.isWriting == true }
+        // A loop or a drag counts on the size the page has now.
+        scroll.isWriting = { [weak self] in self?.isWriting == true || self?.canvases.contains { [.began, .changed].contains($0.lassoGesture.state) } == true }
         scroll.addSubview(content)
         addSubview(scroll)
         handle.follow(scroll)

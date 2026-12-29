@@ -16,12 +16,12 @@ enum Theme {
     static let text = Color(uiColor: pair(0x26231F, 0xF2EDE4))
     static let small = Color(uiColor: pair(0x5F5A52, 0xB5AEA3))
     static let accent = Color(uiColor: pair(0xB4472A, 0xF0906F))
+    /// Words on a button filled with the accent.
+    static let onAccent = Color(uiColor: pair(0xFFFFFF, 0x26231F))
     static let danger = Color(uiColor: pair(0xB3261E, 0xF2A59F))
 
     static let accentUI = pair(0xB4472A, 0xF0906F)
-    static let dangerUI = pair(0xB3261E, 0xF2A59F)
     static let panelUI = pair(0xFBF8F2, 0x24221F)
-    static let backgroundUI = pair(0xF1ECE4, 0x1B1A18)
     static func answer(dark: Bool) -> UIColor { UIColor(hex: dark ? 0x8FBCEB : 0x1F5FA8) }
 
     static let button: CGFloat = 44, corner: CGFloat = 8, menuCorner: CGFloat = 14, sidebar: CGFloat = 272
@@ -59,7 +59,29 @@ struct IconButton: View {
     }
 }
 
+/// The icon of a menu, as large as an `IconButton`.
+struct MenuIcon: View {
+    let symbol: String
+    var tint = Theme.text
+    init(_ s: String, tint: Color = Theme.text) { symbol = s; self.tint = tint }
+    var body: some View {
+        Image(systemName: symbol).font(.system(size: 18, weight: .medium)).foregroundStyle(tint).frame(width: Theme.button, height: Theme.button).contentShape(Rectangle())
+    }
+}
+
+/// The label of a small button with words.
+struct Pill: View {
+    let name: String
+    var tint = Theme.text, fill = Theme.small.opacity(0.14)
+    var body: some View {
+        Text(name).font(.footnote.weight(.semibold)).foregroundStyle(tint).lineLimit(1).padding(.horizontal, 12).padding(.vertical, 6).frame(minHeight: 32)
+            .background(fill, in: Capsule()).frame(minHeight: Theme.button).contentShape(Rectangle())
+    }
+}
+
 extension View {
+    /// The one button that matters most on a screen.
+    func mainButton() -> some View { buttonStyle(.borderedProminent).foregroundStyle(Theme.onAccent) }
     func card() -> some View {
         background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.menuCorner))
             .shadow(color: .black.opacity(0.14), radius: 10, y: 3)

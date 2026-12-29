@@ -52,7 +52,13 @@ enum PDFRender {
 @MainActor final class PDFStore {
     private let root: URL
     private var open: [String: PDFDocument] = [:]
-    init(root: URL) { self.root = root }
+    private var warning: NSObjectProtocol?
+    init(root: URL) {
+        self.root = root
+        // An open PDF keeps the pictures of every page it has shown.
+        warning = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.open = [:] } }
+    }
+    deinit { if let warning { NotificationCenter.default.removeObserver(warning) } }
 
     func page(_ b: PDFBackground?, in s: Session) -> PDFPage? {
         guard let b, let f = s.editor.files.first(where: { $0.id == b.file }) else { return nil }

@@ -84,6 +84,8 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate, UIColorPickerView
     required init?(coder: NSCoder) { nil }
 
     var isPicking: Bool { picked != nil }
+    /// Also while a loop is being drawn.
+    var isBusy: Bool { picked != nil || !loop.isEmpty || lifted != nil }
     override var accessibilityFrame: CGRect {
         get { UIAccessibility.convertToScreenCoordinates(picked?.frame ?? .zero, in: self) }
         set {}
@@ -175,7 +177,8 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate, UIColorPickerView
         // Most of a stroke must be inside, so a loop that only brushes past does not take it.
         let strokes = Set(now.drawing.strokes.enumerated().filter { _, s in
             guard s.renderBounds.intersects(around) else { return false }
-            let q = s.points(every: 4)
+            // Not what the eraser took out of it.
+            let q = s.visiblePoints(every: 4)
             return Double(q.filter { Geometry.contains(path, $0) }.count) >= 0.5 * Double(max(q.count, 1))
         }.map(\.offset))
         choose(strokes, Set(canvas?.items.items(in: path) ?? []))
@@ -283,10 +286,10 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate, UIColorPickerView
         write?(new) { page in for n in page.items.indices where p.items.contains(page.items[n].id) { page.items[n] = item(page.items[n]) } }
         outline()
     }
-    private func restyle(ink: (PKStroke) -> PKStroke, item: @escaping (Item) -> Item) {
+    private func restyle(menu shows: Bool = true, ink: (PKStroke) -> PKStroke, item: @escaping (Item) -> Item) {
         guard let p = picked, let now = read?() else { return }
         change(p, in: now.drawing, ink: ink, item: item)
-        showMenu()
+        if shows { showMenu() }
     }
 
     // MARK: Menu
@@ -310,7 +313,7 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate, UIColorPickerView
         let items = now.page.items.filter { p.items.contains($0.id) }
         let hasLines = !p.strokes.isEmpty || items.contains { if case .shape = $0 { true } else { false } }
         var styles: [UIMenuElement] = []
-        if canColor { styles.append(StyleMenu.colors(canvas?.items.colors?() ?? [], other: { [weak self] in self?.chooseColor() }) { [weak self] c in self?.color(c) }) }
+        if canColor { styles.append(StyleMenu.colors(canvas?.items.colors?() ?? [], other: { [weak self] in self?.chooseColor() }) { [weak self] c in self?.color(c, menu: true) }) }
         if ask != nil { styles.append(UIAction(title: "Ask AI") { [weak self] _ in self?.ask?(p.frame) }) }
         if hasLines { styles.append(StyleMenu.thickness { [weak self] k in self?.restyle { $0.thickened(k) } item: { $0.thickened(k) } }) }
         if !p.strokes.isEmpty {
@@ -339,7 +342,7 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate, UIColorPickerView
         return !p.strokes.isEmpty || now.page.items.contains { i in p.items.contains(i.id) && { switch i { case .shape, .text: true; default: false } }() }
     }
     /// One step to undo. It stays picked, so another color can be tried.
-    func color(_ c: RGBA) { restyle { $0.colored(c) } item: { $0.colored(c) } }
+    func color(_ c: RGBA, menu shows: Bool = false) { restyle(menu: shows) { $0.colored(c) } item: { $0.colored(c) } }
     func chooseColor() {
         guard let p = picked, let c = canvas else { return }
         menu.dismissMenu()

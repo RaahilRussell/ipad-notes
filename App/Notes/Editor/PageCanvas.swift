@@ -221,6 +221,8 @@ final class FingerWatch: UIGestureRecognizer {
     var landed: (() -> Void)?
     /// Called when another finger lands.
     var joined: (() -> Void)?
+    /// When the Pencil last touched any page.
+    private(set) static var pencilAt = 0.0
     private var starts: [UITouch: CGPoint] = [:], firstAt = 0.0, pencils: Set<UITouch> = []
     /// Two or more fingers that landed almost at once, and no Pencil. A palm beside the Pencil, or a finger that comes late, is not this.
     private(set) var areTogether = false
@@ -228,7 +230,10 @@ final class FingerWatch: UIGestureRecognizer {
     private(set) var haveMoved = false
     /// Fingers down with these that landed on the scroll handle, so the page never got them.
     private(set) var onHandle = 0
-    private func look(_ e: UIEvent) { onHandle = max(onHandle, (e.allTouches ?? []).filter { $0.type != .pencil && $0.view is ScrollHandle }.count) }
+    private func look(_ e: UIEvent) {
+        if e.allTouches?.contains(where: { $0.type == .pencil }) == true { Self.pencilAt = CACurrentMediaTime() }
+        onHandle = max(onHandle, (e.allTouches ?? []).filter { $0.type != .pencil && $0.view is ScrollHandle }.count)
+    }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         landed?()
@@ -357,7 +362,7 @@ enum InkRules {
     static func scribble(_ d: PKDrawing) -> PKDrawing? {
         guard let path = d.strokes.last?.points(every: 4), Scribble.mayBe(path), let area = Rect(around: path)?.grown(by: 30) else { return nil }
         let near = d.strokes.indices.dropLast().filter { d.strokes[$0].renderBounds.intersects(area.cg) }
-        let gone = Set(Scribble.erased(by: path, over: near.map { .init(d.strokes[$0].points(every: 4), isHighlighter: d.strokes[$0].kind == .highlighter) }).map { near[$0] })
+        let gone = Set(Scribble.erased(by: path, over: near.map { .init(d.strokes[$0].visiblePoints(every: 4), isHighlighter: d.strokes[$0].kind == .highlighter) }).map { near[$0] })
         // It covered nothing, so it was only drawing.
         return gone.isEmpty ? nil : PKDrawing(strokes: d.strokes.indices.dropLast().filter { !gone.contains($0) }.map { d.strokes[$0] })
     }
@@ -368,6 +373,8 @@ enum InkRules {
         return Set(items.filter { i in
             guard case .shape(let s) = i else { return false }
             let q = s.outline(every: 4)
+            // Filling in a box or a circle leaves it.
+            if s.kind != .line, s.kind != .arrow, let b = Rect(around: q), Scribble.isFrame(b, of: area.grown(by: -4)) { return false }
             return Double(q.filter(area.contains).count) >= 0.6 * Double(max(q.count, 1))
         }.map(\.id))
     }

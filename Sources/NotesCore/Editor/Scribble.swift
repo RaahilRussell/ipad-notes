@@ -10,6 +10,9 @@ public enum Scribble {
     /// Quick to answer, because it is asked after every stroke. True for a scribble, and also for an "m".
     public static func mayBe(_ path: [Point]) -> Bool { Geometry.isScribble(path) || passes(path) >= 4 }
 
+    /// An outline as large as the strokes in it is being filled in.
+    public static func isFrame(_ b: Rect, of box: Rect) -> Bool { max(b.width, b.height) > 40 && b.width > box.width * 0.8 && b.height > box.height * 0.8 }
+
     /// Which strokes the path scratches out, by their place in `under`. Empty if it is writing or shading.
     public static func erased(by path: [Point], over under: [Ink]) -> [Int] {
         let isPlain = Geometry.isScribble(path), passes = passes(path)
@@ -17,7 +20,7 @@ public enum Scribble {
         let slack = max(4, min(box.width, box.height) * 0.15), area = box.grown(by: slack), wide = box.grown(by: slack + min(box.width, box.height) * 0.25)
         // The edges of something that is being filled in are at the edge of the strokes, and writing is in the middle.
         let dx = box.width * 0.12, dy = box.height * 0.12, inner = Rect(x: box.x + dx, y: box.y + dy, width: box.width - 2 * dx, height: box.height - 2 * dy)
-        var gone: [Int] = [], hits = 0, ink: Rect?
+        var gone: [Int] = [], hits = 0, frames = 0, others = 0, ink: Rect?
         for (n, u) in under.enumerated() {
             guard let b = Rect(around: u.points), let first = u.points.first, let last = u.points.last,
                   b.x <= wide.maxX, b.maxX >= wide.x, b.y <= wide.maxY, b.maxY >= wide.y else { continue }
@@ -29,11 +32,13 @@ public enum Scribble {
             gone.append(n)
             guard !u.isHighlighter else { continue }
             // A ring or box as large as the strokes in it.
-            if !isPlain, max(b.width, b.height) > 40, first.distance(to: last) < 0.25 * max(b.width, b.height), b.width > box.width * 0.8, b.height > box.height * 0.8 { return [] }
+            if first.distance(to: last) < 0.25 * max(b.width, b.height), isFrame(b, of: box) { if isPlain { frames += 1; continue }; return [] }
+            // Earlier shading in the same ring.
+            if isPlain { if !Geometry.isScribble(u.points) { others += 1 }; continue }
             hits += crossings(path, u.points, in: inner)
             ink = ink.map { $0.union(b) } ?? b
         }
-        if isPlain { return gone }
+        if isPlain { return frames > 0 && others == 0 ? [] : gone }
         // Over a highlight it may be a word. A low wave through a word only crosses it out.
         guard let ink, hits >= 2, box.height >= ink.height * 0.45 || box.width < ink.width * 0.6 && box.height >= ink.height * 0.3 else { return [] }
         return gone

@@ -60,8 +60,17 @@ public struct FolderDisk: Disk {
     public func url(_ path: String) -> URL { path.isEmpty ? root : root.appendingPathComponent(path) }
 
     public func read(_ path: String) throws -> Data {
-        do { return try Data(contentsOf: url(path)) } catch { throw reason(error, path) }
+        do { return try Data(contentsOf: url(path)) } catch {
+            guard !path.isEmpty, FileManager.default.fileExists(atPath: Self.waiting(url(path)).path) else { throw reason(error, path) }
+            #if canImport(Darwin)
+            try? FileManager.default.startDownloadingUbiquitousItem(at: url(path))
+            #endif
+            throw DiskError.unreadable("\(path) is still downloading from iCloud")
+        }
     }
+    /// Where iCloud keeps the name of a file that is not on this device now.
+    static func waiting(_ u: URL) -> URL { u.deletingLastPathComponent().appendingPathComponent(".\(u.lastPathComponent).icloud") }
+    private static func plain(_ n: String) -> String { n.hasPrefix(".") && n.hasSuffix(".icloud") ? String(n.dropFirst().dropLast(7)) : n }
 
     public func write(_ data: Data, to path: String) throws {
         let u = url(path)
@@ -88,10 +97,11 @@ public struct FolderDisk: Disk {
     }
 
     public func list(_ folder: String) throws -> [String] {
-        do { return try FileManager.default.contentsOfDirectory(atPath: url(folder).path).sorted() } catch { throw reason(error, folder) }
+        do { return try FileManager.default.contentsOfDirectory(atPath: url(folder).path).map(Self.plain).sorted() } catch { throw reason(error, folder) }
     }
 
     public func remove(_ path: String) throws {
+        if !path.isEmpty { try? FileManager.default.removeItem(at: Self.waiting(url(path))) }
         do { try FileManager.default.removeItem(at: url(path)) } catch {
             if case .missing = reason(error, path) { return }
             throw DiskError.failed("\(path): \(error.localizedDescription)")

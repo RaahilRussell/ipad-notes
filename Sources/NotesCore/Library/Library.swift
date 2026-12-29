@@ -27,20 +27,24 @@ public struct Library: Hashable, Codable, Sendable {
     public private(set) var entries: [DocumentID: Entry] = [:]
     /// Notes deleted for good, on purpose. Backups may let go of these, but not of notes that are merely not here.
     public private(set) var deleted: [DocumentID: Date] = [:]
+    /// Notes in the list whose files are not here, perhaps not yet. What was known of them comes back with them.
+    private(set) var away: [DocumentID: Entry] = [:]
     public init() {}
 
-    private enum Key: String, CodingKey { case format, folders, entries, deleted }
+    private enum Key: String, CodingKey { case format, folders, entries, deleted, away }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
         format = try c.decode(Int.self, forKey: .format)
         folders = try c.decode([Folder].self, forKey: .folders)
         entries = Dictionary(try c.decode([Entry].self, forKey: .entries).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         deleted = Dictionary((try c.decodeIfPresent([Gone].self, forKey: .deleted) ?? []).map { ($0.id, $0.date) }, uniquingKeysWith: { a, _ in a })
+        away = Dictionary((try c.decodeIfPresent([Entry].self, forKey: .away) ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     }
     private struct Gone: Codable { var id: DocumentID, date: Date }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: Key.self)
         if !deleted.isEmpty { try c.encode(deleted.map { Gone(id: $0.key, date: $0.value) }.sorted { $0.id.description < $1.id.description }, forKey: .deleted) }
+        if !away.isEmpty { try c.encode(away.values.sorted { $0.id.description < $1.id.description }, forKey: .away) }
         try c.encode(format, forKey: .format)
         try c.encode(folders, forKey: .folders)
         try c.encode(entries.values.sorted { $0.id.description < $1.id.description }, forKey: .entries)
@@ -71,10 +75,12 @@ public struct Library: Hashable, Codable, Sendable {
 
     /// Adds or refreshes a document, keeping its folder and star.
     public mutating func update(_ m: Manifest) {
-        var e = Entry(m, folder: entries[m.id]?.folder)
-        e.isFavorite = entries[m.id]?.isFavorite ?? false
-        e.trashed = entries[m.id]?.trashed
-        e.place = entries[m.id]?.place
+        let old = entries[m.id] ?? away[m.id]
+        var e = Entry(m, folder: old?.folder.flatMap { folder($0) == nil ? nil : $0 })
+        e.isFavorite = old?.isFavorite ?? false
+        e.trashed = old?.trashed
+        e.place = old?.place
+        away[m.id] = nil
         entries[m.id] = e
     }
     public mutating func setPlace(_ d: DocumentID, _ p: PageID) { entries[d]?.place = p }
@@ -92,9 +98,9 @@ public struct Library: Hashable, Codable, Sendable {
         entries[d] = e
     }
     /// Only forgets the document. The caller removes its files.
-    public mutating func forget(_ d: DocumentID) { entries[d] = nil; deleted[d] = Date() }
+    public mutating func forget(_ d: DocumentID) { entries[d] = nil; away[d] = nil; deleted[d] = Date() }
     /// Its files are not there, and nobody asked for that.
-    mutating func drop(_ d: DocumentID) { entries[d] = nil }
+    mutating func drop(_ d: DocumentID) { if let e = entries.removeValue(forKey: d) { away[d] = e } }
 
     public mutating func add(_ f: Folder) {
         guard folder(f.id) == nil else { return }
@@ -139,6 +145,7 @@ public struct Library: Hashable, Codable, Sendable {
         for var e in wanted {
             if let f = e.folder, folder(f) == nil { e.folder = nil }
             entries[e.id] = e
+            away[e.id] = nil
         }
         for d in documents { deleted[d] = nil }
     }

@@ -258,8 +258,16 @@ extension AppState {
         if recorder.isOn { await recorder.stop() }
         guard await model.stop() else { model.notice = "Something you wrote is not saved yet, so your notes stay where they are. Try again in a moment."; return }
         place.progress = (0, 0)
-        let task = UIApplication.shared.beginBackgroundTask(withName: "Move notes")
-        defer { UIApplication.shared.endBackgroundTask(task); place.progress = nil }
+        var task = UIBackgroundTaskIdentifier.invalid
+        func end() {
+            guard task != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(task)
+            task = .invalid
+        }
+        // Without this, iPadOS ends an app that takes too long in the background.
+        task = UIApplication.shared.beginBackgroundTask(withName: "Move notes") { end() }
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer { end(); UIApplication.shared.isIdleTimerDisabled = false; place.progress = nil }
         do {
             let say = try await work()
             attach()
@@ -316,7 +324,7 @@ extension AppState {
     /// The originals that stayed in the app when the notes were moved. Writing that was not saved comes along as a note of its own.
     func openAppCopy() async {
         if recorder.isOn { await recorder.stop() }
-        let left = model.sessions.values.filter { $0.editor.hasUnsaved }
+        let left = model.sessions.values.filter { $0.editor.hasUnsaved || $0.saveState != .saved }
         do { try place.useApp(nil) } catch { place.problem = "The copy in the app could not be opened. \(error.localizedDescription)"; return }
         attach()
         await model.start()

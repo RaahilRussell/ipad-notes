@@ -4,10 +4,10 @@ import UniformTypeIdentifiers
 
 struct LibraryScreen: View {
     @Environment(AppState.self) private var app
-    @State private var shelf = Shelf.all
+    private var shelf: Shelf { get { app.shelf } nonmutating set { app.shelf = newValue } }
     @AppStorage("sort") private var sort = SortOrder.edited.rawValue
     @State private var query = ""
-    @State private var showsSidebar = true
+    private var showsSidebar: Bool { get { app.showsShelves } nonmutating set { app.showsShelves = newValue } }
     @State private var overlaysSidebar = false
     @State private var sheet: Sheet?
     @State private var importing = false
@@ -15,6 +15,7 @@ struct LibraryScreen: View {
     @State private var asking: Question?
     @State private var text = ""
     @State private var deleting: [DocumentID] = []
+    @State private var removing: Folder?
 
     enum Sheet: Int, Identifiable { case notebook, settings; var id: Int { rawValue } }
     enum Question: Hashable { case rename(DocumentID), folder(FolderID?), renameFolder(FolderID) }
@@ -59,6 +60,10 @@ struct LibraryScreen: View {
                             isPresented: Binding { !deleting.isEmpty } set: { if !$0 { deleting = [] } }, titleVisibility: .visible) {
             Button("Delete Forever", role: .destructive) { let list = deleting; Task { for d in list { await app.model.deleteForever(d) } } }
         } message: { Text("This cannot be undone. Backups made earlier still have it for a while.") }
+        .confirmationDialog("Delete the folder “\(removing?.name ?? "")”?", isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } }, titleVisibility: .visible, presenting: removing) { f in
+            Button("Delete Folder", role: .destructive) { remove(f) }
+        } message: { _ in Text("Its notes go to the Trash. Folders inside it are deleted too.") }
+        .onAppear { if let f = folder, library.folder(f) == nil { shelf = .all } }
     }
 
     // MARK: Sidebar
@@ -97,23 +102,32 @@ struct LibraryScreen: View {
         Button("Rename", systemImage: "pencil") { ask(.renameFolder(f.id), f.name) }
         Menu("Move Into") {
             Button("Top Level") { app.model.changeLibrary { $0.moveFolder(f.id, into: nil) } }
-            ForEach(library.folders.filter { $0.id != f.id }) { o in Button(o.name) { app.model.changeLibrary { $0.moveFolder(f.id, into: o.id) } } }
+            let own = inside(f.id)
+            ForEach(library.folders.filter { !own.contains($0.id) }) { o in Button(o.name) { app.model.changeLibrary { $0.moveFolder(f.id, into: o.id) } } }
         }
         Button("Delete Folder", systemImage: "trash", role: .destructive) {
-            let had = library.documents(on: .all).count
-            app.model.changeLibrary { $0.removeFolder(f.id, date: Date()) }
-            let moved = had - library.documents(on: .all).count
-            if moved > 0 { app.model.notice = "Folder deleted. \(moved) document\(moved == 1 ? " is" : "s are") in the Trash." }
-            if let now = folder, library.folder(now) == nil { shelf = .all }
+            // Nothing is lost with an empty one.
+            if library.documents(on: .folder(f.id)).isEmpty, library.folders(in: f.id).isEmpty { remove(f) } else { removing = f }
         }
     }
+    private func remove(_ f: Folder) {
+        let had = library.documents(on: .all).count
+        app.model.changeLibrary { $0.removeFolder(f.id, date: Date()) }
+        let moved = had - library.documents(on: .all).count
+        if moved > 0 { app.model.notice = "Folder deleted. \(moved) document\(moved == 1 ? " is" : "s are") in the Trash." }
+        if let now = folder, library.folder(now) == nil { shelf = .all }
+    }
+    /// The folder itself and those inside it cannot hold it.
+    private func inside(_ f: FolderID) -> Set<FolderID> { library.folders(in: f).reduce([f]) { $0.union(inside($1.id)) } }
     @ViewBuilder private var status: some View {
         Group {
+            if app.backup.problem != nil { Label("Backup folder can't be reached", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.danger) } else {
             switch app.model.backupState {
             case .running: Label("Backing up…", systemImage: "arrow.triangle.2.circlepath")
             case .failed: Label("Last backup had a problem", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.danger)
             case .idle:
                 if let d = app.model.lastBackup { Label("Backed up \(d.formatted(.relative(presentation: .named)))", systemImage: "checkmark") } else { Label("Saved here. No backup yet", systemImage: "externaldrive") }
+            }
             }
         }.font(.footnote).foregroundStyle(Theme.small).padding(.horizontal, 12).padding(.vertical, 6)
     }
@@ -135,7 +149,7 @@ struct LibraryScreen: View {
                     Button("Import PDF…", systemImage: "doc.richtext") { importing = true }
                     Button("Folder…", systemImage: "folder.badge.plus") { ask(.folder(folder), "") }
                 } label: { Label("New", systemImage: "plus").bold().padding(.horizontal, 6).frame(minHeight: 32).fixedSize() } primaryAction: { Task { await app.quickNote(in: folder) } }
-                    .menuStyle(.button).buttonStyle(.borderedProminent)
+                    .menuStyle(.button).mainButton().accessibilityHint("Hold for a notebook, PDF or folder.")
             }
             if query.trimmingCharacters(in: .whitespaces).isEmpty { shelfView } else { SearchResults(query: query) }
         }.padding(narrow ? 14 : 20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -158,7 +172,7 @@ struct LibraryScreen: View {
         }
         if shelf == .all { FolderOffer() }
         if docs.isEmpty, folders.isEmpty {
-            Text(shelf == .trash ? "Trash is empty. Notes stay here until you delete them." : shelf == .favorites ? "Star a note to find it here." : "No notes here yet. Tap New to start one.")
+            Text(shelf == .trash ? "Trash is empty. Notes stay here until you delete them." : shelf == .favorites ? "Star a note to find it here." : "No notes here yet. Tap New to start one. Hold it for a notebook, PDF or folder.")
                 .foregroundStyle(Theme.small)
         }
         ScrollView {

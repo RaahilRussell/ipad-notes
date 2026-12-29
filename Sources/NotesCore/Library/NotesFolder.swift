@@ -50,7 +50,7 @@ public enum FolderContents: Hashable, Sendable {
         let notes = Set(try disk.listIfPresent("Documents").compactMap { DocumentID($0) })
         for name in [LibraryStore.main, LibraryStore.spare] {
             guard let l = try disk.readIfPresent(name).flatMap({ try? Coding.decode(Library.self, $0) }) else { continue }
-            return !l.entries.isEmpty && notes.isDisjoint(with: l.entries.keys)
+            return l.entries.values.contains { $0.trashed == nil } && notes.isDisjoint(with: l.entries.keys)
         }
         // Every notes folder has a list from the start, so one without a list has lost it.
         return notes.isEmpty
@@ -132,7 +132,9 @@ public struct LibraryMerge: Sendable {
             // Where both had something else, what they last agreed on stays the same.
             notes[id] = old
             switch step(s, t, old, wasDeleted: target.library.deleted[id] != nil && target.library.entries[id] == nil) {
-            case .nothing: if s.mark == t?.mark { notes[id] = .init(mark: s.mark, revision: s.manifest.revision) }
+            case .nothing: if s.mark == t?.mark {
+                try keepSound(id, from: from, in: DocumentStore(disk: to, id: id).folder)
+                notes[id] = .init(mark: s.mark, revision: s.manifest.revision) }
             case .add:
                 try put(id, replacing: nil)
                 added.insert(id)
@@ -194,10 +196,19 @@ public struct LibraryMerge: Sendable {
         let folder = DocumentStore(disk: to, id: id).folder, waiting = "\(Self.moving)/\(id)"
         try copyFiles(id, to: waiting) { _, d in d }
         guard let isOlder = replacing else { return try to.move(waiting, to: folder) }
+        try keepSound(id, from: to, in: waiting)
         let aside = "\(Self.replaced)/\(id)-\(UUID().uuidString.prefix(8))"
         try to.move(folder, to: aside)
         try to.move(waiting, to: folder)
         if isOlder { try to.remove(aside) }
+    }
+    /// Copies sound that is not in the note's list yet. It is taken in when the note is opened.
+    private func keepSound(_ id: DocumentID, from disk: any Disk, in folder: String) throws {
+        let s = DocumentStore(disk: disk, id: id)
+        for f in try s.recordingFiles() {
+            let new = folder + f.dropFirst(s.folder.count)
+            if try to.readIfPresent(new) == nil { try to.swapIn(try disk.read(f), at: new) }
+        }
     }
     /// The same, as a note of its own.
     private func put(_ id: DocumentID, as new: DocumentID, _ m: Manifest) throws -> Manifest {

@@ -12,6 +12,7 @@ struct AskBeside<Content: View>: View {
     @State private var window = CGSize.zero
     /// Goes away by itself if the system ends the drag.
     @GestureState private var pull: CGFloat?
+    @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
         @Bindable var ask = app.ask
@@ -21,13 +22,19 @@ struct AskBeside<Content: View>: View {
             // One layout for both, so that the page is never made again.
             let row = isBelow ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
             row {
-                content.accessibilityHidden(ask.isOpen && isSmall)
+                // The page changes size once. Only the sidebar slides.
+                content.accessibilityHidden(ask.isOpen && isSmall).animation(nil, value: ask.isOpen)
                 if now > 0 {
-                    bar(isBelow, now, g.size, all)
-                    AskSidebar(session: session, isWide: isBelow).padding(.top, isBelow ? 0 : top).frame(width: isBelow ? nil : now, height: isBelow ? now : nil)
+                    let part = isBelow ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+                    part {
+                        bar(isBelow, now, g.size, all)
+                        AskSidebar(session: session, isWide: isBelow).frame(width: isBelow ? nil : now, height: isBelow ? now : nil)
+                    }
+                    .padding(.top, isBelow ? 0 : top)
+                    .transition(isCalm ? .opacity : .move(edge: isBelow ? .bottom : .trailing))
                 }
             }
-            .overlay { if ask.isOpen, isSmall { AskSidebar(session: session, isWide: false).padding(.top, top) } }
+            .overlay { if ask.isOpen, isSmall { AskSidebar(session: session, isWide: false, isCover: true).padding(.top, top).transition(isCalm ? .opacity : .move(edge: .trailing)) } }
             .overlay(alignment: isBelow ? .bottom : .trailing) {
                 // Only this line follows the finger. The page and the website change once, on letting go.
                 if let pull { Rectangle().fill(Theme.accent).frame(width: isBelow ? nil : 3, height: isBelow ? 3 : nil).padding(isBelow ? .bottom : .trailing, pull).allowsHitTesting(false) }
@@ -60,7 +67,7 @@ struct AskBeside<Content: View>: View {
                     if n < 160 { app.ask.close() } else { resize(limited(n, isBelow, all), isBelow, all) }
                 })
             .modifier(NotWhileWriting())
-            .accessibilityElement().accessibilityLabel("Sidebar Size").accessibilityAdjustableAction { d in resize(limited(now + (d == .increment ? 40 : -40), isBelow, all), isBelow, all) }
+            .accessibilityElement().accessibilityLabel("Sidebar Size").accessibilityValue("\(Int(100 * now / max(isBelow ? all.height : all.width, 1))) percent").accessibilityAdjustableAction { d in resize(limited(now + (d == .increment ? 40 : -40), isBelow, all), isBelow, all) }
     }
     private func resize(_ n: CGFloat, _ isBelow: Bool, _ all: CGSize) {
         Task {
@@ -83,37 +90,61 @@ struct AskSidebar: View {
     let session: Session
     /// Below the page there is room for everything in one row.
     let isWide: Bool
+    /// It lies over the page, in a narrow window.
+    var isCover = false
 
     var body: some View {
-        @Bindable var ask = app.ask
+        let ask = app.ask
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                sites.frame(maxWidth: isWide ? 280 : .infinity)
-                if isWide { AskPresets().padding(.leading, 8) }
-                Menu {
-                    Button(ask.site.sendsByItself ? "Reload" : "Start \(ask.site.name) Again", systemImage: "arrow.clockwise") { ask.reload() }
-                    Button("Open \(ask.site.name) Outside Notes", systemImage: "arrow.up.forward.app") { ask.takeOutside { openURL(ask.site.address) } }
-                    if ask.site.sendsByItself { Toggle("Send in One Tap", isOn: $ask.sendsAtOnce) }
-                    Button("Add Copied Answer", systemImage: "doc.on.clipboard") { ask.offerCopy() }
-                    Divider()
-                    Button("New Button…", systemImage: "plus") { ask.sheet = .preset(AskPreset(name: "", words: ""), isNew: true) }
-                    Button("Bring Back the Usual Buttons") { ask.presets += AskPreset.usual.filter { u in !ask.presets.contains { $0.name == u.name } } }
-                } label: { Image(systemName: "ellipsis").font(.system(size: 18, weight: .medium)).foregroundStyle(Theme.text).frame(width: Theme.button, height: Theme.button).contentShape(Rectangle()) }
-                    .accessibilityLabel("Sidebar Options")
-                IconButton(name: "Close Ask AI", symbol: "xmark", tint: Theme.text) { ask.close() }
+                title
+                if isWide { AskPresets().padding(.leading, 8) } else { Spacer(minLength: 8) }
+                // Claude and Gemini show in Safari's own view, which has a close button already.
+                if ask.site.sendsByItself || isCover { IconButton(name: "Close Ask AI", symbol: "xmark", tint: Theme.text) { ask.close() } }
             }
-            .padding(.leading, 12).padding(.trailing, 4).frame(height: 48)
-            if !isWide { AskPresets().padding(.horizontal, 12).padding(.bottom, 6) }
+            .padding(.leading, 14).padding(.trailing, 4).frame(minHeight: 48)
+            if !isWide { AskPresets().padding(.leading, 12).padding(.bottom, 6) }
             AskStrip()
             AskSiteView(ask: ask, site: ask.site, reloads: ask.reloads, session: session)
+                .overlay { if ask.site.sendsByItself { waiting } }
         }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .modifier(NotWhileWriting())
         .background { Theme.panel.ignoresSafeArea(edges: .bottom) }
+        .animation(.easeOut(duration: 0.2), value: ask.phase)
+        .animation(.easeOut(duration: 0.2), value: ask.hasCopy)
         .task { await ask.watchCopies() }
     }
-    private var sites: some View {
-        let ask = app.ask
-        return Picker("Website", selection: Binding { ask.site } set: { ask.site = $0 }) { ForEach(AskSite.allCases, id: \.self) { Text($0.name).tag($0) } }.pickerStyle(.segmented).labelsHidden()
+    /// The website's name. It chooses another one, and has what is needed less often.
+    private var title: some View {
+        @Bindable var ask = app.ask
+        return Menu {
+            Picker("Website", selection: $ask.site) { ForEach(AskSite.allCases, id: \.self) { Text($0.name).tag($0) } }.pickerStyle(.inline).labelsHidden()
+            if ask.site.sendsByItself { Toggle("Send in One Tap", isOn: $ask.sendsAtOnce) }
+            Button("Add Copied Answer", systemImage: "doc.on.clipboard") { ask.offerCopy() }
+            Button("New Button…", systemImage: "plus") { ask.sheet = .preset(AskPreset(name: "", words: ""), isNew: true) }
+            let gone = AskPreset.usual.filter { u in !ask.presets.contains { $0.name == u.name } }
+            if !gone.isEmpty { Button("Bring Back the Usual Buttons", systemImage: "arrow.uturn.backward") { ask.presets += gone } }
+            Divider()
+            Button(ask.site.sendsByItself ? "Reload" : "Start \(ask.site.name) Again", systemImage: "arrow.clockwise") { ask.reload() }
+            Button("Open \(ask.site.name) Outside Notes", systemImage: "arrow.up.forward.app") { ask.takeOutside { openURL(ask.site.address) } }
+        } label: {
+            HStack(spacing: 4) { Text(ask.site.name).font(.headline); Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(Theme.small) }
+                .foregroundStyle(Theme.text).frame(minHeight: Theme.button).contentShape(Rectangle())
+        }
+        .fixedSize().accessibilityLabel("Website and Options").accessibilityValue(ask.site.name)
+    }
+    /// Instead of an empty panel.
+    @ViewBuilder private var waiting: some View {
+        switch app.ask.load {
+        case .loading: ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.panel).allowsHitTesting(false)
+        case .failed:
+            VStack(spacing: 12) {
+                Text("\(app.ask.site.name) did not load. Your notes are fine.").font(.callout).foregroundStyle(Theme.small).multilineTextAlignment(.center)
+                Button("Try Again") { app.ask.reload() }.mainButton()
+            }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.panel)
+        case .shown: EmptyView()
+        }
     }
 }
 
@@ -128,7 +159,7 @@ struct AskPresets: View {
             HStack(spacing: 6) {
                 ForEach(ask.presets) { p in
                     let b = Button { if let pick { pick(p) } else { ask.ask(p.words) } } label: {
-                        Text(p.name).font(.footnote.weight(.medium)).foregroundStyle(Theme.text).padding(.horizontal, 11).frame(height: 32).background(Theme.background, in: Capsule()).frame(height: 44).contentShape(Rectangle())
+                        Pill(name: p.name)
                     }.buttonStyle(.plain)
                     if pick != nil { b } else {
                         b.accessibilityHint("Asks about this page").contextMenu {
@@ -139,9 +170,9 @@ struct AskPresets: View {
                         }
                     }
                 }
-            }
+            }.padding(.trailing, 12)
         }
-        .frame(height: 44).disabled(ask.isBusy)
+        .frame(minHeight: Theme.button).fixedSize(horizontal: false, vertical: true).disabled(ask.isBusy)
     }
 }
 
@@ -158,16 +189,16 @@ private struct AskStrip: View {
                     PasteButton(payloadType: String.self) { all in Task { @MainActor in ask.pasted(all.first) } }.buttonBorderShape(.capsule).tint(Theme.accent)
                     IconButton(name: "Dismiss", symbol: "xmark", tint: Theme.small) { ask.forgetCopy() }
                 } else {
-                    if let q = ask.question {
-                        Button { isLarge = true } label: { Image(uiImage: q.picture).resizable().scaledToFit().frame(height: 44).clipShape(RoundedRectangle(cornerRadius: 3)) }
+                    if let q = ask.question, ask.phase != .sent {
+                        Button { isLarge = true } label: { Image(uiImage: q.picture).resizable().scaledToFit().frame(height: 40).clipShape(RoundedRectangle(cornerRadius: 4)).overlay { RoundedRectangle(cornerRadius: 4).stroke(Theme.small.opacity(0.3), lineWidth: 1) } }
                             .buttonStyle(.plain).accessibilityLabel("See what goes along")
                             .popover(isPresented: $isLarge) { AskPicture(question: q).frame(width: 420, height: 560) }
                     }
                     says(ask).frame(maxWidth: .infinity, alignment: .leading)
-                    IconButton(name: ask.phase == .sending ? "Stop" : "Dismiss", symbol: "xmark", tint: Theme.small) { ask.dismiss() }
+                    if ask.phase != .sent { IconButton(name: ask.phase == .sending ? "Stop" : "Dismiss", symbol: ask.phase == .sending ? "stop.fill" : "xmark", tint: Theme.small) { ask.dismiss() } }
                 }
             }
-            .font(.footnote).foregroundStyle(Theme.text).padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 6).background(Theme.background).onChange(of: ask.question?.id) { isLarge = false }
+            .font(.footnote).foregroundStyle(Theme.text).padding(.leading, 10).padding(.vertical, 4).frame(minHeight: 52).background(Theme.background, in: RoundedRectangle(cornerRadius: Theme.corner)).padding(.horizontal, 12).padding(.bottom, 8).transition(.opacity).onChange(of: ask.question?.id) { isLarge = false }
         }
     }
     private func says(_ ask: AskAI) -> some View {
@@ -184,7 +215,7 @@ private struct AskStrip: View {
     }
     private func button(_ name: String, _ act: @escaping () -> Void) -> some View {
         Button(action: act) {
-            Text(name).font(.footnote.weight(.semibold)).foregroundStyle(Theme.accent).padding(.horizontal, 12).frame(height: 32).background(Theme.accent.opacity(0.14), in: Capsule()).frame(height: 44).contentShape(Rectangle())
+            Pill(name: name, tint: Theme.accent, fill: Theme.accent.opacity(0.14))
         }.buttonStyle(.plain)
     }
 }
@@ -212,6 +243,7 @@ private struct AskAgree: View {
                 Text("This picture and question go to ChatGPT, and nothing else from your notes. From now on, the buttons send at once.").font(.callout).foregroundStyle(Theme.small).padding(.horizontal, 16).padding(.top, 8)
                 AskPicture(question: question)
             }
+            .background(Theme.background)
             .navigationTitle("Send this page to ChatGPT?").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

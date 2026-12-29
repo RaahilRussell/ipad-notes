@@ -89,3 +89,25 @@ import Testing
         #expect(Scribble.erased(by: Self.scratch(b, passes: 8, angle: 0, &g), over: [.init(Self.path([Point(b.x, b.center.y), Point(b.maxX, b.center.y)]), isHighlighter: true)]).isEmpty, "a word over a highlight")
     }
 }
+
+/// Found on December 29, 2026: filling in a drawing took its outline away.
+@Suite struct ShadingTests {
+    private func box(_ r: Rect) -> [Point] { ScribbleTests.path([Point(r.x, r.y), Point(r.maxX, r.y), Point(r.maxX, r.maxY), Point(r.x, r.maxY), Point(r.x, r.y)]) }
+    private func ring(_ r: Rect) -> [Point] { (0...60).map { let a = Double($0) / 60 * 2 * .pi; return Point(r.center.x + cos(a) * r.width / 2, r.center.y + sin(a) * r.height / 2) } }
+
+    @Test func shadingLeavesTheOutline() {
+        for size in [(60.0, 60.0), (120, 80), (200, 140), (60, 120)] {
+            for gap in [2.0, 5, 8] {
+                for passes in [6, 8, 12] {
+                    for angle in [0.0, 45, 90] {
+                        let r = Rect(x: 100, y: 100, width: size.0, height: size.1), inner = Rect(x: r.x + gap, y: r.y + gap, width: r.width - 2 * gap, height: r.height - 2 * gap)
+                        var g = SeededRandom(seed: UInt64(passes))
+                        // As it is drawn when filling in: it stays inside.
+                        let shade = ScribbleTests.scratch(inner, passes: passes, angle: angle * .pi / 180, &g).map { Point(min(max($0.x, inner.x), inner.maxX), min(max($0.y, inner.y), inner.maxY)) }
+                        for outline in [box(r), ring(r)] { #expect(Scribble.erased(by: shade, over: [.init(outline)]).isEmpty, "\(size) \(gap) \(passes) \(angle)") }
+                    }
+                }
+            }
+        }
+    }
+}

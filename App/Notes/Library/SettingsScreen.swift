@@ -11,8 +11,11 @@ import UniformTypeIdentifiers
         let ok = url.startAccessingSecurityScopedResource()
         defer { if ok { url.stopAccessingSecurityScopedResource() } }
         do {
+            // The folder with the backups itself, such as on a new iPad. Another one inside it would hide them.
+            let isRoot = url.lastPathComponent == "Notes Backup" || FileManager.default.fileExists(atPath: url.appendingPathComponent("snapshots").path)
             // Made only here. Later, if it is gone, that is a problem to report and not a new start.
-            try FileManager.default.createDirectory(at: url.appendingPathComponent("Notes Backup", isDirectory: true), withIntermediateDirectories: true)
+            if !isRoot { try FileManager.default.createDirectory(at: url.appendingPathComponent("Notes Backup", isDirectory: true), withIntermediateDirectories: true) }
+            UserDefaults.standard.set(isRoot, forKey: "backupIsRoot")
             UserDefaults.standard.set(try url.bookmarkData(), forKey: "backupBookmark")
             UserDefaults.standard.set(url.lastPathComponent, forKey: "backupName")
             name = url.lastPathComponent
@@ -30,7 +33,7 @@ import UniformTypeIdentifiers
             defer { url.stopAccessingSecurityScopedResource() }
             if old, let new = try? url.bookmarkData() { UserDefaults.standard.set(new, forKey: "backupBookmark") }
             problem = nil
-            await work(FolderDisk(root: url.appendingPathComponent("Notes Backup", isDirectory: true)))
+            await work(FolderDisk(root: UserDefaults.standard.bool(forKey: "backupIsRoot") ? url : url.appendingPathComponent("Notes Backup", isDirectory: true)))
         } catch { problem = "The backup folder cannot be reached. Choose it again." }
     }
 }
@@ -70,7 +73,7 @@ struct SettingsScreen: View {
                 } header: { Text("Backup") } footer: { Text("Backs up once a day when you open the app. Choose a folder that is not only on this iPad, such as iCloud Drive.") }
                 if !backups.isEmpty {
                     Section("Restore") {
-                        ForEach(backups.reversed().prefix(12), id: \.date) { b in
+                        ForEach(backups.reversed(), id: \.date) { b in
                             Button { restoring = b } label: { LabeledContent(b.date.formatted(date: .abbreviated, time: .shortened), value: "\(b.titles.count) documents") }
                         }
                     }

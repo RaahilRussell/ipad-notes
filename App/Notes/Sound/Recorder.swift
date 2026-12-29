@@ -22,6 +22,8 @@ import UIKit
     @ObservationIgnored private var run = 0
     @ObservationIgnored private var heard = Date()
     @ObservationIgnored private var wasInterrupted = false
+    /// A call is still going on, so the microphone is not asked for.
+    @ObservationIgnored private var isHeld = false
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     /// About 5 minutes. Then the bits are joined into one file, and the note's list gets one more line.
     @ObservationIgnored var bitsInPiece = 100
@@ -30,8 +32,8 @@ import UIKit
         self.source = source
         observe(AVAudioSession.interruptionNotification) { [weak self] n in
             let i = n.userInfo ?? [:], began = i[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue
-            let goesOn = AVAudioSession.InterruptionOptions(rawValue: i[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0).contains(.shouldResume)
-            Task { @MainActor in if began { self?.interrupted() } else if goesOn { self?.comeBack() } }
+            // Also if the system does not suggest it: a lecture goes on after a declined call.
+            Task { @MainActor in if began { self?.interrupted() } else { self?.comeBack() } }
         }
         observe(AVAudioSession.mediaServicesWereResetNotification) { [weak self] _ in Task { @MainActor in self?.startAgain() } }
     }
@@ -51,6 +53,7 @@ import UIKit
         // The note may have been closed during the question.
         guard let app, app.model.sessions[s.id] === s else { phase = .off; return }
         app.player.close()
+        app.ask.quiet()
         let numbers = s.recordings.compactMap { $0.name.hasPrefix("Recording ") ? Int($0.name.dropFirst(10)) : nil }
         let r = Recording(name: "Recording \((numbers.max() ?? 0) + 1)")
         do {
@@ -58,6 +61,7 @@ import UIKit
             w.told = { [weak self] t, bits in Task { @MainActor in self?.told(t, bits, r.id) } }
             w.failed = { [weak self] in Task { @MainActor in self?.couldNotSave(r.id) } }
             (writer, id, session, seconds, joined, run, wasInterrupted) = (w, r.id, s, 0, 0, 0, false)
+            isHeld = false
             source.changed = { [weak self] in Task { @MainActor in self?.startAgain() } }
             try listen()
         } catch {
@@ -140,9 +144,10 @@ import UIKit
         guard phase == .recording else { return }
         pause("Paused by a call or another app")
         wasInterrupted = true
+        isHeld = true
     }
     /// The interruption is over, or the person is back in the app.
-    func comeBack() { if wasInterrupted, isPaused { goOn() } }
+    func comeBack() { isHeld = false; if wasInterrupted, isPaused { goOn() } }
     /// Headphones came or went: the same recording goes on with the microphone there is now.
     func startAgain() {
         guard phase == .recording else { return }
@@ -151,8 +156,8 @@ import UIKit
     }
     private func couldNotSave(_ r: RecordingID) {
         guard r == id, phase == .recording else { return }
-        pause("Paused: it can't be saved")
-        app?.model.notice = "The recording is paused because it can't be saved. Your iPad may be full."
+        pause("Paused. It can't be saved")
+        app?.model.notice = "The recording is paused because it can't be saved. Your iPad may be full. Tap the microphone to go on."
     }
     /// The system does not always say that the microphone has stopped.
     private func watch() {
@@ -162,6 +167,7 @@ import UIKit
                 try? await Task.sleep(for: .seconds(2))
                 guard let self, !Task.isCancelled else { return }
                 if self.phase == .recording, Date().timeIntervalSince(self.heard) > 4 { self.startAgain() }
+                else if self.wasInterrupted, self.isPaused, !self.isHeld { self.goOn() }
             }
         }
     }

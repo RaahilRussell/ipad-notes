@@ -62,7 +62,7 @@ extension AppState {
         case .ready(let c), .older(let c):
             var d: PKDrawing?
             if let data = c.ink {
-                d = try? PKDrawing(data: data)
+                d = await Task.detached(priority: .userInitiated) { try? PKDrawing(data: data) }.value
                 if d == nil { return nil }
             }
             return PagePicture(page: c.page, drawing: d, pdf: pdfs.page(c.page.background, in: s), dark: c.page.isDark(app: dark), pictures: await pictures(of: c.page, in: s), degrees: tools.degrees, graphs: graphs(of: c.page, dark: dark))
@@ -85,26 +85,32 @@ extension AppState {
     /// Makes a PDF of some pages. Says so if any page could not be included.
     func makePDF(_ s: Session, pages: [PageID]) async -> URL? {
         canvas.finishEditing()
-        var list: [PagePicture] = []
+        var list: [PagePicture] = [], photos: [[FileID: URL]] = [], noPicture = 0
         for p in pages {
             guard var x = await picture(p, in: s) else { continue }
             if tools.answersInk, let d = x.drawing, let math {
                 let solved = x.page.solved(degrees: tools.degrees)
                 let typed = x.page.items.compactMap { i -> InkPage.Typed? in if case .math(let m) = i { InkPage.Typed(frame: Rect(ItemDrawing.frame(i, solved[i.id])), source: m.source) } else { nil } }
                 // Only answers are shared. Dots are for the person writing.
-                x.written = (try? await math.lines(p, d, typed: typed, degrees: tools.degrees).lines.filter { !$0.text.isEmpty && $0.presented(on: p, mode: tools.inkAnswerMode).suggestion == nil }) ?? []
+                x.written = (try? await math.lines(p, d, typed: typed, degrees: tools.degrees, size: x.page.size.cg).lines.filter { !$0.text.isEmpty && $0.presented(on: p, mode: tools.inkAnswerMode).suggestion == nil }) ?? []
             }
+            // A long note has more photos than fit in memory, so each is read again when its page is drawn.
+            var urls: [FileID: URL] = [:]
+            for case .image(let i) in x.page.items {
+                if x.pictures[i.file] == nil { noPicture += 1 } else if let f = s.editor.files.first(where: { $0.id == i.file }) { urls[i.file] = place.root.appendingPathComponent(s.store.filePath(f)) }
+            }
+            x.pictures = [:]
+            photos.append(urls)
             list.append(x)
         }
         let missing = pages.count - list.count
         let noPDF = list.filter { $0.page.background != nil && $0.pdf == nil }.count
         if noPDF > 0 { model.notice = "The PDF behind \(noPDF) page\(noPDF == 1 ? "" : "s") could not be read, so only your writing is in this file." }
-        let noPicture = list.reduce(0) { n, x in n + x.page.items.filter { if case .image(let p) = $0 { x.pictures[p.file] == nil } else { false } }.count }
         if noPicture > 0 { model.notice = "\(noPicture) picture\(noPicture == 1 ? "" : "s") could not be read and \(noPicture == 1 ? "is" : "are") not in this file." }
         if missing > 0 { model.notice = "\(missing) page\(missing == 1 ? "" : "s") could not be read and \(missing == 1 ? "is" : "are") not in this PDF." }
         guard !list.isEmpty else { return nil }
         let name = s.editor.title.components(separatedBy: CharacterSet(charactersIn: "/\\:?%*|\"<>")).joined(separator: " ").shortened(to: 200)
-        let all = list
+        let all = list, files = photos
         return await Task.detached { () -> URL? in
             let k = PDFTrail.unit, trail = PDFTrail(all), began = Date()
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -117,6 +123,8 @@ extension AppState {
                             c.beginPage(withBounds: CGRect(x: 0, y: 0, width: x.page.size.width * k, height: x.page.size.height * k), pageInfo: [:])
                             trail.mark(n, c)
                             c.cgContext.scaleBy(x: k, y: k)
+                            var x = x
+                            x.pictures = files[n].compactMapValues { PictureFile.small($0, longest: 2400) }
                             x.draw(in: c.cgContext)
                             // Reading takes about a second a page, and nobody should have to wait long to share.
                             if let d = x.drawing, Date().timeIntervalSince(began) < 20 { HandwritingReader.write(d, size: x.page.size.cg, in: c.cgContext) }

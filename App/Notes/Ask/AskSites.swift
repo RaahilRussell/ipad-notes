@@ -70,7 +70,7 @@ final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private weak var app: AppState?
     private let site: AskSite, web: WKWebView
     /// A window that the website opened, such as for signing in with Apple.
-    private var popup: UIView?
+    private var popup: UIView?, popupWeb: WKWebView?
     /// The app's own corner of the page, which the website cannot see.
     private let world = WKContentWorld.world(name: "Notes")
     /// Which sending is going on. A stop or a newer one ends an older one, wherever it is.
@@ -91,7 +91,9 @@ final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate
     required init?(coder: NSCoder) { nil }
     override func loadView() {
         view = UIView()
-        view.backgroundColor = .systemBackground
+        view.backgroundColor = Theme.panelUI
+        web.isOpaque = false
+        web.backgroundColor = .clear
         fill(view, with: web)
     }
     override func viewWillAppear(_ animated: Bool) {
@@ -101,12 +103,18 @@ final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate
     /// Closed, it neither listens nor plays.
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        web.setMicrophoneCaptureState(.none)
-        web.setCameraCaptureState(.none)
-        web.pauseAllMediaPlayback()
+        quiet()
+    }
+    func quiet() {
+        for w in [web, popupWeb].compactMap({ $0 }) {
+            w.setMicrophoneCaptureState(.none)
+            w.setCameraCaptureState(.none)
+            w.pauseAllMediaPlayback()
+        }
     }
     func reload() {
         hasDied = false
+        app?.ask.load = .loading
         // A sign-in page that leads nowhere has no way back of its own.
         if popup != nil { closePopup() }
         if isOurs(web.url?.host()) { web.reload() } else { web.load(URLRequest(url: site.address)) }
@@ -154,7 +162,8 @@ final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate
     const tidy = s => s.replace(/\s+/g, ' ').trim();
     const inside = () => { const b = box(); return b ? tidy(b.value ?? b.innerText ?? '') : ''; };
     const pictures = () => form()?.querySelectorAll('img, [style*="background-image"]').length ?? 0;
-    const removers = () => form()?.querySelectorAll('button[aria-label*="Remove" i]').length ?? 0;
+    // Not the ones that turn off a way of answering, such as "Study, click to remove".
+    const removers = () => [...(form()?.querySelectorAll('button[aria-label*="Remove" i]') ?? [])].filter(b => !/, click to remove$/i.test(b.getAttribute('aria-label'))).length;
     const left = () => form()?.querySelectorAll('img[src^="blob:"], img[src*="/backend-api/"], img[src*="oaiusercontent"]').length ?? 0;      // in any language
     const said = tidy(words);
 
@@ -209,20 +218,30 @@ final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     private static let near = ["chatgpt.com", "openai.com", "oaistatic.com", "oaiusercontent.com", "apple.com", "icloud.com", "google.com", "microsoftonline.com", "live.com", "microsoft.com"]
     private func isNear(_ u: URL?) -> Bool { u?.host().map { h in Self.near.contains { h == $0 || h.hasSuffix("." + $0) } } ?? true }
+    /// Only signing in opens a window of its own here. Anything else would lie over the chat.
+    private static let signIn = ["chatgpt.com", "auth.openai.com", "auth0.openai.com", "accounts.google.com", "appleid.apple.com", "login.microsoftonline.com", "login.live.com"]
+    private func isSignIn(_ u: URL?) -> Bool { u?.host().map { h in Self.signIn.contains { h == $0 || h.hasSuffix("." + $0) } } ?? true }
     /// Links in an answer open in Safari, after a question. This is not a browser.
     func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         let u = a.request.url
-        if a.targetFrame?.isMainFrame != false, a.navigationType == .linkActivated, !isNear(u), let u, PDFLinks.mayOpen(u) {
+        if a.targetFrame?.isMainFrame != false, a.navigationType == .linkActivated, !(w === web ? isSignIn(u) : isNear(u)), let u, PDFLinks.mayOpen(u) {
             app?.askedLink = u
             return decisionHandler(.cancel)
         }
         if a.targetFrame?.isMainFrame == true, u?.host() == "accounts.google.com" { app?.tell("Google may not allow signing in here. Use email or Apple instead") }
         decisionHandler(.allow)
     }
+    func webView(_ w: WKWebView, didCommit n: WKNavigation!) { if w === web { app?.ask.load = .shown } }
+    func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) {
+        let e = e as NSError
+        // Not when another page took its place, or a file was refused.
+        guard w === web, e.code != NSURLErrorCancelled, e.domain != "WebKitErrorDomain", app?.ask.load != .shown || web.url == nil else { return }
+        app?.ask.load = .failed
+    }
     func webViewWebContentProcessDidTerminate(_ w: WKWebView) { if w !== web { closePopup() } else if w.window != nil { reload() } else { hasDied = true } }
     func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         let u = a.request.url
-        guard isNear(u) || u?.scheme == "about" else {
+        guard isSignIn(u) || u?.scheme == "about" else {
             if let u, PDFLinks.mayOpen(u) { app?.askedLink = u }
             return nil
         }
@@ -230,14 +249,15 @@ final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let p = WKWebView(frame: .zero, configuration: c), box = UIView(), bar = UIButton(type: .system, primaryAction: UIAction(title: "Close") { [weak self] _ in self?.closePopup() })
         p.navigationDelegate = self
         p.uiDelegate = self
-        box.backgroundColor = .systemBackground
+        box.backgroundColor = Theme.panelUI
+        bar.tintColor = Theme.accentUI
         fill(view, with: box)
         for v in [bar, p] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; box.addSubview(v) }
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo: box.topAnchor), bar.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -12), bar.heightAnchor.constraint(equalToConstant: 44),
             p.topAnchor.constraint(equalTo: bar.bottomAnchor), p.leadingAnchor.constraint(equalTo: box.leadingAnchor), p.trailingAnchor.constraint(equalTo: box.trailingAnchor), p.bottomAnchor.constraint(equalTo: box.bottomAnchor),
         ])
-        popup = box
+        (popup, popupWeb) = (box, p)
         return p
     }
     func webView(_ w: WKWebView, requestMediaCapturePermissionFor o: WKSecurityOrigin, initiatedByFrame f: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
@@ -246,5 +266,5 @@ final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate
         decisionHandler(isBusy ? .deny : .prompt)
     }
     func webViewDidClose(_ w: WKWebView) { if w !== web { closePopup() } }
-    private func closePopup() { popup?.removeFromSuperview(); popup = nil }
+    private func closePopup() { popup?.removeFromSuperview(); (popup, popupWeb) = (nil, nil) }
 }

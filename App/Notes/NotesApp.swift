@@ -32,6 +32,9 @@ final class AppState {
     private(set) var pictures: PictureStore
     private(set) var thumbnails = Thumbnails()
     @ObservationIgnored private(set) lazy var folderPDFs = FolderPDFs(self)
+    /// Where the person was in the library, for coming back from a note.
+    var shelf = Shelf.all
+    var showsShelves = true
     let backup = BackupFolder()
     let canvas = CanvasLink()
     let finder = Finder()
@@ -208,6 +211,7 @@ final class AppState {
     func quickNote(in folder: FolderID?) async {
         let name = "Note " + Date().formatted(.dateTime.month(.abbreviated).day())
         // A new note is ready for the pen, whatever was used last.
+        isReading = false
         tools.pick(.writing)
         await model.create(title: name, folder: folder, quick: true)
     }
@@ -357,7 +361,7 @@ struct RootView: View {
             } else if app.model.isReady {
                 LibraryScreen()
             } else if app.model.notice != nil {
-                Button("Try Again") { app.model.notice = nil; Task { await app.start() } }.buttonStyle(.borderedProminent).frame(maxHeight: .infinity)
+                Button("Try Again") { app.model.notice = nil; Task { await app.start() } }.mainButton().frame(maxHeight: .infinity)
             } else {
                 ProgressView().frame(maxHeight: .infinity)
             }
@@ -367,13 +371,15 @@ struct RootView: View {
                 if let n = app.model.notice {
                     HStack(spacing: 12) {
                         Text(n).font(.callout).foregroundStyle(Theme.text)
-                        Button("OK") { app.model.notice = nil }.bold().frame(minWidth: 44, minHeight: 44)
+                        // Until the notes are there, Try Again is the way on.
+                        if app.model.isReady || app.place.problem != nil { Button("OK") { app.model.notice = nil }.bold().frame(minWidth: 44, minHeight: 44) }
                     }
                     .padding(.horizontal, 16).padding(.vertical, 4).card().frame(maxWidth: 640)
                     .transition(.opacity)
                 }
             }
-            .padding(20)
+            // Not over the strip for sound.
+            .padding([.horizontal, .top], 20).padding(.bottom, app.model.session.map { app.recorder.isOn(in: $0) || app.player.isOpen(in: $0) } == true ? 130 : 20)
         }
         .animation(.easeOut(duration: 0.2), value: app.model.notice)
         .animation(.easeOut(duration: 0.2), value: app.hint)

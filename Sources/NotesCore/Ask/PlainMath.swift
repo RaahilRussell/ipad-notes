@@ -17,9 +17,16 @@ public enum PlainMath {
             depth += 1
             defer { depth -= 1 }
             guard depth < 40 else { return nil }
-            var out = ""
+            // `out` is what comes after the last fraction, which waits in `bar` until it is known if it needs brackets.
+            var front = "", bar: String?, out = ""
+            func whole(_ next: Character?) -> String { front + (bar.map { beside($0, front.last { $0 != " " }, next) } ?? "") + out }
             while let c = rest.first {
-                if c == end { rest.removeFirst(); return out }
+                if c == end { rest.removeFirst(); return whole(out.first { $0 != " " }) }
+                if c == "\\", ["\\frac", "\\dfrac", "\\tfrac"].contains(where: rest.hasPrefix) {
+                    guard let g = command() else { return nil }
+                    (front, bar, out) = (whole(out.first { $0 != " " } ?? "("), g, "")
+                    continue
+                }
                 switch c {
                 case "}", "&": return nil
                 case "{": rest.removeFirst(); guard let g = row(until: "}") else { return nil }; out += g
@@ -30,12 +37,18 @@ public enum PlainMath {
                 case "~": rest.removeFirst(); out += " "
                 case "\\": guard let g = command() else { return nil }; out += g
                 case "=", "+", "<", ">": rest.removeFirst(); out += " \(c) "
-                case "-": rest.removeFirst(); out += isAfterValue(out) ? " − " : "−"
+                case "-": rest.removeFirst(); out += isAfterValue(out.allSatisfy { $0 == " " } ? bar ?? front : out) ? " − " : "−"
                 case "'": rest.removeFirst(); out += "′"
                 default: out.append(rest.removeFirst())
                 }
             }
-            return end == nil ? out : nil
+            return end == nil ? whole(out.first { $0 != " " }) : nil
+        }
+        /// ½x is (1/2)x, because 1/2x looks like 1/(2x). 2½ is 2 1/2.
+        private func beside(_ f: String, _ l: Character?, _ n: Character?) -> String {
+            let after = n.map { $0.isLetter || $0.isNumber || "([{√∛∜∫∞^".contains($0) } ?? false
+            if let l, l.isASCII, l.isNumber, !after, f.allSatisfy({ $0.isNumber || $0 == "/" }) { return " " + f }
+            return after || l.map { $0.isLetter || $0.isNumber || ")]}!′∞".contains($0) } ?? false ? "(\(f))" : f
         }
         /// A minus between two values has room around it, and one in front of a number does not.
         private func isAfterValue(_ s: String) -> Bool {

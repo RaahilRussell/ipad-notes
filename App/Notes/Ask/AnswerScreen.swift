@@ -48,7 +48,7 @@ struct AnswerScreen: View {
     private func make(_ place: Place) async -> Plan {
         let p = on ?? session.current
         on = p
-        guard let now = session.editor.page(p), session.states[p]?.canEdit == true else { return Plan() }
+        guard let now = session.editor.page(p), place == .page || session.states[p]?.canEdit == true else { return Plan() }
         let answer = answer, label = label
         if place == .page {
             // Without lines, because typed words do not sit on them.
@@ -65,11 +65,14 @@ struct AnswerScreen: View {
         let sums = app.canvas.canvas?.math.lines.map { CGRect(x: $0.frame.minX, y: $0.frame.minY, width: $0.frame.width + 140, height: $0.frame.height) } ?? []
         let picture = x
         let box = await Task.detached(priority: .userInitiated) { () -> TextBox? in
+            // A little room to what is there already.
             guard let free = picture.freeSpace(besides: sums) else { return nil }
+            let gap = 12.0
             let text = answer.text(label: label)
             for w in [360.0, 300, 240, 190] {
                 let h = Self.high(text, 15, false, w)
-                guard let f = free.place(width: w, height: h, near: near ?? Point(middle)) else { continue }
+                guard var f = free.place(width: w + 2 * gap, height: h + 2 * gap, near: near ?? Point(middle)) else { continue }
+                (f.x, f.y, f.width, f.height) = (f.x + gap, f.y + gap, w, h)
                 var t = TextBox(frame: f, text: text)
                 t.size = 15
                 return t
@@ -90,7 +93,7 @@ struct AnswerScreen: View {
     /// One undo step. The page may have changed while the preview was open, so it is looked at again.
     private func add() {
         guard !isAdding, let plan = plans[place], let p = on else { return }
-        guard app.model.session === session, !session.isReadOnly, !app.isReading, let i = session.editor.order.firstIndex(of: p), session.states[p]?.canEdit == true else { app.tell("This page can't be changed now. Nothing was added"); return dismiss() }
+        guard app.model.session === session, !session.isReadOnly, !app.isReading, let i = session.editor.order.firstIndex(of: p), place == .page || session.states[p]?.canEdit == true else { app.tell("This page can't be changed now. Nothing was added"); return dismiss() }
         isAdding = true
         app.canvas.finishEditing()
         if let b = plan.box, place == .beside {

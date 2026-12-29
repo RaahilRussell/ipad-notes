@@ -14,7 +14,9 @@ struct Carried<T>: @unchecked Sendable { let value: T }
 public struct InkCodec<Drawing> {
     public var decode: (Data) -> Drawing?
     public var encode: (Drawing) -> Data
-    public init(decode: @escaping (Data) -> Drawing?, encode: @escaping (Drawing) -> Data) { self.decode = decode; self.encode = encode }
+    /// Whether the first has everything that is in the second. Without it, only the sizes are compared.
+    public var holds: ((Drawing, Drawing) -> Bool)?
+    public init(decode: @escaping (Data) -> Drawing?, encode: @escaping (Drawing) -> Data, holds: ((Drawing, Drawing) -> Bool)? = nil) { self.decode = decode; self.encode = encode; self.holds = holds }
 }
 
 public enum PageState: Hashable, Sendable {
@@ -66,6 +68,8 @@ public final class DocumentSession<Drawing> {
     @ObservationIgnored private var saving: Task<Bool, Never>?
     /// A PDF being added. Closing waits for it.
     private var adding: Task<PageID?, Never>?
+    @ObservationIgnored private var addingFiles = 0
+    var isAddingFile: Bool { addingFiles > 0 || adding != nil }
     /// The PDF page behind each page, once known. It never changes.
     private var backgrounds: [PageID: PDFBackground?] = [:]
 
@@ -242,6 +246,8 @@ public final class DocumentSession<Drawing> {
     public func addFile(_ data: Data, type: String, name: String) async -> FileRef? {
         guard !isReadOnly else { return nil }
         let store = store
+        addingFiles += 1
+        defer { addingFiles -= 1 }
         guard let f = try? await worker.run({ try store.addFile(data, type: type, name: name) }) else { return nil }
         change { $0.addFile(f) }
         return f
@@ -409,7 +415,7 @@ public final class DocumentSession<Drawing> {
 
     /// Saves everything before closing. False means something is still unsaved: keep the document open.
     public func finish() async -> Bool {
-        while let adding { _ = await adding.value }
+        while isAddingFile { if let adding { _ = await adding.value } else { try? await Task.sleep(for: .milliseconds(10)) } }
         editor.endGroup()
         // More than once, because changes can arrive during a save. After a failure, the timer tries again.
         for _ in 0..<3 where editor.hasUnsaved || saving != nil {

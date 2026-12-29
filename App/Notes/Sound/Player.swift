@@ -175,7 +175,7 @@ struct SoundFile: Sendable { let url: URL?, seconds: Double, lead: Double }
         guard isOpen(in: s) else { return false }
         var best: (stroke: PKStroke, far: CGFloat)?
         for k in d.strokes where k.renderBounds.insetBy(dx: -reach, dy: -reach).contains(p) {
-            let far = k.points(every: 3).map { hypot(CGFloat($0.x) - p.x, CGFloat($0.y) - p.y) }.min() ?? .infinity
+            let far = k.visiblePoints(every: 3).map { hypot(CGFloat($0.x) - p.x, CGFloat($0.y) - p.y) }.min() ?? .infinity
             if far <= reach, far < best?.far ?? .infinity { best = (k, far) }
         }
         guard let date = best?.stroke.path.creationDate else { return false }

@@ -74,10 +74,14 @@ public struct InkPage: Sendable {
         }
         // x + y = may be written before x = 5 is, further down. A letter with one value on the page has that value.
         var setBelow: [String: [String]] = [:]
-        for l in out { if case .set(let n, _) = l.result.verdict, let s = l.result.source { setBelow[n, default: []].append(s) } }
+        // One that could not be read counts too, or an older value would be used in its place. So does a typed one, though it only speaks for what is under it.
+        for s in out.flatMap(\.result.below) + typed.map(\.source) {
+            if let i = s.firstIndex(of: "="), s.index(after: i) < s.endIndex { setBelow[s[..<i].filter { !$0.isWhitespace }, default: []].append(s) }
+        }
+        let isTyped = Set(typed.map(\.source))
         for i in out.indices {
             guard case .sum = out[i].line.kind, case .unsolved(.math(.unknownName)) = out[i].result.verdict, let before = starts[i] else { continue }
-            let known = InkJudge.names(before, degrees: degrees), more = setBelow.filter { $0.value.count == 1 && !known.contains($0.key) }.sorted { $0.key < $1.key }.flatMap(\.value)
+            let known = InkJudge.names(before, degrees: degrees), more = setBelow.filter { $0.value.count == 1 && !$0.value[0].hasSuffix("=?") && !isTyped.contains($0.value[0]) && !known.contains($0.key) }.sorted { $0.key < $1.key }.flatMap(\.value)
             guard !more.isEmpty else { continue }
             let line = out[i].line
             let new = judge.judge(line, try read(line.strokes, sign: line.sign), strokes: line.strokes.compactMap { byID[$0] }, above: before + more, degrees: degrees)

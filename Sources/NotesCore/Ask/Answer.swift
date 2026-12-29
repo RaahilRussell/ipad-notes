@@ -17,13 +17,23 @@ public struct Answer: Hashable, Sendable {
         var lines = copied.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\u{2028}", with: "\n").components(separatedBy: "\n")[...]
         // Ends that were looked for up to the last line and are not there, so that they are looked for only once.
         var missing: Set<String> = []
+        var isWrapped = false
         while let line = lines.popFirst() {
             let s = line.trimmingCharacters(in: .whitespaces)
             if s.isEmpty { continue }
             if s.hasPrefix("```") || s.hasPrefix("~~~"), case let name = s.drop(while: { $0 == "`" || $0 == "~" }), name.allSatisfy({ !$0.isWhitespace && $0 != "`" }) {
                 // Around the layout we asked for, the fence says nothing. Around a program, spaces and signs count.
-                let language = name.lowercased()
-                guard !["", "markdown", "md", "text", "txt", "plaintext", "latex", "tex", "plain"].contains(language) else { continue }
+                let language = name.lowercased(), mark = s.prefix(3)
+                // The end of one that was opened around the layout.
+                if language.isEmpty, isWrapped { isWrapped = false; continue }
+                if ["markdown", "md", "latex", "tex"].contains(language) { isWrapped = true; continue }
+                if ["", "text", "txt", "plaintext", "plain"].contains(language) {
+                    // Without a name it is the layout only if it has a title and a heading, a point or an equation. A program can start with a #, too.
+                    let end = lines.firstIndex { $0.trimmingCharacters(in: .whitespaces).hasPrefix(mark) }
+                    let inside = (end.map { lines[..<$0] } ?? []).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                    guard end != nil else { continue }
+                    if inside.first?.hasPrefix("# ") == true, inside.contains(where: { $0.hasPrefix("## ") || $0.hasPrefix("- ") || $0 == "$$" }) { isWrapped = true; continue }
+                }
                 var body: [String] = []
                 while let l = lines.popFirst() { if l.trimmingCharacters(in: .whitespaces).hasPrefix(s.prefix(3)) { break }; body.append(l) }
                 if !body.isEmpty { blocks.append(.code(body.joined(separator: "\n"))) }

@@ -45,7 +45,11 @@ extension DocumentStore {
         do { theirs = try open() } catch StoreError.notFound { return nil }
         guard theirs.source == .current else { return nil }
         guard !theirs.isReadOnly else { throw StoreError.readOnly }
-        return try copy(theirs.manifest, to: DocumentID(), title: theirs.manifest.title + " (changed outside)")
+        // Always the same name for the same contents, so that trying again does not make another.
+        let sums = files(of: theirs.manifest).filter { !$0.contains("/files/") }.map { (try? disk.read($0)).map(SHA256.text) ?? "-" }
+        let new = LibraryMerge.name(for: id, SHA256.text(data) + sums.joined())
+        if let there = try? DocumentStore(disk: disk, id: new).open() { return there.manifest }
+        return try copy(theirs.manifest, to: new, title: theirs.manifest.title + " (changed outside)")
     }
 
     /// Copies the note as it is now into a new one. Files that are gone or damaged are left out, as they are in the note itself.

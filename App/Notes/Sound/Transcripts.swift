@@ -17,6 +17,8 @@ import UIKit
     @ObservationIgnored private var queue: [(id: RecordingID, session: Session)] = []
     @ObservationIgnored private var running: Task<Void, Never>?
     @ObservationIgnored private var work: (id: RecordingID, task: Task<Transcript, Error>)?
+    /// Asked for although some of the sound is gone.
+    @ObservationIgnored private var partial: Set<RecordingID> = []
     /// How often the app was left. The system can stop the work then, and that is not a failure.
     @ObservationIgnored private var leaves = 0
     @ObservationIgnored private var isCutOff = false
@@ -38,7 +40,8 @@ import UIKit
     func tryAgain(_ r: Recording, in s: Session) {
         guard write != nil, !s.isReadOnly else { return }
         switch states[r.id] {
-        case nil, .failed: add(r.id, s)
+        case .failed: partial.insert(r.id); add(r.id, s)
+        case nil: add(r.id, s)
         default: break
         }
     }
@@ -73,6 +76,8 @@ import UIKit
         let before = leaves, sound = await Player.join(app.player.files(r, s))
         guard isOpen(id, s) else { return drop(id, s) }
         guard sound.missing < r.pieces.count else { states[id] = .failed("The sound could not be read."); return }
+        // It may only be on its way from iCloud. Kept now, the transcript would lack those minutes for good.
+        guard sound.missing == 0 || partial.contains(id) else { states[id] = .failed("Part of the sound can't be read now. Try Again writes down the rest."); return }
         states[id] = .working(0)
         let asset = sound.item.asset
         let t = Task { try await write(asset) { [weak self] now in Task { @MainActor in self?.told(now, id, s) } } }
@@ -137,7 +142,7 @@ struct TranscriptPanel: View {
                 if let transcript, !transcript.lines.isEmpty {
                     IconButton(name: "Copy Transcript", symbol: "doc.on.doc", tint: Theme.text) { AskAI.copyOut(transcript.text); app.tell("Transcript copied") }
                 }
-                IconButton(name: "Close Transcript", symbol: "xmark", tint: Theme.text) { app.transcripts.isShown = false }
+                IconButton(name: "Close Transcript", symbol: "xmark", tint: Theme.text) { withAnimation(.easeOut(duration: 0.2)) { app.transcripts.isShown = false } }
             }
             if let r { content(r) }
         }
@@ -171,7 +176,7 @@ struct TranscriptPanel: View {
             }
         }
     }
-    private func again(_ r: Recording) -> some View { Button("Try Again") { app.transcripts.tryAgain(r, in: session) }.buttonStyle(.borderedProminent) }
+    private func again(_ r: Recording) -> some View { Button("Try Again") { app.transcripts.tryAgain(r, in: session) }.mainButton() }
     private func message(_ s: String) -> some View { Text(s).font(.callout).foregroundStyle(Theme.small).multilineTextAlignment(.center).padding(.top, 40).padding(.horizontal, 8) }
     private func working(_ s: String, _ d: Double?) -> some View {
         VStack(spacing: 12) {
@@ -186,7 +191,7 @@ private struct TranscriptLines: View {
     let transcript: Transcript, shown: [Int], isSearching: Bool
     var body: some View {
         let now = app.player.hasBegun ? transcript.line(at: app.player.time) : nil
-        if shown.isEmpty { Text("Not found").font(.callout).foregroundStyle(Theme.small).padding(.top, 40) }
+        if shown.isEmpty { Text("Nothing found").font(.callout).foregroundStyle(Theme.small).padding(.top, 40) }
         ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
@@ -198,7 +203,7 @@ private struct TranscriptLines: View {
                                 Text(l.text).font(.callout).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                             }
                             .padding(.vertical, 8).padding(.horizontal, 6).frame(minHeight: 44)
-                            .background(i == now ? Theme.tile.opacity(0.6) : .clear, in: RoundedRectangle(cornerRadius: 8)).contentShape(Rectangle())
+                            .background(i == now ? Theme.accent.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: Theme.corner)).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain).accessibilityHint("Plays from here").accessibilityAddTraits(i == now ? .isSelected : [])
                         .contextMenu { Button("Copy", systemImage: "doc.on.doc") { AskAI.copyOut(l.text) } }

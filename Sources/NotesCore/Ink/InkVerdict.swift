@@ -60,6 +60,8 @@ public struct InkJudge: Sendable {
         let places = SymbolOrder.match(tokens, to: marks, size: line.size)
         var doubts = doubts(readings, translate)
         doubts.formUnion(misplaced(tokens, places))
+        // 5s with a value for S: seconds, or five times S?
+        for (i, t) in best.tokens.map(\.latex).enumerated() where i > 0 && t != tokens[i] && UnitName(rawValue: t) != nil && LatexSource.isDigit(tokens[i - 1]) { doubts.insert(i) }
         var unsure = strokesOf(doubts, tokens.count, places, all: line.strokes)
         if !line.maybeLabel.isEmpty { unsure = doubts.isEmpty ? line.maybeLabel : unsure }
         unsure += line.loose

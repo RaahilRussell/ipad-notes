@@ -321,7 +321,12 @@ public final class NotesModel<Drawing> {
     private func keepVersions(_ list: [Session]) async {
         let stores = list.filter { !$0.isReadOnly && $0.saveState == .saved && !($0.isQuickNote && $0.editor.isUntouched) }.map(\.store)
         guard !stores.isEmpty else { return }
-        try? await worker.run { for s in stores { try? s.keepVersion(apart: 3600) } }
+        let c = Carried(value: codec)
+        try? await worker.run { for s in stores { try? s.keepVersion(apart: 3600) { a, b in
+            guard let holds = c.value.holds else { return a.count >= b.count }
+            guard let x = c.value.decode(a), let y = c.value.decode(b) else { return false }
+            return holds(x, y)
+        } } }
     }
     /// Keeps the tab if its changes cannot be saved.
     @discardableResult public func close(_ id: DocumentID) async -> Bool {
@@ -338,14 +343,14 @@ public final class NotesModel<Drawing> {
             return true
         }
         if !s.isReadOnly {
-            let store = s.store, mayClean = backupState != .running
+            let store = s.store, mayClean = backupState != .running && !s.isAddingFile
             try? await worker.run {
                 try store.keepVersion()
                 if mayClean { try store.cleanUp() }
             }
         }
         // Something may have been written while the version was kept.
-        if s.editor.hasUnsaved || s.saveState != .saved || s.isAddingPDF { return await close(id) }
+        if s.editor.hasUnsaved || s.saveState != .saved || s.isAddingFile { return await close(id) }
         remove(tab: id)
         return true
     }
@@ -474,6 +479,8 @@ public final class NotesModel<Drawing> {
     private func delete(_ id: DocumentID) async {
         guard backupState != .running else { notice = "Wait for the backup to finish, then try again."; return }
         let store = libraryStore
+        // Said first and done second. Cut off in between, the list must not name a note that is gone.
+        if library.entries[id]?.trashed == nil { changeLibrary { $0.trash(id, date: Date()) }; await writeLibrary() }
         do {
             try await worker.run { try store.delete(id) }
             changeLibrary { $0.forget(id) }
@@ -594,20 +601,25 @@ public final class NotesModel<Drawing> {
                 return try engine.run(now: now, full: week != Int(now.timeIntervalSince1970) / 604_800)
             }.value
             lastBackup = s.date
-            backupState = s.problems.isEmpty ? .idle : .failed("\(s.problems.count) damaged or missing file\(s.problems.count == 1 ? "" : "s") could not be copied. Everything else was.")
+            backupState = s.problems.isEmpty ? .idle : .failed(Self.missing(s.problems.count))
         } catch { backupState = .failed("The backup stopped, and your older backups are untouched. \(error)") }
     }
+    private static func missing(_ n: Int) -> String { "\(n) damaged or missing file\(n == 1 ? "" : "s") could not be copied. Everything else was." }
     public func readBackups(in target: any Disk) async -> [Snapshot] {
         let engine = BackupEngine(library: disk, backup: target, writer: writer)
         let list = (try? await Task.detached { try engine.list() }.value) ?? []
-        lastBackup = list.last { $0.writer == writer }?.date ?? lastBackup
+        let own = list.last { $0.writer == writer }
+        lastBackup = own?.date ?? lastBackup
+        // A backup with something missing says so again after a new start.
+        if backupState == .idle, let p = own?.problems, !p.isEmpty { backupState = .failed(Self.missing(p.count)) }
         return list
     }
     /// Adds what is missing. Nothing already here is replaced.
     public func restore(_ s: Snapshot, from target: any Disk) async {
         guard isReady, backupState != .running else { return }
+        let was = backupState
         backupState = .running
-        defer { backupState = .idle }
+        defer { backupState = was }
         let engine = BackupEngine(library: disk, backup: target, writer: writer), store = libraryStore
         do {
             let r = try await worker.run { try engine.restore(s) }
@@ -615,10 +627,12 @@ public final class NotesModel<Drawing> {
             // Finds restored documents the old library did not list.
             let found = try await worker.run { try store.open().library }
             changeLibrary { $0.addMissing(from: found, documents: r.added) }
+            // One that was in the Trash when the backup was made is there again, which looks as if nothing came back.
+            let thrown = r.added.filter { library.entries[$0]?.trashed != nil }.count
             waiting.formUnion(r.added)
             startIndexing(after: 1)
-            let bad = r.damaged.isEmpty ? "" : " This backup has \(r.damaged.count) damaged file\(r.damaged.count == 1 ? "" : "s"), so some documents were left out. Try an earlier backup for those."
-            notice = r.added.isEmpty && bad.isEmpty ? "Every document in this backup is already here. None were changed, even if the backup has newer pages." : "Added \(r.added.count) document\(r.added.count == 1 ? "" : "s"). " + (r.alreadyHere.isEmpty ? "" : "\(r.alreadyHere.count) already here \(r.alreadyHere.count == 1 ? "was" : "were") not changed, even if the backup has newer pages.") + bad
+            let bad = r.damaged.isEmpty ? "" : " This backup has \(r.damaged.count) damaged file\(r.damaged.count == 1 ? "" : "s"), so some pages or documents are missing. Look in an earlier backup for those."
+            notice = r.added.isEmpty && bad.isEmpty ? "Every document in this backup is already here. None were changed, even if the backup has newer pages." : "Added \(r.added.count) document\(r.added.count == 1 ? "" : "s"). " + (thrown == 0 ? "" : "\(thrown) \(thrown == 1 ? "is" : "are") in the Trash, as in the backup. ") + (r.alreadyHere.isEmpty ? "" : "\(r.alreadyHere.count) already here \(r.alreadyHere.count == 1 ? "was" : "were") not changed, even if the backup has newer pages.") + bad
         } catch { notice = "The backup could not be restored. \(error)" }
     }
 }
