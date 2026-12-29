@@ -6,9 +6,11 @@ import XCTest
     let app = XCUIApplication()
 
     /// Starts the app with an empty library. `pencilOnly` is what a new owner gets: fingers do not draw.
-    init(_ mode: Mode = .finger) {
+    /// `library` keeps the same one between tests.
+    init(_ mode: Mode = .finger, library: String? = nil) {
         XCUIDevice.shared.orientation = Self.isWide ? .landscapeLeft : .portrait
-        app.launchEnvironment["NOTES_TEST_LIBRARY"] = UUID().uuidString
+        app.launchEnvironment["NOTES_TEST_LIBRARY"] = library ?? UUID().uuidString
+        if library != nil { app.launchEnvironment["NOTES_TEST_OFFER"] = "1" }
         app.launchEnvironment["NOTES_TEST_PENCIL"] = mode == .pencilOnly ? "1" : "0"
         app.launchArguments = ["-appearance", "1"]
         app.launch()
