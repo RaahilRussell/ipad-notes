@@ -47,17 +47,30 @@ struct AskSiteView: UIViewControllerRepresentable {
 @MainActor enum SafariSite {
     private final class Finish: NSObject, SFSafariViewControllerDelegate {
         let done: () -> Void
-        init(_ d: @escaping () -> Void) { done = d }
+        let play: (VideoLink) -> Void
+        init(play p: @escaping (VideoLink) -> Void, _ d: @escaping () -> Void) { play = p; done = d }
         func safariViewControllerDidFinish(_ c: SFSafariViewController) { done() }
+        /// In the Share menu, for a video that opened in here.
+        func safariViewController(_ c: SFSafariViewController, activityItemsFor u: URL, title: String?) -> [UIActivity] { VideoLink(u).map { [PlayWithNotes($0, play)] } ?? [] }
+    }
+    private final class PlayWithNotes: UIActivity {
+        let video: VideoLink, play: (VideoLink) -> Void
+        init(_ v: VideoLink, _ p: @escaping (VideoLink) -> Void) { video = v; play = p; super.init() }
+        override class var activityCategory: UIActivity.Category { .action }
+        override var activityType: UIActivity.ActivityType? { .init("private.notes.play") }
+        override var activityTitle: String? { "Play With My Notes" }
+        override var activityImage: UIImage? { UIImage(systemName: "play.rectangle") }
+        override func canPerform(withActivityItems items: [Any]) -> Bool { true }
+        override func perform() { activityDidFinish(true); play(video) }
     }
     private final class Controller: SFSafariViewController { var finish: Finish? }
-    static func make(_ s: AskSite, done: @escaping () -> Void) -> UIViewController {
+    static func make(_ s: AskSite, play: @escaping (VideoLink) -> Void, done: @escaping () -> Void) -> UIViewController {
         let c = SFSafariViewController.Configuration()
         c.barCollapsingEnabled = true
         let v = Controller(url: s.address, configuration: c)
         v.dismissButtonStyle = .close
         v.preferredControlTintColor = Theme.accentUI
-        v.finish = Finish(done)
+        v.finish = Finish(play: play, done)
         v.delegate = v.finish
         return v
     }
@@ -221,11 +234,11 @@ final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate
     /// Only signing in opens a window of its own here. Anything else would lie over the chat.
     private static let signIn = ["chatgpt.com", "auth.openai.com", "auth0.openai.com", "accounts.google.com", "appleid.apple.com", "login.microsoftonline.com", "login.live.com"]
     private func isSignIn(_ u: URL?) -> Bool { u?.host().map { h in Self.signIn.contains { h == $0 || h.hasSuffix("." + $0) } } ?? true }
-    /// Links in an answer open in Safari, after a question. This is not a browser.
+    /// A video opens with the notes. Other links in an answer open in Safari, after a question. This is not a browser.
     func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         let u = a.request.url
         if a.targetFrame?.isMainFrame != false, a.navigationType == .linkActivated, !(w === web ? isSignIn(u) : isNear(u)), let u, PDFLinks.mayOpen(u) {
-            app?.askedLink = u
+            app?.follow(u)
             return decisionHandler(.cancel)
         }
         if a.targetFrame?.isMainFrame == true, u?.host() == "accounts.google.com" { app?.tell("Google may not allow signing in here. Use email or Apple instead") }
@@ -242,7 +255,7 @@ final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate
     func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         let u = a.request.url
         guard isSignIn(u) || u?.scheme == "about" else {
-            if let u, PDFLinks.mayOpen(u) { app?.askedLink = u }
+            if let u, PDFLinks.mayOpen(u) { app?.follow(u) }
             return nil
         }
         closePopup()

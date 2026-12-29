@@ -60,7 +60,9 @@ final class AskAI {
     @ObservationIgnored private(set) var copiedFrom = AskSite.chatGPT
     var sheet: Sheet?
     /// Something was copied since the last question, so the strip offers to add it.
-    private(set) var hasCopy = false
+    private(set) var hasCopy = false { didSet { if hasCopy { copyIsLink = UIPasteboard.general.hasURLs } } }
+    /// It looks like a link, so it may be a video. What it is, is not looked at before Paste.
+    private(set) var copyIsLink = false
 
     @ObservationIgnored private var sites: [AskSite: UIViewController] = [:]
     /// Changes when a website must be made again.
@@ -93,7 +95,7 @@ final class AskAI {
     @ObservationIgnored private var resting: Task<Void, Never>?
     func pen(isDown: Bool) {
         resting?.cancel()
-        if isDown { if isOpen, !isWriting { isWriting = true } } else if isWriting {
+        if isDown { if isOpen || app?.video.isOpen == true, !isWriting { isWriting = true } } else if isWriting {
             resting = Task { try? await Task.sleep(for: .seconds(0.6)); if !Task.isCancelled { isWriting = false } }
         }
     }
@@ -104,19 +106,25 @@ final class AskAI {
         Task {
             await strokeEnds()
             guard !isOpen else { done?(); return }
-            seenCopy = UIPasteboard.general.changeCount
-            hasCopy = false
-            watchNetwork()
-            // Websites that do not show are let go when memory is short.
-            warning = warning ?? NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.letGo() }
-            }
-            withAnimation(.easeOut(duration: 0.2)) {
-                app?.transcripts.isShown = false      // one thing beside the page is enough
-                isOpen = true
-            }
+            withAnimation(.easeOut(duration: 0.2)) { show() }
             done?()
         }
+    }
+    private func show() {
+        seenCopy = UIPasteboard.general.changeCount
+        hasCopy = false
+        watchNetwork()
+        // Websites that do not show are let go when memory is short.
+        warning = warning ?? NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.letGo() }
+        }
+        app?.transcripts.isShown = false      // one thing beside the page is enough
+        isOpen = true
+    }
+    /// Out of the way of a video, and back after it. Unlike closing, this keeps a question that is on its way.
+    func tuck(_ away: Bool) {
+        guard isOpen == away else { return }
+        if away { isOpen = false; network?.cancel(); network = nil } else { show() }
     }
     func close() {
         if phase == .sending { stopSending(); app?.tell("Stopped sending") } else { clear() }
@@ -153,7 +161,7 @@ final class AskAI {
         let c: UIViewController
         if isTest { c = UIViewController() }      // tests never go online
         else if s.sendsByItself { c = ChatController(s, app: app) }
-        else { c = SafariSite.make(s) { [weak self] in self?.close() } }
+        else { c = SafariSite.make(s, play: { [weak self] in self?.app?.video.open($0) }) { [weak self] in self?.close() } }
         sites[s] = c
         return c
     }
@@ -169,8 +177,10 @@ final class AskAI {
         reloads += 1
     }
     private func letGo() {
-        if !isOpen { clear() }
-        for s in AskSite.allCases where !isOpen || s != site { sites[s] = nil; if s.sendsByItself { load = .loading } }
+        // A chat that made room for a video is still in use.
+        let isTucked = app?.video.isOpen == true
+        if !isOpen, !isTucked { clear() }
+        for s in AskSite.allCases where !(isOpen || isTucked) || s != site { sites[s] = nil; if s.sendsByItself { load = .loading } }
     }
     private func siteChanged() {
         if phase == .making { return }      // it stops when it is ready
@@ -376,6 +386,8 @@ final class AskAI {
     /// From the Paste button, so the system asks nothing.
     func pasted(_ s: String?) {
         guard let app, let session = app.model.session else { return }
+        // Claude and Gemini show in Safari's view, which does not tell what is tapped there. A copied link is the way from them.
+        if let s, let v = VideoLink(text: s) { hasCopy = false; return app.video.open(v) }
         guard !session.isReadOnly, !app.isReading else { return app.tell("This note is Read Only") }
         guard let s, !s.isEmpty else { return app.tell("There are no words in what was copied") }
         guard s.count <= Answer.longest else { return app.tell("That is too long to add") }

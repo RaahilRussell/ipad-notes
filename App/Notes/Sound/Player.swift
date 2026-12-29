@@ -97,6 +97,7 @@ struct SoundFile: Sendable { let url: URL?, seconds: Double, lead: Double }
 
     func play() {
         guard recording != nil, app?.recorder.isOn != true else { return }
+        app?.video.quiet()
         if !isTest {
             try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
             try? AVAudioSession.sharedInstance().setActive(true)

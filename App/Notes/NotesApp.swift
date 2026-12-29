@@ -43,6 +43,7 @@ final class AppState {
     private(set) var player: Player
     let transcripts: Transcripts
     let ask: AskAI
+    let video: VideoWatch
     var tools: ToolState { didSet { if tools != oldValue { store(tools); canvas.toolChosen(tools) } } }
     /// Read Only. Whatever is being typed or drawn is finished first.
     var isReading = false { willSet { if newValue, !isReading { canvas.settle(); canvas.finishEditing() } } }
@@ -86,7 +87,8 @@ final class AppState {
         player = Player(root: place.root, isTest: test != nil)
         transcripts = Transcripts(isTest: test != nil)
         ask = AskAI(isTest: test != nil)
-        defer { recorder.app = self; player.app = self; transcripts.app = self; ask.app = self }
+        video = VideoWatch(isTest: test != nil)
+        defer { recorder.app = self; player.app = self; transcripts.app = self; ask.app = self; video.app = self }
         if test != nil {
             // The simulator has no Pencil. Tests start from the same settings every time and do not keep them.
             tools = ToolState()
@@ -330,9 +332,11 @@ final class AppState {
         canvas.finishEditing()
         Task { await s.show(b.page) }
     }
+    /// A video plays with the notes. Any other address asks first.
+    func follow(_ u: URL) { if model.session != nil, let v = VideoLink(u) { video.open(v) } else { askedLink = u } }
     func follow(_ l: PDFContents.Link, file: FileID, in s: Session) {
         switch l {
-        case .web(let u): askedLink = u
+        case .web(let u): follow(u)
         case .page(let n):
             let from = s.current
             Task {

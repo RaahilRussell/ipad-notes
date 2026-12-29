@@ -54,6 +54,7 @@ import UIKit
         guard let app, app.model.sessions[s.id] === s else { phase = .off; return }
         app.player.close()
         app.ask.quiet()
+        app.video.quiet()
         let numbers = s.recordings.compactMap { $0.name.hasPrefix("Recording ") ? Int($0.name.dropFirst(10)) : nil }
         let r = Recording(name: "Recording \((numbers.max() ?? 0) + 1)")
         do {

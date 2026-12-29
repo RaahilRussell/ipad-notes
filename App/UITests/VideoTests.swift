@@ -1,0 +1,87 @@
+import XCTest
+
+/// A video above the notes. Pictures go to /tmp/notes-pictures on the Mac.
+@MainActor final class VideoTests: XCTestCase {
+    private func picture(_ name: String) {
+        let folder = URL(fileURLWithPath: "/tmp/notes-pictures")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: folder.appendingPathComponent("video-" + name + ".png"))
+    }
+    /// The way from Claude and Gemini: copy the link there, then Paste.
+    private func openVideo(_ app: XCUIApplication, _ link: String) {
+        UIPasteboard.general.string = link
+        let paste = app.buttons["Paste"].firstMatch
+        XCTAssertTrue(paste.waitForExistence(timeout: 10), "What was copied is offered")
+        paste.tap()
+        XCTAssertTrue(app.buttons["Close Video"].firstMatch.waitForExistence(timeout: 6), "The video opened")
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.8))
+    }
+    private func start(_ p: Person) {
+        p.newNote()
+        p.draw(0.3, 0.3, 0.6, 0.32)
+        p.expect(strokes: 1)
+        p.tap("Ask AI"); p.wait(1)
+        openVideo(p.app, "https://www.youtube.com/watch?v=aircAruvnKk")
+    }
+
+    func testOpensAboveAndEverythingComesBack() {
+        let p = Person()
+        XCUIDevice.shared.orientation = .portrait
+        start(p)
+        picture("1-above")
+        XCTAssertFalse(p.button("Close Ask AI").exists, "The chat made room")
+        XCTAssertEqual(p.zoom, "100%")
+        // Writing, two fingers and pinching work below it.
+        p.draw(0.3, 0.75, 0.6, 0.78)
+        p.expect(strokes: 2, "Writing below the video.")
+        p.fingers(2)
+        p.expect(strokes: 1, "Two fingers undo below the video.")
+        p.pinch(1.6)
+        XCTAssertNotEqual(p.zoom, "100%", "Pinching zooms below the video")
+        p.expect(strokes: 1, "A pinch is not an undo.")
+        // The chat and back.
+        p.tap("Show ChatGPT"); p.wait(0.8); picture("2-chat")
+        XCTAssertTrue(p.button("Close Ask AI").exists)
+        p.tap("Back to Notes"); p.wait(0.6)
+        XCTAssertFalse(p.button("Close Ask AI").exists)
+        p.tap("Close Video"); p.wait(1); picture("3-closed")
+        XCTAssertFalse(p.button("Close Video").exists)
+        XCTAssertTrue(p.button("Close Ask AI").exists, "The chat came back")
+        p.expect(strokes: 1)
+    }
+    func testBesideOnItsSide() {
+        let p = Person()
+        p.rotate(landscape: true)
+        start(p)
+        picture("4-side-above")
+        p.tap("Video Beside Notes"); p.wait(0.8); picture("5-side-beside")
+        p.draw(0.65, 0.6, 0.85, 0.63)
+        p.expect(strokes: 2, "Writing beside the video.")
+        p.tap("Show ChatGPT"); p.wait(0.8); picture("6-side-beside-chat")
+        XCTAssertTrue(p.button("Lasso").isHittable, "The notes stay in sight beside the chat")
+        // Upright there is no room beside, so it goes above.
+        p.rotate(landscape: false); picture("7-turned")
+        XCTAssertTrue(p.button("Close Video").isHittable)
+        p.tap("Close Video"); p.wait(0.8)
+        p.expect(strokes: 2)
+    }
+    /// The real YouTube player. Needs the internet, and shows whether YouTube accepts the app (error 153 if not).
+    func testRealVideoPlays() {
+        let app = XCUIApplication()
+        XCUIDevice.shared.orientation = .portrait
+        app.launchArguments = ["-appearance", "1"]
+        app.launch()
+        let new = app.buttons["New"].firstMatch
+        _ = new.waitForExistence(timeout: 8); new.tap()
+        let ask = app.buttons["Ask AI"].firstMatch
+        XCTAssertTrue(ask.waitForExistence(timeout: 8)); ask.tap()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 2))
+        openVideo(app, "https://www.youtube.com/watch?v=aircAruvnKk&t=60s")
+        let size = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Video Size'")).firstMatch
+        var plays = false
+        for _ in 0..<20 where !plays { RunLoop.current.run(until: Date(timeIntervalSinceNow: 1)); plays = (size.value as? String)?.contains("playing") == true }
+        picture("8-real")
+        XCTAssertTrue(plays, "YouTube's player plays inside the app")
+        app.buttons["Close Video"].firstMatch.tap()
+    }
+}

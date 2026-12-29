@@ -2,6 +2,7 @@ import NotesCore
 import SwiftUI
 
 /// The page, with the sidebar beside it, or below it when the iPad is upright. Closed, only the page is there.
+/// A video goes above all of it, or beside it. Then the chat covers the page while it is wanted, because three things would be too small.
 struct AskBeside<Content: View>: View {
     @Environment(AppState.self) private var app
     let session: Session
@@ -12,39 +13,55 @@ struct AskBeside<Content: View>: View {
     @State private var window = CGSize.zero
     /// Goes away by itself if the system ends the drag.
     @GestureState private var pull: CGFloat?
+    @GestureState private var videoPull: CGFloat?
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
         @Bindable var ask = app.ask
         GeometryReader { g in
-            let all = window == .zero ? g.size : window, isSmall = all.width < 700, isBelow = all.height > all.width
+            let all = window == .zero ? g.size : window, hasVideo = app.video.isOpen, isSmall = all.width < 700 || hasVideo, isBelow = all.height > all.width
             let now = ask.isOpen && !isSmall ? size(g.size, all, isBelow) : 0
-            // One layout for both, so that the page is never made again.
-            let row = isBelow ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
-            row {
-                // The page changes size once. Only the sidebar slides.
-                content.accessibilityHidden(ask.isOpen && isSmall)
-                if now > 0 {
-                    let part = isBelow ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
-                    part {
-                        bar(isBelow, now, g.size, all)
-                        AskSidebar(session: session, isWide: isBelow).frame(width: isBelow ? nil : now, height: isBelow ? now : nil)
+            let place = hasVideo ? VideoLayout(room: (g.size.width, g.size.height - top), window: (all.width, all.height), wantsBeside: app.video.isBeside, isWide: app.video.isWide, hasChat: ask.isOpen, share: app.video.isBeside && VideoLayout.mayBeBeside(all.width, all.height) ? app.video.sideShare : app.video.share) : nil
+            let isCovered = ask.isOpen && isSmall && place?.isBeside != true
+            let outer = place?.isBeside == true ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            outer {
+                if let place {
+                    VideoPane(session: session, place: place, mayBeBeside: VideoLayout.mayBeBeside(all.width, all.height), window: all, pull: $videoPull)
+                        .frame(width: place.isBeside ? place.width + VideoLayout.strip : nil)
+                        .padding(.top, top)
+                        .zIndex(1)
+                        .transition(isCalm ? .opacity : .move(edge: place.isBeside ? .leading : .top).combined(with: .opacity))
+                }
+                // One layout for both, so that the page is never made again.
+                let row = isBelow ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+                row {
+                    // The page changes size once. Only the sidebar slides.
+                    content.accessibilityHidden(isCovered)
+                    if now > 0 {
+                        let part = isBelow ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+                        part {
+                            bar(isBelow, now, g.size, all)
+                            AskSidebar(session: session, isWide: isBelow).frame(width: isBelow ? nil : now, height: isBelow ? now : nil)
+                        }
+                        .padding(.top, isBelow ? 0 : top)
+                        .transition(isCalm ? .opacity : .move(edge: isBelow ? .bottom : .trailing))
                     }
-                    .padding(.top, isBelow ? 0 : top)
-                    .transition(isCalm ? .opacity : .move(edge: isBelow ? .bottom : .trailing))
+                }
+                .overlay { if isCovered { AskSidebar(session: session, isWide: hasVideo && all.width >= 700, isCover: true).padding(.top, hasVideo ? 0 : top).transition(isCalm ? .opacity : .move(edge: .trailing)) } }
+                .overlay(alignment: isBelow ? .bottom : .trailing) {
+                    // Only this line follows the finger. The page and the website change once, on letting go.
+                    if let pull { Rectangle().fill(Theme.accent).frame(width: isBelow ? nil : 3, height: isBelow ? 3 : nil).padding(isBelow ? .bottom : .trailing, pull).allowsHitTesting(false) }
                 }
             }
-            .overlay { if ask.isOpen, isSmall { AskSidebar(session: session, isWide: false, isCover: true).padding(.top, top).transition(isCalm ? .opacity : .move(edge: .trailing)) } }
-            .overlay(alignment: isBelow ? .bottom : .trailing) {
-                // Only this line follows the finger. The page and the website change once, on letting go.
-                if let pull { Rectangle().fill(Theme.accent).frame(width: isBelow ? nil : 3, height: isBelow ? 3 : nil).padding(isBelow ? .bottom : .trailing, pull).allowsHitTesting(false) }
+            .overlay(alignment: place?.isBeside == true ? .leading : .top) {
+                if let videoPull, let place { Rectangle().fill(Theme.accent).frame(width: place.isBeside ? 3 : nil, height: place.isBeside ? nil : 3).padding(place.isBeside ? .leading : .top, videoPull + (place.isBeside ? 0 : top)).allowsHitTesting(false) }
             }
         }
         .background { Color.clear.onGeometryChange(for: CGSize.self) { $0.size } action: { window = $0 }.ignoresSafeArea() }
         .sheet(item: $ask.sheet) { s in
             switch s {
             case .agree(let q): AskAgree(question: q)
-            case .answer(let a): AnswerScreen(session: session, answer: a) { if window.width < 700 { ask.close() } }
+            case .answer(let a): AnswerScreen(session: session, answer: a) { if window.width < 700 { ask.close() } else if app.video.isOpen { ask.tuck(true) } }
             case .preset(let p, let isNew): PresetScreen(preset: p, isNew: isNew)
             }
         }
@@ -79,7 +96,7 @@ struct AskBeside<Content: View>: View {
 }
 
 /// The hand rests here while the Pencil writes beside it. Its own small view, so that a stroke never draws the sidebar again.
-private struct NotWhileWriting: ViewModifier {
+struct NotWhileWriting: ViewModifier {
     @Environment(AppState.self) private var app
     func body(content: Content) -> some View { content.allowsHitTesting(!app.ask.isWriting) }
 }
@@ -185,7 +202,7 @@ private struct AskStrip: View {
         if ask.phase != .none || ask.hasCopy {
             HStack(spacing: 10) {
                 if ask.hasCopy, [.none, .sent].contains(ask.phase) {
-                    Text("Copied. Add it to your note?").frame(maxWidth: .infinity, alignment: .leading)
+                    Text(ask.copyIsLink ? "Copied a link. Paste a video to play it with your notes." : "Copied. Add it to your note?").frame(maxWidth: .infinity, alignment: .leading)
                     PasteButton(payloadType: String.self) { all in Task { @MainActor in ask.pasted(all.first) } }.buttonBorderShape(.capsule).tint(Theme.accent)
                     IconButton(name: "Dismiss", symbol: "xmark", tint: Theme.small) { ask.forgetCopy() }
                 } else {
