@@ -9,14 +9,17 @@ struct PagePicture: @unchecked Sendable {
     var page: Page, drawing: PKDrawing?, pdf: PDFPage?, dark = false
     var pictures: [FileID: UIImage] = [:]
 
-    func draw(in ctx: CGContext, inkScale: CGFloat) {
+    /// Without a scale, ink is drawn as shapes that stay sharp. That is for PDFs.
+    func draw(in ctx: CGContext, inkScale: CGFloat? = nil) {
         let area = CGRect(origin: .zero, size: page.size.cg)
         PaperDrawing.draw(page.paper, size: page.size, dark: dark, isPDF: page.background != nil, in: ctx)
         if let pdf { PDFRender.draw(pdf, in: area, ctx) }
         UIGraphicsPushContext(ctx)
         for case .image(let p) in page.items { pictures[p.file]?.draw(in: p.frame.cg) }
         UIGraphicsPopContext()
-        if let drawing {
+        if let drawing, inkScale == nil {
+            InkShapes.draw(drawing, in: area, dark: dark, ctx)
+        } else if let drawing, let inkScale {
             UITraitCollection(userInterfaceStyle: dark ? .dark : .light).performAsCurrent {
                 // The system cannot make a picture with a side over 8192 dots.
                 let image = drawing.image(from: area, scale: min(inkScale, 8000 / max(area.width, area.height)))
@@ -103,19 +106,23 @@ extension AppState {
         let name = s.editor.title.components(separatedBy: CharacterSet(charactersIn: "/\\:?%*|\"<>")).joined(separator: " ").shortened(to: 200)
         let all = list
         return await Task.detached { () -> URL? in
-            let k = 72.0 / 96
+            let k = PDFTrail.unit, trail = PDFTrail(all), began = Date()
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
             let url = folder.appendingPathComponent((name.isEmpty ? "Notes" : name) + ".pdf")
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).writePDF(to: url) { c in
-                    for x in all {
+                    for (n, x) in all.enumerated() {
                         autoreleasepool {
                             c.beginPage(withBounds: CGRect(x: 0, y: 0, width: x.page.size.width * k, height: x.page.size.height * k), pageInfo: [:])
+                            trail.mark(n, c)
                             c.cgContext.scaleBy(x: k, y: k)
-                            x.draw(in: c.cgContext, inkScale: 3)
+                            x.draw(in: c.cgContext)
+                            // Reading takes about a second a page, and nobody should have to wait long to share.
+                            if let d = x.drawing, Date().timeIntervalSince(began) < 20 { HandwritingReader.write(d, size: x.page.size.cg, in: c.cgContext) }
                         }
                     }
+                    trail.addContents(c.cgContext)
                 }
                 return url
             } catch { return nil }

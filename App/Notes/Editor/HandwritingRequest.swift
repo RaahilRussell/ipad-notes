@@ -22,6 +22,14 @@ extension HandwritingReader {
         }
         return all
     }
+    /// Each line of writing that was read well, and its place as parts of the picture, measured from its top left.
+    static func lines(_ image: CGImage) -> [(text: String, place: CGRect)] {
+        (request(image) ?? []).compactMap { o in
+            guard let c = o.topCandidates(1).first, c.confidence >= 0.4, c.string.contains(where: { $0.isLetter || $0.isNumber }) else { return nil }
+            let b = o.boundingBox
+            return (c.string, CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height))
+        }
+    }
     private static func request(_ image: CGImage) -> [VNRecognizedTextObservation]? {
         let r = VNRecognizeTextRequest()
         r.recognitionLevel = .accurate
