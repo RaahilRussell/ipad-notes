@@ -75,7 +75,6 @@ import XCTest
             let long = max(m.width, m.height), high = min(m.width, m.height)
             XCTAssertTrue(long > 40 && long < 140 && high > 10 && high < 45, "\(w): \(m)")
             XCTAssertEqual(m.width > m.height, n != 2, "\(w) lies along its line")
-            // Dark letters are inside the mark, and none just beside its line.
             let shot = x.image(width: x.page.size.width)
             let shown = UIGraphicsImageRenderer(size: shot.size).image { c in shot.draw(at: .zero); UIColor.systemYellow.withAlphaComponent(0.4).setFill(); c.cgContext.fill(m) }
             let a = XCTAttachment(image: shown); a.name = "found \(w)"; a.lifetime = .keepAlways; add(a)
