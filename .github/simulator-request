@@ -1,4 +1,9 @@
-pictures
+pictures screens
 pictures UITests/PictureTests/testProbe
 pictures UITests/PictureTests/testOnItsSide
 pictures UITests/PictureTests/testSoundAndSettings
+screens UITests/ChecklistTests/testTwoFingerTapUndoes
+screens UITests/WritingTests/testPinchAndTapsLeaveNoInk
+screens UITests/WritingTests/testOneUndoOrderForEverything
+screens UITests/WritingTests/testForceQuitAfterEraseAndUndo
+screens UITests/LibraryTests/testCase05and06_RemovingAFolderKeepsItsNotes

@@ -183,7 +183,7 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
     private var views: [ItemID: ItemView] = [:], graphs: [ItemID: GraphView] = [:], readings: [ItemID: GraphReading] = [:]
     var degrees = false
     let box = SelectionBox(), move = UIPanGestureRecognizer()
-    private var editor: TypingView?, editing: ItemID?
+    private var editor: UITextView?, editing: ItemID?
     /// A box just opened. It joins the page with its first letter, so an empty one leaves no trace.
     private var draft: Item?
     private var start: (item: Item, resizing: Bool)?
@@ -627,7 +627,7 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         editing = nil
         draft = nil
         selected = nil
-        if let v { Probe.close(v) }
+        if let v = v as? TypingView { Probe.close(v) }
         if let id { views[id]?.hidesSource = false; views[id]?.setNeedsDisplay() }
         placeBox()
     }

@@ -66,7 +66,7 @@ enum PDFRender {
     func page(_ b: PDFBackground?, in s: Session) -> PDFPage? {
         guard let b, let f = s.editor.files.first(where: { $0.id == b.file }) else { return nil }
         let path = s.store.filePath(f)
-        folder = s.store.folder
+        folder = path.split(separator: "/").prefix(2).joined(separator: "/")
         if open[path] == nil {
             if open.count > 3 { open.removeAll() }
             open[path] = PDFDocument(url: root.appendingPathComponent(path))
