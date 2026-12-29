@@ -632,7 +632,8 @@ public final class NotesModel<Drawing> {
             waiting.formUnion(r.added)
             startIndexing(after: 1)
             let bad = r.damaged.isEmpty ? "" : " This backup has \(r.damaged.count) damaged file\(r.damaged.count == 1 ? "" : "s"), so some pages or documents are missing. Look in an earlier backup for those."
-            notice = r.added.isEmpty && bad.isEmpty ? "Every document in this backup is already here. None were changed, even if the backup has newer pages." : "Added \(r.added.count) document\(r.added.count == 1 ? "" : "s"). " + (thrown == 0 ? "" : "\(thrown) \(thrown == 1 ? "is" : "are") in the Trash, as in the backup. ") + (r.alreadyHere.isEmpty ? "" : "\(r.alreadyHere.count) already here \(r.alreadyHere.count == 1 ? "was" : "were") not changed, even if the backup has newer pages.") + bad
+            let later = r.away.isEmpty ? "" : " \(r.away.count) document\(r.away.count == 1 ? " is" : "s are") not on this iPad yet. Open the backup folder in the Files app, wait for the download, then restore again."
+            notice = r.added.isEmpty && bad.isEmpty && later.isEmpty ? "Every document in this backup is already here. None were changed, even if the backup has newer pages." : "Added \(r.added.count) document\(r.added.count == 1 ? "" : "s"). " + (thrown == 0 ? "" : "\(thrown) \(thrown == 1 ? "is" : "are") in the Trash, as in the backup. ") + (r.alreadyHere.isEmpty ? "" : "\(r.alreadyHere.count) already here \(r.alreadyHere.count == 1 ? "was" : "were") not changed, even if the backup has newer pages.") + bad + later
         } catch { notice = "The backup could not be restored. \(error)" }
     }
 }

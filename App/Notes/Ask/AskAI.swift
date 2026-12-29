@@ -106,13 +106,15 @@ final class AskAI {
             guard !isOpen else { done?(); return }
             seenCopy = UIPasteboard.general.changeCount
             hasCopy = false
-            app?.transcripts.isShown = false      // one thing beside the page is enough
             watchNetwork()
             // Websites that do not show are let go when memory is short.
             warning = warning ?? NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.letGo() }
             }
-            withAnimation(.easeOut(duration: 0.2)) { isOpen = true }
+            withAnimation(.easeOut(duration: 0.2)) {
+                app?.transcripts.isShown = false      // one thing beside the page is enough
+                isOpen = true
+            }
             done?()
         }
     }

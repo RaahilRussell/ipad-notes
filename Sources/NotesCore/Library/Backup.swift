@@ -94,9 +94,11 @@ public struct BackupEngine: Sendable {
                         new.files[f] = k
                         continue
                     }
-                    guard let data else { new.problems.append(f); continue }
+                    // A backup that is not on this iPad now may have the good one. The next one must not take its place.
+                    if isBad, old.isAway { throw DiskError.unreadable("An earlier backup is not on this iPad now") }
                     // Damaged before any backup was made. Better than nothing, but say so.
                     if isBad { new.problems.append(f) }
+                    guard let data else { continue }
                     new.files[f] = try keep(data, &here, check: full)
                 }
             }
@@ -134,15 +136,16 @@ public struct BackupEngine: Sendable {
     }
 
     /// Finished backups, oldest first. `all` also counts any that cannot be understood.
-    func snapshots() throws -> (good: [Snapshot], all: [Int]) {
+    func snapshots() throws -> (good: [Snapshot], all: [Int], isAway: Bool) {
+        var isAway = false
         let all = try target.listIfPresent("snapshots").filter { $0.hasSuffix(".json") }.compactMap { Int($0.dropLast(5)) }.sorted()
         let good = try all.compactMap { n -> Snapshot? in
             // One that iCloud took off this iPad counts as one that cannot be understood, so nothing is removed.
             let data: Data
-            do { data = try target.read(path(n)) } catch DiskError.unreadable { return nil }
+            do { data = try target.read(path(n)) } catch DiskError.unreadable { isAway = true; return nil }
             return try? Coding.decode(Snapshot.self, data)
         }
-        return (good, all)
+        return (good, all, isAway)
     }
     public func list() throws -> [Snapshot] {
         do { return try snapshots().good } catch { throw BackupError.unreadable("\(error)") }
@@ -157,7 +160,7 @@ public struct BackupEngine: Sendable {
     }
 
     private func prune(deleted: Set<DocumentID>) throws {
-        let (good, all) = try snapshots()
+        let (good, all, _) = try snapshots()
         // If one cannot be understood, what it needs is unknown. Remove nothing.
         guard good.count == all.count else { return }
         var keep: Set<Int> = []
@@ -199,6 +202,8 @@ public struct BackupEngine: Sendable {
         public var added: Set<DocumentID> = [], alreadyHere: Set<DocumentID> = []
         /// Damaged files. Their documents were not added.
         public var damaged: [String] = []
+        /// Notes that wait, because part of them is not on this device now.
+        public var away: Set<DocumentID> = []
         /// Folders and stars, to add with `Library.addMissing`.
         public var library = Library()
     }
@@ -236,12 +241,13 @@ public struct BackupEngine: Sendable {
                     guard !bad.contains(folder + "manifest.json"), let m = try? part.open().manifest,
                           m.pages.contains(where: { if case .ready = part.load($0) { true } else { false } }) else { return false }
                     // An earlier backup that has the whole note is better, and a note that is here is never replaced.
-                    return try !snapshots().good.contains { o in try o != s && o.titles[id] != nil && o.files.allSatisfy {
+                    let all = try snapshots()
+                    return try !all.isAway && !all.good.contains { o in try o != s && o.titles[id] != nil && o.files.allSatisfy {
                         guard $0.key.hasPrefix(folder) else { return true }
                         do { return try contents($0.value) != nil } catch DiskError.unreadable { return true }
                     } }
                 }
-                if !bad.isEmpty { out.damaged += bad.sorted() }
+                if isAway { out.away.insert(id) } else { out.damaged += bad.sorted() }
                 guard try bad.isEmpty || !isAway && isUseful() else {
                     try source.remove(waiting)
                     continue

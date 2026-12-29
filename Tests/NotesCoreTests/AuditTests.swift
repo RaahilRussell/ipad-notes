@@ -177,7 +177,7 @@ private final class Trick: Disk, @unchecked Sendable {
         try takeOff(b, path)
         let out = MemoryDisk(), again = BackupEngine(library: out, backup: b), r = try again.restore(s)
         #expect(r.added == Set(ids).subtracting([away]))
-        #expect(r.library.folders.count == 1 && !r.damaged.isEmpty)
+        #expect(r.library.folders.count == 1 && r.away == [away] && r.damaged.isEmpty)
         // It comes in once it is there again.
         try b.write(bytes, to: path)
         #expect(try again.restore(s).added == [away])
@@ -193,5 +193,20 @@ private final class Trick: Disk, @unchecked Sendable {
         #expect(try e.check(s).isEmpty)
         #expect(try b.list("snapshots").count == 2)
         #expect(try e.list().count == 1)
+    }
+    /// The good copy may be in the backup that is away.
+    @Test func aDamagedPageIsNotBackedUpWhileABackupIsAway() throws {
+        let d = MemoryDisk(), b = try cloud(), p = Page()
+        defer { try? FileManager.default.removeItem(at: b.root) }
+        let m = try put(d, "good", fresh(p), p), e = BackupEngine(library: d, backup: b, writer: "a"), first = try e.run(now: t0)
+        let path = first.files.keys.first { $0.hasSuffix(".ink") }!, list = "snapshots/\(Int(t0.timeIntervalSince1970)).json", bytes = try b.read(list)
+        try d.write(Data("damaged".utf8), to: path)
+        try takeOff(b, list)
+        #expect(throws: BackupError.self) { try e.run(now: t0 + 86_400) }
+        try b.write(bytes, to: list)
+        for n in 1..<40 { _ = try e.run(now: t0 + Double(n) * 86_400) }
+        let out = MemoryDisk()
+        _ = try BackupEngine(library: out, backup: b).restore(try #require(try e.list().last))
+        #expect(try ink(out, m.id) == "good")
     }
 }
