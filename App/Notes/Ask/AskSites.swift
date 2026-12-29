@@ -10,7 +10,7 @@ struct AskSiteView: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> Host { Host() }
     func updateUIViewController(_ h: Host, context: Context) {
         // The hand rests on the sidebar while the Pencil writes beside it.
-        h.isWriting = { [weak session, weak link = ask.app?.canvas] in session?.isDrawing == true || CACurrentMediaTime() - (link?.penLifted ?? 0) < 0.6 }
+        h.isWriting = { [weak ask] in ask?.isWriting == true }
         h.show(ask.controller(for: site))
     }
     static func dismantleUIViewController(_ h: Host, coordinator: ()) { h.show(nil) }
@@ -65,7 +65,7 @@ struct AskSiteView: UIViewControllerRepresentable {
 
 /// ChatGPT's website. On a tap, it pastes one picture and one question and presses Send, once. It never reads a chat.
 final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate {
-    enum Result: String { case sent, hasWords, busy, signedOut, robot, notLoaded, inBox, noWords, late, unsure, failed, stopped }
+    enum Result: String { case sent, hasWords, joined, busy, signedOut, robot, notLoaded, inBox, noWords, late, unsure, failed, stopped }
 
     private weak var app: AppState?
     private let site: AskSite, web: WKWebView
@@ -98,9 +98,18 @@ final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate
         super.viewWillAppear(animated)
         if hasDied { reload() }
     }
+    /// Closed, it neither listens nor plays.
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        web.setMicrophoneCaptureState(.none)
+        web.setCameraCaptureState(.none)
+        web.pauseAllMediaPlayback()
+    }
     func reload() {
         hasDied = false
-        if web.url == nil { web.load(URLRequest(url: site.address)) } else { web.reload() }
+        // A sign-in page that leads nowhere has no way back of its own.
+        if popup != nil { closePopup() }
+        if isOurs(web.url?.host()) { web.reload() } else { web.load(URLRequest(url: site.address)) }
     }
     private func fill(_ v: UIView, with w: UIView) {
         w.frame = v.bounds
@@ -146,6 +155,7 @@ final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate
     const inside = () => { const b = box(); return b ? tidy(b.value ?? b.innerText ?? '') : ''; };
     const pictures = () => form()?.querySelectorAll('img, [style*="background-image"]').length ?? 0;
     const removers = () => form()?.querySelectorAll('button[aria-label*="Remove" i]').length ?? 0;
+    const left = () => form()?.querySelectorAll('img[src^="blob:"], img[src*="/backend-api/"], img[src*="oaiusercontent"]').length ?? 0;      // in any language
     const said = tidy(words);
 
     const fresh = document.readyState !== 'complete';
@@ -158,7 +168,7 @@ final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate
     if (off()) return 'stopped';
     if (!box()) return 'failed';
     if (seen(document.querySelector('[data-testid="stop-button"]'))) return 'busy';
-    if (inside() || removers()) return 'hasWords';
+    if (inside() || removers() || left()) return 'hasWords';
 
     const before = pictures();
     const attached = () => pictures() > before || removers() > 0;
@@ -175,7 +185,7 @@ final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
     if (!await until(attached, 12000)) return off() ? 'stopped' : 'late';
 
-    if (inside()) return 'hasWords';
+    if (inside()) return 'joined';
     box().focus();
     document.execCommand('insertText', false, words);
     await wait(300);
@@ -229,6 +239,11 @@ final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate
         ])
         popup = box
         return p
+    }
+    func webView(_ w: WKWebView, requestMediaCapturePermissionFor o: WKSecurityOrigin, initiatedByFrame f: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        let isBusy = app?.recorder.isOn == true
+        if isBusy { app?.tell("Stop recording first") }
+        decisionHandler(isBusy ? .deny : .prompt)
     }
     func webViewDidClose(_ w: WKWebView) { if w !== web { closePopup() } }
     private func closePopup() { popup?.removeFromSuperview(); popup = nil }

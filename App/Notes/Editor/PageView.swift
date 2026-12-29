@@ -225,6 +225,7 @@ struct PageView: UIViewRepresentable {
             canvas?.cancelStroke()
             penDown = false
             strokeTool = nil
+            view?.app.canvas.penLifted = CACurrentMediaTime()
             view?.session.isDrawing = false
         }
         /// With finger drawing on, the first finger of a pinch or a two-finger tap must not write.

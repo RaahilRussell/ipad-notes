@@ -18,7 +18,7 @@
 		</dict>
 	</array>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Notes records sound only while you use the record button. Recordings stay with your note.</string>
+	<string>Notes records sound only while you use the record button. Recordings stay with your note. The ChatGPT website can listen only if you start that there.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Only if you choose to take a photo for a chat in the Ask AI sidebar.</string>
 	<key>UIBackgroundModes</key>

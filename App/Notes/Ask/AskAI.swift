@@ -13,6 +13,7 @@ final class AskAI {
         let id = UUID(), document: DocumentID, page: PageID, circled: CGRect?
         /// As it was asked, and as it is sent.
         let asked: String, words: String
+        var key: String { "\(page) \(String(describing: circled)) \(asked)" }
         let source: PagePicture, picture: UIImage, base64: String
     }
     enum Phase: Equatable {
@@ -43,7 +44,16 @@ final class AskAI {
     /// Goes up with each question and each stop. Work for an older one ends without a word.
     @ObservationIgnored private var run = 0
     /// A question that may already be in ChatGPT's chat.
-    @ObservationIgnored private var maybeSent: UUID?
+    @ObservationIgnored private var maybeSent: String?
+    /// The one that was chosen at the tap. A question never goes by itself to another.
+    @ObservationIgnored private var asked = AskSite.chatGPT
+    /// A page with something missing that the person was told about.
+    @ObservationIgnored private(set) var toldGap: PageID?
+    /// ChatGPT sends at once. Off, it works like the others: copy, paste and send by hand.
+    var sendsAtOnce: Bool { didSet { keep(sendsAtOnce, "askSendsAtOnce") } }
+    var oneTap: Bool { site.sendsByItself && sendsAtOnce }
+    /// Where the answer was copied that can be added.
+    @ObservationIgnored private(set) var copiedFrom = AskSite.chatGPT
     var sheet: Sheet?
     /// Something was copied since the last question, so the strip offers to add it.
     private(set) var hasCopy = false
@@ -67,11 +77,14 @@ final class AskAI {
         width = d?.object(forKey: "askWidth") as? Double ?? Self.usualWidth
         share = d?.object(forKey: "askShare") as? Double ?? Self.usualShare
         hasAgreed = d?.bool(forKey: "askAgreed") ?? false
+        sendsAtOnce = d?.object(forKey: "askSendsAtOnce") as? Bool ?? true
     }
     private func keep(_ v: Any?, _ key: String) { if !isTest { UserDefaults.standard.set(v, forKey: key) } }
 
     // MARK: Opening
 
+    /// The hand rests beside the Pencil, also between two strokes. What it touches then was not meant.
+    var isWriting: Bool { app?.model.session?.isDrawing == true || CACurrentMediaTime() - (app?.canvas.penLifted ?? 0) < 0.6 }
     func toggle() { if isOpen { close() } else { open() } }
     /// The page changes size, so a stroke that is being drawn is finished first.
     private func open(then done: (() -> Void)? = nil) {
@@ -92,8 +105,8 @@ final class AskAI {
         }
     }
     func close() {
-        if phase == .sending { stopSending() }
-        clear()
+        if phase == .sending { stopSending(); app?.tell("Stopped sending") } else { clear() }
+        letQuestionGo()
         Task {
             await strokeEnds()
             isOpen = false
@@ -101,11 +114,12 @@ final class AskAI {
             network = nil
         }
     }
+    private func letQuestionGo() { question = nil; sheet = nil }
     func strokeEnds() async {
         app?.canvas.closeMenus()
         // Not for ever, in case the end of a stroke was never heard of.
         for _ in 0..<100 where app?.model.session?.isDrawing == true { try? await Task.sleep(for: .seconds(0.05)) }
-        app?.canvas.finishEditing()
+        if app?.model.session?.isDrawing != true { app?.canvas.finishEditing() }
     }
     private func watchNetwork() {
         let n = NWPathMonitor()
@@ -140,11 +154,11 @@ final class AskAI {
         for s in AskSite.allCases where !isOpen || s != site { sites[s] = nil }
     }
     private func siteChanged() {
-        if phase == .making { return }      // it goes to the new one
+        if phase == .making { return }      // it stops when it is ready
         if phase == .sending { stopSending() }
         guard let q = question, phase != .sent else { return clear() }
         // A question that is ready stays ready, unless it may be there already.
-        if site.sendsByItself, q.id == maybeSent { stop("It may have been sent before. Look at the chat first.", mayRetry: false) } else { phase = .ready }
+        if oneTap, q.key == maybeSent { stop("It may have been sent before. Look at the chat first.", mayRetry: false) } else { phase = .ready }
     }
 
     // MARK: Asking
@@ -153,9 +167,12 @@ final class AskAI {
     /// Makes the picture of the page and sends or copies it with the question.
     func ask(_ words: String, circled: CGRect? = nil, on p: PageID? = nil) {
         // A palm beside the Pencil must not send anything.
-        guard let app, let s = app.model.session, !isBusy, !s.isDrawing, !words.allSatisfy(\.isWhitespace) else { return }
-        app.canvas.finishEditing()
+        guard let app, let s = app.model.session, !isBusy, !words.allSatisfy(\.isWhitespace) else { return }
+        // What was typed about a circled part must not get lost, so that waits for the end of a stroke.
+        if circled == nil, isWriting { return }
+        if !s.isDrawing { app.canvas.finishEditing() }
         let page = p ?? s.current
+        asked = site
         clear()
         hasCopy = false
         let mine = run
@@ -163,18 +180,23 @@ final class AskAI {
         open { [weak self] in
             Task {
                 guard let self, self.run == mine else { return }
-                guard s.states[page]?.canEdit == true, let x = await app.picture(page, in: s) else { return self.run == mine ? self.stop("This page isn't ready yet. Nothing was sent.") : () }
+                guard s.states[page]?.canEdit == true, let x = await app.picture(page, in: s) else { return self.run == mine ? self.stop("This page isn't ready yet. Nothing was sent. Try again in a moment.") : () }
                 guard self.run == mine else { return }
                 let hasGap = x.page.background != nil && x.pdf == nil || x.page.items.contains { if case .image(let p) = $0 { x.pictures[p.file] == nil } else { false } }
-                if hasGap { return self.stop("Part of this page can't be read. Nothing was sent.") }
                 let made = await Task.detached(priority: .userInitiated) { () -> (UIImage, String)? in
                     let i = x.asked(circled: circled, words: nil)
                     return i.pngData().map { (i, $0.base64EncodedString()) }
                 }.value
-                guard self.run == mine, self.isOpen, app.model.session === s else { return }
+                guard self.run == mine else { return }
+                guard self.isOpen, app.model.session === s else { return self.clear() }
                 guard let made else { return self.stop("The page could not be made into a picture. Nothing was sent.") }
                 self.question = Question(document: s.id, page: page, circled: circled, asked: words, words: AskWords.question(words, isCircled: circled != nil), source: x, picture: made.0, base64: made.1)
                 self.lastAsked = (page, circled)
+                if hasGap, self.toldGap != page {
+                    self.toldGap = page
+                    return self.stop("Part of this page can't be read, so it would be missing. Nothing was sent.")
+                }
+                self.toldGap = nil
                 self.go()
             }
         }
@@ -184,8 +206,9 @@ final class AskAI {
     /// Sends or copies what was just made.
     private func go() {
         guard let q = question, phase != .sending else { return }
+        if site != asked { phase = .ready; return }
         if isOffline { return stop("You're offline. Nothing was sent.") }
-        guard site.sendsByItself else { return copy() }
+        guard oneTap else { return copy() }
         guard hasAgreed else { phase = .ready; sheet = .agree(q); return }
         send(q)
     }
@@ -205,15 +228,16 @@ final class AskAI {
             switch r {
             case .sent: phase = .sent; fade()
             case .hasWords: stop("The message box already has something in it. Send or clear it there, then try again.")
+            case .joined: maybeSent = q.key; stop("The page is in the message box, with something else. Nothing was sent. Look at it, then send it in ChatGPT.", mayRetry: false)
             case .busy: stop("ChatGPT is still answering. Try again when it is done.")
             case .signedOut: stop("Sign in to ChatGPT below, then try again.")
             case .robot: stop("ChatGPT wants to check that you are a person. Do that below, then try again.")
             case .notLoaded: stop("ChatGPT did not load. Nothing was sent.")
-            case .inBox: maybeSent = q.id; stop("It's in the message box, but not sent. Look at it, then send it in ChatGPT.", mayRetry: false)
+            case .inBox: maybeSent = q.key; stop("It's in the message box, but not sent. Look at it, then send it in ChatGPT.", mayRetry: false)
             case .noWords: put([[UTType.utf8PlainText.identifier: q.words]]); stop("The page is in the message box, without the question. Tap the box, then Paste, then send it.", mayRetry: false)
-            case .late: copy(says: "Nothing was sent. If the page is not in the message box, tap the box, then Paste, then send it.")
+            case .late: copy(says: "No message was sent. It's copied, so empty the message box, tap it, then Paste, then send it.")
             case .failed: copy(says: "Couldn't send it. It's copied, so tap the message box, then Paste, then send it.")
-            case .unsure: maybeSent = q.id; stop("It may have been sent. Look at the chat first.", mayRetry: false)
+            case .unsure: maybeSent = q.key; stop("It may have been sent. Look at the chat first.", mayRetry: false)
             case .stopped: break
             }
         }
@@ -222,19 +246,20 @@ final class AskAI {
         run += 1
         (sites[.chatGPT] as? ChatController)?.stop()
         // The tap on Send may have come first, and the picture may be in the box.
-        maybeSent = question?.id
+        maybeSent = question?.key
         stop("Stopped. The page may still be in ChatGPT's message box, so look there first.", mayRetry: false)
     }
     /// For a website that the app cannot reach into. The person pastes and sends.
-    func copy(says why: String? = nil) {
+    func copy(says why: String? = nil, then done: (() -> Void)? = nil) {
         guard let q = question else { return }
         let mine = run
         Task {
+            defer { done?() }
             let printed = await Task.detached(priority: .userInitiated) { q.source.asked(circled: q.circled, words: q.words).pngData() }.value
             guard run == mine, question?.id == q.id else { return }
             guard let printed else { return stop("The page could not be copied.") }
             put([[UTType.png.identifier: printed], [UTType.utf8PlainText.identifier: q.words]])
-            if let why { stop(why) } else { phase = .copied }
+            if let why { stop(why) } else if site != asked { phase = .ready; return } else { phase = .copied }
             fade(after: Self.copyLasts)
         }
     }
@@ -261,9 +286,8 @@ final class AskAI {
     /// A question belongs to its note.
     func shows(_ d: DocumentID) {
         guard let q = question, q.document != d else { return }
-        if phase == .sending { stopSending() }
-        clear()
-        sheet = nil
+        if phase == .sending { stopSending() } else { clear() }
+        letQuestionGo()
     }
     /// What the strip says.
     var says: String? {
@@ -286,7 +310,7 @@ final class AskAI {
         var offered = 0
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(1))
-            guard UIApplication.shared.applicationState == .active, app?.model.session?.isDrawing != true else { continue }
+            guard UIApplication.shared.applicationState == .active, !isWriting else { continue }
             let b = UIPasteboard.general, n = b.changeCount
             if n != seenCopy {
                 seenCopy = n
@@ -294,8 +318,23 @@ final class AskAI {
                 offered = 0
                 // Paste would now bring something else than the question.
                 if phase == .copied { clear() }
+                // Whatever was still to do, an answer is there now.
+                if hasCopy { copiedFrom = site; if !isBusy { clear() } }
             } else if hasCopy { offered += 1; if offered > 90 { hasCopy = false } }
         }
+    }
+    /// From the menu, when the offer is gone.
+    func offerCopy() {
+        guard UIPasteboard.general.hasStrings else { app?.tell("Copy an answer first"); return }
+        if !isBusy { clear() }
+        copiedFrom = site
+        hasCopy = true
+    }
+    /// The question comes along when the website is opened outside the app.
+    func takeOutside(_ open: @escaping () -> Void) {
+        guard question != nil, !isBusy, phase != .sent else { return open() }
+        asked = site
+        copy(then: open)
     }
     private static var ownCopy = -1
     /// Copies words that came from the note, so they are not offered to it again.

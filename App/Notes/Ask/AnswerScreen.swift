@@ -44,7 +44,7 @@ struct AnswerScreen: View {
         }
     }
 
-    private var label: String { AskWords.label(app.ask.site, isSummary: answer.hasTitle, date: Date()) }
+    private var label: String { AskWords.label(app.ask.copiedFrom, isSummary: answer.hasTitle, date: Date()) }
     private func make(_ place: Place) async -> Plan {
         let p = on ?? session.current
         on = p
