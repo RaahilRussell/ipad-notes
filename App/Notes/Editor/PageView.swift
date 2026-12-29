@@ -190,6 +190,7 @@ struct PageView: UIViewRepresentable {
             // Asks the app itself: this view hears of Read Only a moment later.
             return !v.app.isReading && !v.session.isReadOnly && v.session.states[p]?.canEdit == true
         }
+        private var covered: PageID?
         private func quietly(_ body: (PageCanvas) -> Void) {
             guard let c = canvas else { return }
             isSetting = true
@@ -219,12 +220,44 @@ struct PageView: UIViewRepresentable {
         private func write(_ d: PKDrawing?, _ items: @escaping (inout Page) -> Void) {
             guard mayChange, let v = view, let p = shown else { return }
             if let d = d?.fresh {
+                let old = last.bounds
                 quietly { $0.drawing = d }
                 last = d
                 v.session.setDrawing(d.strokes.isEmpty ? nil : d, on: p, items: items)
                 shownInk = v.session.editor.ink(p)
+                drawAgain(over: old, on: p)
             } else { v.session.change { $0.edit(p, items) } }
             showItems()
+        }
+        /// PencilKit can leave a part of the old ink on screen if the keyboard or a menu moves while the ink changes. An invisible stroke over the old place, shown for a moment, makes it draw there again.
+        private func drawAgain(over old: CGRect, on p: PageID) {
+            guard !old.isNull, !old.isEmpty else { return }
+            let d = last
+            func isStill() -> Bool { shown == p && !penDown && !changed && last == d && canvas?.lasso.isPicking == false }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self, isStill() else { return }
+                let points = [CGPoint(x: old.minX, y: old.minY), CGPoint(x: old.maxX, y: old.minY), CGPoint(x: old.minX, y: old.maxY), CGPoint(x: old.maxX, y: old.maxY)].enumerated().map {
+                    PKStrokePoint(location: $0.element, timeOffset: Double($0.offset), size: CGSize(width: 2, height: 2), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+                }
+                let cover = PKStroke(ink: PKInk(.pen, color: UIColor.black.withAlphaComponent(0.004)), path: PKStrokePath(controlPoints: points, creationDate: Date()))
+                self.isCovered = true
+                self.quietly { $0.drawing = PKDrawing(strokes: d.strokes + [cover]) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                    // During a stroke, the end of the stroke does it.
+                    if let self, self.shown == p, !self.penDown { self.uncover() }
+                }
+            }
+        }
+        /// The invisible stroke must never be saved, also if something was written in that moment.
+        private func uncover() {
+            guard isCovered, let c = canvas else { return }
+            isCovered = false
+            let d = PKDrawing(strokes: c.drawing.strokes.filter { $0.ink.color.cgColor.alpha > 0.01 })
+            quietly { $0.drawing = d }
+        }
+        private var isCovered: Bool {
+            get { covered != nil && covered == shown }
+            set { covered = newValue ? shown : nil }
         }
         private var canEdit: Bool {
             guard let v = view else { return false }
@@ -470,6 +503,7 @@ struct PageView: UIViewRepresentable {
             changed = false
             erasedShapes = []
             // Comparing and listing ink takes longer the more there is, so each is done once.
+            uncover()
             var d = c.drawing, isNew = d != last
             let t = strokeTool ?? tool ?? v.tools
             if !penDown { strokeTool = nil }
@@ -568,8 +602,8 @@ struct PageView: UIViewRepresentable {
             let p = c.pagePoint(g), hit = c.items.item(at: p)
             guard canEdit else { if hit == nil { followLink(at: p) }; return }
             // With the pen, only a finger can ask about an answer, because the Pencil writes there.
-            if hit == nil, !c.items.isEditing, !v.tools.draws || c.drawingPolicy == .pencilOnly && !penDown, let l = c.math.line(at: p) { return c.math.showMenu(l) }
-            if hit == nil, !c.items.isEditing, !v.tools.draws || c.drawingPolicy == .pencilOnly && !penDown, let w = c.spelling.word(at: p) { return c.spelling.showMenu(w) }
+            if hit == nil, !c.items.isEditing, !v.tools.leavesInk || c.drawingPolicy == .pencilOnly && !penDown, let l = c.math.line(at: p) { return c.math.showMenu(l) }
+            if hit == nil, !c.items.isEditing, !v.tools.leavesInk || c.drawingPolicy == .pencilOnly && !penDown, let w = c.spelling.word(at: p) { return c.spelling.showMenu(w) }
             if hit == nil, c.drawingPolicy == .pencilOnly, followLink(at: p) { return }
             switch v.tools.tool {
             case .text, .math:

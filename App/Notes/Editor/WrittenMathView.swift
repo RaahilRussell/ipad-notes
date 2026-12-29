@@ -255,11 +255,12 @@ final class WrittenMathView: UIView, UIEditMenuInteractionDelegate {
     func editMenuInteraction(_ i: UIEditMenuInteraction, menuFor c: UIEditMenuConfiguration, suggestedActions: [UIMenuElement]) -> UIMenu? {
         guard let l = chosen else { return nil }
         var all: [UIMenuElement] = [UIAction(title: "Read as " + (l.source.isEmpty ? "nothing" : l.source), attributes: .disabled) { _ in }]
+        // Near the front, because the menu hides what does not fit behind an arrow.
+        all.append(contentsOf: correctionActions(for: l))
         if case .trouble(let why) = l.show { all.append(UIAction(title: why, attributes: .disabled) { _ in }) }
         if case .graph(let c) = l.show { all.append(UIAction(title: "Make Graph") { [weak self] _ in self?.graph?(l, c) }) }
         if !l.text.isEmpty { all.append(UIAction(title: "Copy Answer") { _ in UIPasteboard.general.string = l.text }) }
         if !l.source.isEmpty, !l.indices.isEmpty { all.append(UIAction(title: "Change to Typed Math") { [weak self] _ in self?.retype?(l, l.source) }) }
-        all.append(contentsOf: correctionActions(for: l))
         return UIMenu(children: all)
     }
 }

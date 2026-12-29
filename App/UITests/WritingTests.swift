@@ -311,6 +311,12 @@ import XCTest
         openOnlyNote(p)
         XCTAssertTrue(p.sees("answer 2", within: 15))
     }
+    private func darkPixels(_ i: UIImage, _ part: CGRect) -> Int {
+        guard let g = i.cgImage?.cropping(to: CGRect(x: part.minX * CGFloat(i.cgImage!.width), y: part.minY * CGFloat(i.cgImage!.height), width: part.width * CGFloat(i.cgImage!.width), height: part.height * CGFloat(i.cgImage!.height))) else { return -1 }
+        var b = [UInt8](repeating: 0, count: g.width * g.height)
+        CGContext(data: &b, width: g.width, height: g.height, bitsPerComponent: 8, bytesPerRow: g.width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)?.draw(g, in: CGRect(x: 0, y: 0, width: g.width, height: g.height))
+        return b.filter { $0 < 90 }.count
+    }
     private func onePlusOne(_ p: Person) {
         for (x, y, x2, y2) in [(0.25, 0.40, 0.25, 0.44), (0.29, 0.42, 0.33, 0.42), (0.31, 0.405, 0.31, 0.435), (0.37, 0.40, 0.37, 0.44), (0.41, 0.415, 0.45, 0.415), (0.41, 0.427, 0.45, 0.427)] {
             p.at(x, y).press(forDuration: 0.02, thenDragTo: p.at(x2, y2), withVelocity: .default, thenHoldForDuration: 0)
@@ -324,7 +330,7 @@ import XCTest
         onePlusOne(p)
         XCTAssertTrue(p.sees("Suggested", within: 15))
         p.tap("Lasso")
-        p.words("Suggested").tap()
+        p.tapPage(0.515, 0.427)
         XCTAssertTrue(p.doesNotSee("Suggested"), "accepted")
         XCTAssertTrue(p.sees("answer 2"))
         p.menu("Options", "Answer Handwritten Math", "Off")
@@ -332,16 +338,23 @@ import XCTest
         p.menu("Options", "Answer Handwritten Math", "Auto")
         XCTAssertTrue(p.sees("answer 2", within: 15))
         p.expect(strokes: 6)
-        p.words("answer 2").tap()
+        p.tapPage(0.515, 0.427)
         choose(p, "Correct Reading…")
         let field = p.app.alerts.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.buttons.firstMatch.tap()      // clears it
         field.typeText("1+2=")
         p.app.alerts.buttons["Replace Once"].tap()
-        p.answer("3")
+        XCTAssertTrue(p.sees("3", within: 8))
         p.expect(strokes: 0, nil, "the ink was replaced")
         p.tap("Lasso")
+        XCTAssertTrue(p.sees("1+2="))
+        p.wait(1)
+        let shot = XCTAttachment(screenshot: p.app.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        // Where the old 1 was tallest, below the typed math, the paper is empty again.
+        XCTAssertLessThan(darkPixels(p.app.screenshot().image, CGRect(x: 0.24, y: 0.432, width: 0.03, height: 0.006)), 5, "old ink is still on screen")
         p.tap("Undo")
         p.expect(strokes: 6, nil, "one step brings the ink back")
         XCTAssertTrue(p.sees("answer 2", within: 15))
@@ -351,7 +364,7 @@ import XCTest
         let p = Person()
         p.newNote()
         p.write("Math", "5+5=", 0.3, 0.4)
-        p.answer("10")
+        XCTAssertTrue(p.sees("10"))
         let slider = p.app.sliders["Adjust number"]
         XCTAssertTrue(slider.waitForExistence(timeout: 5))
         slider.adjust(toNormalizedSliderPosition: 0.8)
@@ -359,7 +372,7 @@ import XCTest
         p.tap("Lasso")
         p.tap("Undo")
         XCTAssertTrue(p.sees("5+5="))
-        p.answer("10")
+        XCTAssertTrue(p.sees("10"))
     }
     /// A typed equation becomes a graph, and one Undo takes it away.
     func testAnEquationBecomesAGraph() {
