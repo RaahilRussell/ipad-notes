@@ -76,7 +76,7 @@ final class AppState {
         place = NotesPlace(support: .applicationSupportDirectory, test: test)
         // On this iPad's own storage, a folder that is not there means a first launch.
         try? FileManager.default.createDirectory(at: place.home, withIntermediateDirectories: true)
-        (model, pdfs, pictures, pdfText) = Self.parts(place, isTest: isTest)
+        (model, pdfs, pictures, pdfText) = Self.parts(place, isTest: test != nil)
         isTest = test != nil
         // Tests never listen to the room.
         recorder = Recorder(source: test == nil ? Microphone() : ToneSource())
