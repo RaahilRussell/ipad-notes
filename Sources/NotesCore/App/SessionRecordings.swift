@@ -10,6 +10,23 @@ extension DocumentSession {
     /// Its files go when the document is closed, unless an earlier version still has it.
     public func removeRecording(_ r: RecordingID) { change { $0.removeRecording(r) } }
 
+    /// Keeps what was said beside the sound. False if it could not be kept; the sound is as it was.
+    @discardableResult public func setTranscript(_ t: Transcript, of r: RecordingID) async -> Bool {
+        guard !isReadOnly, recordings.contains(where: { $0.id == r }), let d = try? Coding.file(t), let f = await addFile(d, type: "json", name: "Transcript") else { return false }
+        // It may have been renamed or deleted meanwhile.
+        guard var x = recordings.first(where: { $0.id == r }) else { change { $0.removeFile(f.id) }; return false }
+        let old = x.transcript
+        x.transcript = f.id
+        change { e in e.setRecording(x); if let old { e.removeFile(old) } }
+        return true
+    }
+    /// Nil if there is none, or it cannot be read.
+    public func transcript(of r: Recording) async -> Transcript? {
+        guard let id = r.transcript, let f = editor.files.first(where: { $0.id == id }) else { return nil }
+        let store = store
+        return await Task.detached { (try? store.readFile(f)).flatMap { try? Coding.decode(Transcript.self, $0) } }.value
+    }
+
     /// Puts the sound saved so far into the document. `isOver` when nothing more will come.
     /// Call it for one recording at a time. False if something is not on disk yet; nothing is lost then, and it can be tried again.
     @discardableResult public func takeIn(_ r: RecordingID, isOver: Bool) async -> Bool {
@@ -27,7 +44,10 @@ extension DocumentSession {
                 var x = recordings.first { $0.id == r } ?? Recording(id: r, name: about?.name ?? "Recovered recording")
                 x.starts = about?.starts ?? x.starts
                 x.pieces.append(.init(file: f.id, seconds: new.seconds, last: new.last, lead: lead?.frames))
-                change { $0.setRecording(x) }
+                // What was written down before lacks this part.
+                let old = x.transcript
+                x.transcript = nil
+                change { e in e.setRecording(x); if let old { e.removeFile(old) } }
                 if !isOver { break }
             }
             if let about, var x = recordings.first(where: { $0.id == r }), x.starts != about.starts { x.starts = about.starts; change { $0.setRecording(x) } }

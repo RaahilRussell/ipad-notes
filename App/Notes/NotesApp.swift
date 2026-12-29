@@ -38,6 +38,7 @@ final class AppState {
     private(set) var pdfText: PDFTextReader
     let recorder: Recorder
     private(set) var player: Player
+    let transcripts: Transcripts
     var tools: ToolState { didSet { if tools != oldValue { store(tools); canvas.toolChosen(tools) } } }
     /// Read Only. Whatever is being typed or drawn is finished first.
     var isReading = false { willSet { if newValue, !isReading { canvas.settle(); canvas.finishEditing() } } }
@@ -77,7 +78,8 @@ final class AppState {
         // Tests never listen to the room.
         recorder = Recorder(source: test == nil ? Microphone() : ToneSource())
         player = Player(root: place.root, isTest: test != nil)
-        defer { recorder.app = self; player.app = self }
+        transcripts = Transcripts(isTest: test != nil)
+        defer { recorder.app = self; player.app = self; transcripts.app = self }
         if test != nil {
             // The simulator has no Pencil. Tests start from the same settings every time and do not keep them.
             tools = ToolState()
@@ -236,6 +238,15 @@ final class AppState {
 
     /// A few words that go away by themselves.
     private(set) var hint: String?
+    /// Stops, and has the recording ready to play, so that nobody has to look for it.
+    func finishRecording() async {
+        guard let s = recorder.session else { return }
+        let had = s.recordings.last?.id
+        await recorder.stop()
+        guard model.session === s, let r = s.recordings.last, r.seconds > 0.5 || r.id != had else { return }
+        await player.open(r, in: s)
+        tell("Recording saved. Tap your writing with a finger to hear that moment")
+    }
     func tell(_ s: String) {
         hint = s
         hinting?.cancel()

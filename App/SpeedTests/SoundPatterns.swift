@@ -355,4 +355,85 @@ import XCTest
         XCTAssertEqual(back.recordings.map(\.name), ["Cells"])
         XCTAssertEqual(back.editor.files.count, 1)
     }
+
+    /// Each recording is written down by itself. A failure, a deletion or closing the note never touches the sound.
+    func testTranscripts() async throws {
+        let lines = [Transcript.Line(at: 0.5, end: 2, text: "Good morning everyone."), .init(at: 3, end: 5, text: "Water is split, and oxygen is released."), .init(at: 8, end: 10, text: "This will be on the exam.")]
+        var fails = true
+        let asked = expectation(description: "asked"); asked.assertForOverFulfill = false
+        app.transcripts.write = { sound, told in
+            told(.getting)
+            let d = try await sound.load(.duration).seconds
+            XCTAssertEqual(d, 12, accuracy: 0.3)
+            asked.fulfill()
+            try await Task.sleep(for: .milliseconds(200))
+            if await MainActor.run(body: { fails }) { throw URLError(.notConnectedToInternet) }
+            return Transcript(lines: lines, language: "en_US")
+        }
+        await app.model.create(title: "Biology", paper: Paper(style: .lined))
+        let s = try XCTUnwrap(app.model.session), t0 = Date().addingTimeInterval(-60)
+        s.setDrawing(PKDrawing(strokes: [word(80, 300, t0 + 3.5), word(80, 500, t0 + 9)]), on: s.current)
+        let r = try await makeRecording(12, in: s, began: t0)
+        app.transcripts.look(at: s)
+        await fulfillment(of: [asked], timeout: 10)
+        let failed = await until { if case .failed(let w)? = self.app.transcripts.states[r.id] { w.contains("internet") } else { false } }
+        XCTAssertTrue(failed)
+        await app.player.open(r, in: s)
+        XCTAssertEqual(app.player.length, 12, accuracy: 0.2, "the sound still plays")
+        app.transcripts.isShown = true
+        await pause(0.5); picture("transcript-failed")
+        fails = false
+        app.transcripts.tryAgain(r, in: s)
+        let made = await until { s.recordings.first?.transcript != nil }
+        XCTAssertTrue(made)
+        app.player.seek(to: 4); await pause(0.6); picture("transcript")
+        let read = await s.transcript(of: s.recordings[0])
+        XCTAssertEqual(read?.lines, lines)
+        XCTAssertEqual(s.editor.files.count, 2)
+        // A tap on a word plays what was said then.
+        XCTAssertTrue(app.player.hear(at: CGPoint(x: 120, y: 300), on: s.drawing(s.current)!, in: s, reach: 14))
+        XCTAssertEqual(app.player.time, 3.5, accuracy: 0.2)
+        let plays = await until { self.app.player.isPlaying }
+        XCTAssertTrue(plays)
+        app.player.rename(s.recordings[0], "Cells", in: s)
+        XCTAssertNotNil(s.recordings[0].transcript)
+        // Closed and opened again.
+        app.player.close()
+        let closed = await app.model.close(s.id); XCTAssertTrue(closed)
+        await app.model.open(s.id)
+        let back = try XCTUnwrap(app.model.session), again = await back.transcript(of: back.recordings[0])
+        XCTAssertEqual(again?.lines, lines)
+        await pause(0.4); picture("play-button")
+        app.player.delete(back.recordings[0], in: back)
+        XCTAssertEqual(back.editor.files.count, 0, "the transcript goes with its recording")
+    }
+    /// Start and stop with the buttons' own code: the recording is ready to play right away.
+    func testStoppingOffersTheRecording() async throws {
+        app.transcripts.write = { _, _ in Transcript(lines: []) }
+        await app.model.create(title: "Lecture")
+        let s = try XCTUnwrap(app.model.session)
+        await pause(0.6); picture("record-button")
+        await app.recorder.start(in: s)
+        await pause(1.5); picture("recording")
+        XCTAssertNil(app.transcripts.states.first, "not before it is over")
+        await app.finishRecording()
+        XCTAssertTrue(app.player.isOpen(in: s))
+        XCTAssertFalse(app.player.isPlaying)
+        let made = await until { s.recordings.first?.transcript != nil }
+        XCTAssertTrue(made)
+        app.transcripts.isShown = true
+        await pause(0.5); picture("stopped")
+        // The note is closed while a second one is being written down.
+        app.transcripts.write = { _, _ in try await Task.sleep(for: .seconds(1)); return Transcript(lines: []) }
+        await app.recorder.start(in: s); await pause(1.2); await app.finishRecording()
+        app.player.close()
+        let closed = await app.model.close(s.id); XCTAssertTrue(closed)
+        await pause(1.5)
+        XCTAssertTrue(app.transcripts.states.isEmpty)
+        await app.model.open(s.id)
+        let back = try XCTUnwrap(app.model.session)
+        XCTAssertEqual(back.recordings.count, 2)
+        let both = await until { back.recordings.allSatisfy { $0.transcript != nil } }
+        XCTAssertTrue(both, "it is made when the note is opened again")
+    }
 }

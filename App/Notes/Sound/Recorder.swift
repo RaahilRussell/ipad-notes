@@ -129,6 +129,7 @@ import UIKit
         else if s.recordings.contains(where: { $0.id == r }) { UIAccessibility.post(notification: .announcement, argument: "Recording saved") }
         s.onClose = nil
         (writer, id, session, joining, phase) = (nil, nil, nil, nil, .off)
+        app?.transcripts.look(at: s)
     }
     var isPaused: Bool { if case .paused = phase { true } else { false } }
 

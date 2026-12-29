@@ -21,6 +21,8 @@ public struct Recording: Hashable, Codable, Sendable, Identifiable {
         public init(date: Date, at: Double) { self.date = date; self.at = at }
     }
     public var id = RecordingID(), name: String, starts: [Start], pieces: [Piece]
+    /// What was said, in a file of its own. Nil until it has been written down.
+    public var transcript: FileID?
     public init(id: RecordingID = RecordingID(), name: String, starts: [Start] = [], pieces: [Piece] = []) {
         self.id = id; self.name = name; self.starts = starts; self.pieces = pieces
     }

@@ -52,7 +52,7 @@ struct EditorScreen: View {
                 Spacer(minLength: 0)
                 group(bar.center, hidden: bar.hidden)
                 Spacer(minLength: 0)
-                group(bar.right, missing: missing(bar))
+                group(bar.right, missing: missing(bar), saysRecord: Double(width) - bar.neededWidth > 130)
             }
             .padding(.horizontal, BarLayout.margin)
             .frame(height: 48)
@@ -88,8 +88,8 @@ struct EditorScreen: View {
             }
     }
 
-    private func group(_ buttons: [BarLayout.Button], hidden: [Tool] = [], missing: [BarLayout.Button] = [], tint: Color = Theme.barIcon) -> some View {
-        HStack(spacing: 0) { ForEach(buttons, id: \.self) { button($0, hidden, missing, tint) } }
+    private func group(_ buttons: [BarLayout.Button], hidden: [Tool] = [], missing: [BarLayout.Button] = [], saysRecord: Bool = false, tint: Color = Theme.barIcon) -> some View {
+        HStack(spacing: 0) { ForEach(buttons, id: \.self) { b in if saysRecord, b == .record { RecordButton(session: session, inMenu: false, isWide: true, tint: tint) } else { button(b, hidden, missing, tint) } } }
     }
     /// Buttons that do not fit in a narrow window. They go in the Options menu.
     private func missing(_ bar: BarLayout) -> [BarLayout.Button] { [.search, .readOnly, .record, .addPage, .share].filter { !bar.left.contains($0) && !bar.right.contains($0) } }
@@ -199,6 +199,9 @@ struct EditorScreen: View {
             .overlay(alignment: .bottom) { VStack(spacing: 8) { WayBack(session: session); SoundStrip(session: session); if app.finder.document == session.id { FindBar(session: session) } }.padding(.bottom, 72) }
             .overlay(alignment: .leading) {
                 if showsPages { PagesPanel(session: session).transition(.move(edge: .leading)).padding(.top, app.tools.isCompact ? (app.model.tabs.count > 1 ? 116 : 72) : 0) }
+            }
+            .overlay(alignment: .trailing) {
+                if app.transcripts.isShown, app.player.isOpen(in: session) { TranscriptPanel(session: session).transition(.move(edge: .trailing)).padding(.top, app.tools.isCompact ? (app.model.tabs.count > 1 ? 116 : 72) : 0) }
             }
             .clipped()
             .ignoresSafeArea(.container, edges: .bottom)      // the keyboard still makes room

@@ -1,6 +1,46 @@
 # Handoff
 
-## Newest, 2026-12-29, 1:33 AM EST
+## Newest, 2026-12-29, 3:45 AM EST: branch `claude/letters-in-math`
+
+Continue on `claude/letters-in-math`. It is built on `claude/all-features` (6ab3f90), which belongs to another tool: do not push there.
+
+**Ready to install: commit c652420.** Easier scribble to erase, one-tap Add Page, no Saved label (only a failed save shows), pen menu, lasso erase, letters in handwritten math, stronger spelling and tidying. The commits after it are newer and not fully tested.
+
+| After c652420 | State |
+| --- | --- |
+| Selected ink changes color from the lasso bar (`Lasso.color`, `chooseColor`) | Test passes, tried by hand |
+| The page moves up while writing (`Gliding.swift`, ••• menu, "Move Up While Writing") and a scroll handle for the Pencil | Tests inside the app pass, tried by hand. **Three screen tests fail since then**, see below |
+| Recording: Record and Stop with words, playback ready after Stop, a tap on ink plays from there | **Unfinished.** Compiles, its tests have not been run |
+| Transcripts (`Listener.swift`, `Transcripts.swift`, `Transcript.swift`) | **Unfinished.** The core and app compile. The transcriber itself was tried on a Mac: an hour of made-up speech in 79 s, right times. Not run in the app |
+
+What is left, in order:
+
+1. Screen tests that failed on the commit with the scroll handle and moving up: `WritingTests/testOneUndoOrderForEverything`, `testPinchAndTapsLeaveNoInk`, `testReadOnlyStopsTouches`. They passed before it. Likely the page moves under later touches, or the handle takes them. Not looked into. Fix the app, not the expected results.
+2. Run `SpeedTests/SoundPatterns` (new: `testTranscripts`, `testStoppingOffersTheRecording`) and look at the pictures it leaves in `build/sound`. A tap on ink now plays, where it only moved the place before.
+3. Two core tests failed once each while the Mac was busy and pass alone: `searchFindsWhatIsThereNow`, `theNewestLibraryIsSavedLast`. Not explained further.
+4. Not run: landscape, speed (`tools/test-app.sh speed`).
+5. Only the real iPad can show: Pencil double tap and squeeze, the feel of scribbling and of the page moving up, a real microphone, Apple's speech model being fetched the first time, and how good a transcript of a real room is.
+
+**Build and test**
+
+```bash
+swift test                                   # the core, on any machine with Swift 6
+tools/test-app.sh inside                     # needs a Mac with Xcode, as do the next two
+tools/test-app.sh screens
+BUILT=1 PART=x tools/test-app.sh inside -only-testing:SpeedTests/SoundPatterns   # some tests, without building again; the log is build/test-inside-x.log
+```
+
+`Notes` is the scheme for the app and `UITests`, `Speed` the one for `SpeedTests`. Use the simulator "iPad Pro 13-inch (M5)", one run at a time.
+
+**What needs a Mac.** Everything in `App` needs a Mac with Xcode: building, the simulator, `SpeedTests` and `UITests`. A Linux machine can only edit it and test `Sources/NotesCore`.
+
+**What needs the owner's own Mac.** Installing by cable, and signing: the certificate, the Apple account in Xcode and the paired iPad are there and must stay there. Copying the app's Library from the iPad first is also done there. A finished, signed build of c652420 is there in `build/agents/math/build/Ready` (inside the main checkout).
+
+**Only on that Mac, not in the repository:** `build/` (test output, signed builds, copies of the owner's notes, which must never be pushed) and three small helper scripts that only wrap the commands above. The models the app uses (`App/Notes/MathReader`, `App/Notes/PenWriter`) are in the repository, so nothing has to be fetched to build. The original files they were converted from are only needed to convert them again with `tools/convert-*.py`.
+
+**Rules:** only install over the app on the iPad, never delete it there; copy its Library first. Never change a test's expected result to make it pass. Keep the repository private.
+
+## Earlier, 2026-12-29, 1:33 AM EST
 
 - Fixed: a brand new install said "Your notes folder can't be opened" (`NotesPlace.init`). Its new test `testANewInstallIsNotALostFolder` has not been built or run.
 - `tools/test-folder.sh` (build first, simulator only): picking a folder passes, and deleting the app, reinstalling and picking the folder again brings the note back with all 3 strokes. The update step opened the note by itself, then failed on a slip in the new test: `p.marks(1)` expects 1 stroke in all, but there are rightly 3. Draw one stroke and expect 3.

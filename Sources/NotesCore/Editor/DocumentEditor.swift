@@ -184,6 +184,8 @@ public struct DocumentEditor: Sendable {
     public mutating func setCover(_ cover: Cover) { manifest.cover = cover; dirtyList = true; isNamed = true }
     public mutating func addFile(_ f: FileRef) { manifest.files.append(f); dirtyList = true }
 
+    mutating func removeFile(_ id: FileID) { manifest.files.removeAll { $0.id == id }; dirtyList = true }
+
     // Recordings are not undo steps: undoing a word must not take a lecture away.
     public var recordings: [Recording] { manifest.recordings ?? [] }
     /// Adds a recording, or puts a changed one in its place.
@@ -195,7 +197,7 @@ public struct DocumentEditor: Sendable {
     }
     public mutating func removeRecording(_ id: RecordingID) {
         guard let r = recordings.first(where: { $0.id == id }) else { return }
-        let files = Set(r.pieces.map(\.file)), left = recordings.filter { $0.id != id }
+        let files = Set(r.pieces.map(\.file) + [r.transcript].compactMap { $0 }), left = recordings.filter { $0.id != id }
         manifest.recordings = left.isEmpty ? nil : left
         manifest.files.removeAll { files.contains($0.id) }
         dirtyList = true

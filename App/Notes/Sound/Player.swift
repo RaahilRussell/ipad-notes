@@ -173,10 +173,9 @@ struct SoundFile: Sendable { let url: URL?, seconds: Double, lead: Double }
             if far <= reach, far < best?.far ?? .infinity { best = (k, far) }
         }
         guard let date = best?.stroke.path.creationDate else { return false }
-        if let t = recording?.time(of: date) { seek(to: t); return true }
+        if let t = recording?.time(of: date) { seek(to: t); play(); return true }
         guard let other = s.recordings.last(where: { $0.time(of: date) != nil }), let t = other.time(of: date) else { app?.tell("Nothing was recorded when this was written"); return true }
-        let plays = isPlaying
-        Task { await open(other, in: s, at: t, plays: plays) }
+        Task { await open(other, in: s, at: t, plays: true) }
         return true
     }
 
