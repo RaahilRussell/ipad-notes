@@ -196,7 +196,8 @@ final class AskAI {
             Task {
                 guard let self, self.run == mine else { return }
                 let state = s.states[page]
-                guard state != .damaged, state != .unreadable, let x = await app.picture(page, in: s) else { return self.run == mine ? self.stop("This page can't be read now. Nothing was sent.") : () }
+                let isLost = if case .unreadable = state { true } else { state == .damaged }
+                guard !isLost, let x = await app.picture(page, in: s) else { return self.run == mine ? self.stop("This page can't be read now. Nothing was sent.") : () }
                 guard self.run == mine else { return }
                 let hasGap = x.page.background != nil && x.pdf == nil || x.page.items.contains { if case .image(let p) = $0 { x.pictures[p.file] == nil } else { false } }
                 let made = await Task.detached(priority: .userInitiated) { () -> (UIImage, String)? in
