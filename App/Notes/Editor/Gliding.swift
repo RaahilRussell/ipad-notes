@@ -58,10 +58,8 @@ final class ScrollHandle: UIView {
         thumb.isUserInteractionEnabled = false
         addSubview(thumb)
         isExclusiveTouch = true
-        isAccessibilityElement = true
-        accessibilityLabel = "Scroll Handle"
-        accessibilityIdentifier = "Scroll Handle"
-        accessibilityTraits = .adjustable
+        // VoiceOver scrolls the pages by itself.
+        accessibilityElementsHidden = true
     }
     required init?(coder: NSCoder) { nil }
 
@@ -82,12 +80,10 @@ final class ScrollHandle: UIView {
         let t = min(max((s.contentOffset.y - least) / range, 0), 1), w: CGFloat = isDragging ? 10 : 7
         thumb.frame = CGRect(x: isOnLeft ? 5 : bounds.width - w - 5, y: room.top + track * t, width: w, height: Self.long)
         thumb.alpha = isDragging ? 0.95 : 0.5
-        accessibilityValue = "\(Int((t * 100).rounded()))%"
     }
     /// Only the handle takes touches. The rest of the edge can be written on.
     private var grip: CGRect { CGRect(x: isOnLeft ? 0 : bounds.width - 34, y: thumb.frame.minY - 14, width: 34, height: thumb.frame.height + 28) }
     override func point(inside p: CGPoint, with event: UIEvent?) -> Bool { !isHidden && grip.contains(p) }
-    override var accessibilityFrame: CGRect { get { window.map { convert(grip, to: $0.screen.coordinateSpace) } ?? grip } set {} }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let t = touches.first, grabbed == nil else { return }
@@ -104,13 +100,7 @@ final class ScrollHandle: UIView {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { letGo() }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { letGo() }
     private func letGo() { grabbed = nil; setNeedsLayout(); ended?() }
-    private func move(to t: CGFloat) { scroll?.contentOffset.y = least + range * min(max(t, 0), 1) }
-    private func page(_ by: CGFloat) {
-        guard let s = scroll, range > 0 else { return }
-        began?(); move(to: (s.contentOffset.y - least + by * s.bounds.height * 0.8) / range); ended?()
-    }
-    override func accessibilityIncrement() { page(1) }
-    override func accessibilityDecrement() { page(-1) }
+    func move(to t: CGFloat) { scroll?.contentOffset.y = least + range * min(max(t, 0), 1) }
 }
 
 /// The handle beside a single page. Pages under one another have their own.

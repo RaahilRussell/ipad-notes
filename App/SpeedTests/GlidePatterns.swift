@@ -65,13 +65,12 @@ import XCTest
             let h = try XCTUnwrap(all(ScrollHandle.self, in: window!).first)
             XCTAssertFalse(h.isHidden)
             let r = h.subviews[0].convert(h.subviews[0].bounds, to: nil), at = CGPoint(x: r.midX, y: r.midY)
-            print("HANDLE", r, h.accessibilityFrame, window!.bounds)
             XCTAssertTrue(window!.hitTest(at, with: nil) === h, "nothing covers it: \(String(describing: window!.hitTest(at, with: nil)))")
             XCTAssertFalse(window!.hitTest(CGPoint(x: at.x, y: at.y + 200), with: nil) === h, "the rest of the edge is free")
             let before = scroll.contentOffset.y
-            h.accessibilityIncrement(); await pause(700)
+            h.began?(); h.move(to: 0.3); h.ended?(); await pause(700)
             XCTAssertGreaterThan(scroll.contentOffset.y, before + 50)
-            if scrolling { for _ in 0..<8 { h.accessibilityIncrement() }; await pause(900); XCTAssertEqual(s.pageNumber, 5); XCTAssertNotNil(app.canvas.canvas) }
+            if scrolling { h.began?(); h.move(to: 1); h.ended?(); await pause(900); XCTAssertEqual(s.pageNumber, 5); XCTAssertNotNil(app.canvas.canvas) }
             for p in s.editor.order { XCTAssertEqual(s.drawing(p)?.strokes.count ?? 0, 0) }
         }
     }
