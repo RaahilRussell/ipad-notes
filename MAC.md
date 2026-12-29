@@ -48,6 +48,14 @@ Use test notes until all of these pass.
 - [ ] Drag a text box. It moves, and nothing is drawn.
 - [ ] Import a long PDF, write on page 3, and share it as a PDF.
 - [ ] Choose a backup folder, back up, and restore into a fresh copy of the app.
+- [ ] Write `5 + 5 =`, `12 - 7 =` and `3 × 4 =` in your own handwriting. The answer appears in blue. Tap a wrong one to see what was read.
+- [ ] Write a normal sentence and a formula from class. No answer appears where you did not ask for one.
+- [ ] Write `y = x^2` by hand, tap the small graph sign, and choose Make Graph. Move, pinch and delete the graph.
+- [ ] Choose the lasso, tap Insert Space, and drag down between two lines. Everything below moves, and one Undo puts it back.
+- [ ] Loop some ink. Change its color, thickness and size, then undo each.
+- [ ] Turn on Options > Scroll Through Pages. Write on two pages that are both on screen, scroll away at once, and come back. At 400% too, with your palm resting.
+- [ ] Add a PDF to a note, use its Contents tab, and tap a link.
+- [ ] Search for a word you wrote by hand. It is marked on the page.
 - [ ] Turn on Compact mode, dark mode and VoiceOver, one at a time.
 
 ## 3. Tests on the Mac
@@ -55,7 +63,7 @@ Use test notes until all of these pass.
 - The app, used like a person would: the **Notes** scheme, then Product > Test
 - Speed: the **Speed** scheme, with `ENABLE_TESTABILITY=YES`
 
-Run only one simulator at a time, or slow answers will look like failures. The plans are in `testing/`.
+`PARALLEL=2 tools/test-app.sh screens` shares the screen tests between two simulators. Three are too many for 18 GB of memory. The plans are in `testing/`.
 
 ## 4. Not made yet
-Handwritten math, graphs on the page, sticky notes, tape, a shape tool, laser, audio, study cards, iCloud sync, locks, choosing several notes at once, and continuous scrolling. The product spec, `audit/7-ideal-app-spec.md`, has the order. The core already understands graphs, sticky notes and tape, so files will not need to change.
+Sticky notes, tape, a shape tool, laser, audio, study cards, iCloud sync, locks, and choosing several notes at once. The product spec, `audit/7-ideal-app-spec.md`, has the order. The core already understands sticky notes and tape, so files will not need to change.

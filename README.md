@@ -1,6 +1,6 @@
 # Notes
 
-A private iPad notes app: Goodnotes' layout, typed math that solves itself, and saving that is hard to break.
+A private iPad notes app: Goodnotes' layout, typed and handwritten math that solves itself, and saving that is hard to break.
 
 **To continue the work, start with [HANDOFF.md](HANDOFF.md). To install the app, see [MAC.md](MAC.md).**
 
@@ -15,3 +15,5 @@ A private iPad notes app: Goodnotes' layout, typed math that solves itself, and 
 | `audit/` | The research on Goodnotes, Notability and OpenLeaf, and the full product spec |
 
 **Run the tests:** `swift test` on a Mac, or `powershell -File tools/test-windows.ps1` on Windows.
+
+**Work by others:** the handwriting model in `App/Notes/MathReader/` is Professor Euler's, under CC BY-NC-SA 4.0. It may not be used in anything sold. Parts of the editor follow OpenLeaf (GPL-3) and OwlLuna (MIT); see `ThirdParty/`.

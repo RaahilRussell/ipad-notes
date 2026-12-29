@@ -97,6 +97,61 @@ import XCTest
 
     // MARK: Cases
 
+    /// Three pages with a contents list and two links join a note of one page, as one step.
+    func testAddingAPDFToANote() async throws {
+        let made = try XCTUnwrap(PDFDocument(data: UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { c in
+            for n in 1...3 { c.beginPage(); "PAGE \(n)".draw(at: CGPoint(x: 10, y: 8), withAttributes: [.font: UIFont.systemFont(ofSize: 10)]) }
+        }))
+        let root = PDFOutline(), entry = PDFOutline()
+        entry.label = "Chapter Three"
+        entry.destination = PDFDestination(page: made.page(at: 2)!, at: CGPoint(x: 0, y: 792))
+        root.insertChild(entry, at: 0)
+        made.outlineRoot = root
+        // PDF places count from the bottom. These are 100 to 120 and 200 to 220 below the top.
+        let inside = PDFAnnotation(bounds: CGRect(x: 100, y: 672, width: 80, height: 20), forType: .link, withProperties: nil)
+        inside.action = PDFActionGoTo(destination: PDFDestination(page: made.page(at: 1)!, at: .zero))
+        let web = PDFAnnotation(bounds: CGRect(x: 100, y: 572, width: 80, height: 20), forType: .link, withProperties: nil)
+        web.action = PDFActionURL(url: URL(string: "https://example.com/a")!)
+        made.page(at: 0)!.addAnnotation(inside)
+        made.page(at: 0)!.addAnnotation(web)
+        let url = try save(try XCTUnwrap(made.dataRepresentation()), "Three.pdf")
+
+        let name = UUID().uuidString
+        var app = await makeApp(name)
+        await app.quickNote(in: nil)
+        var s = try XCTUnwrap(app.model.session)
+        let id = s.id, blank = s.current
+        s.setDrawing(PKDrawing(strokes: [stroke(CGPoint(x: 50, y: 50), CGPoint(x: 300, y: 300), .blue)]), on: blank)
+        await app.addPDF(url, to: s, after: blank)
+        XCTAssertEqual(s.editor.order.count, 4)
+        XCTAssertEqual(s.editor.order.first, blank)
+        let pages = Array(s.editor.order.dropFirst())
+        XCTAssertEqual(s.current, pages[0], "It shows the PDF's first page.")
+        app.undo(s)
+        XCTAssertEqual(s.editor.order, [blank])
+        app.redo(s)
+        XCTAssertEqual(s.editor.order, [blank] + pages)
+
+        // The same after closing the app.
+        await app.model.saveAll()
+        app = await makeApp(name)
+        await app.model.open(id)
+        s = try XCTUnwrap(app.model.session)
+        XCTAssertEqual(s.editor.order, [blank] + pages)
+        await s.show(blank)
+        XCTAssertEqual(s.drawing(blank)?.strokes.count, 1)
+        await s.show(pages[0])
+        let page = try XCTUnwrap(s.editor.page(pages[0])), shown = try XCTUnwrap(app.pdfs.page(page.background, in: s))
+        XCTAssertEqual(shown.string?.trimmingCharacters(in: .whitespacesAndNewlines), "PAGE 1")
+        let list = PDFContents.entries(shown.document, file: try XCTUnwrap(s.editor.files.first).id)
+        XCTAssertEqual(list.map(\.title), ["Chapter Three"])
+        XCTAssertEqual(list.first?.page, 2)
+        let k = page.size.cg.width / 612
+        XCTAssertEqual(PDFContents.link(at: CGPoint(x: 140 * k, y: 110 * k), on: shown, size: page.size.cg, reach: 4), .page(1))
+        XCTAssertEqual(PDFContents.link(at: CGPoint(x: 140 * k, y: 210 * k), on: shown, size: page.size.cg, reach: 4), .web(URL(string: "https://example.com/a")!))
+        XCTAssertNil(PDFContents.link(at: CGPoint(x: 400 * k, y: 400 * k), on: shown, size: page.size.cg, reach: 4))
+    }
+
     func testCase35_ADifficultPDF() async throws {
         let name = UUID().uuidString, data = try difficultPDF(), url = try save(data, "Hard.pdf"), source = try XCTUnwrap(PDFDocument(data: data))
         var app = await makeApp(name)
