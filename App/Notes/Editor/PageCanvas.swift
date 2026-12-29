@@ -224,14 +224,18 @@ final class FingerWatch: UIGestureRecognizer {
     private(set) var areTogether = false
     /// Whether any of the fingers has gone further than a tap does.
     private(set) var haveMoved = false
+    /// Fingers down with these that landed on the scroll handle, so the page never got them.
+    private(set) var onHandle = 0
+    private func look(_ e: UIEvent) { onHandle = max(onHandle, (e.allTouches ?? []).filter { $0.type != .pencil && $0.view is ScrollHandle }.count) }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         landed?()
         for t in touches {
             if t.type == .pencil { pencils.insert(t); continue }
-            if starts.isEmpty { firstAt = t.timestamp; haveMoved = false }
+            if starts.isEmpty { firstAt = t.timestamp; haveMoved = false; onHandle = 0 }
             starts[t] = t.location(in: nil)
         }
+        look(event)
         // The other finger can be beside the page, such as on the toolbar.
         let down = (event.allTouches ?? touches).filter { $0.phase != .ended && $0.phase != .cancelled }, now = touches.first?.timestamp ?? 0
         if down.count > 1, now - firstAt < 0.25 { areTogether = true }
@@ -239,9 +243,10 @@ final class FingerWatch: UIGestureRecognizer {
         if areTogether { joined?() }
     }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        look(event)
         for t in touches { if let s = starts[t] { let p = t.location(in: nil); if hypot(p.x - s.x, p.y - s.y) > 20 { haveMoved = true } } }
     }
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches) }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { look(event); lift(touches) }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches) }
     private func lift(_ touches: Set<UITouch>) {
         for t in touches { starts[t] = nil; pencils.remove(t) }

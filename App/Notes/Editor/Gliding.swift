@@ -42,7 +42,15 @@ import UIKit
 /// A handle at the side that the Pencil or a finger drags to scroll. It leaves no ink, because it takes the touch itself.
 final class ScrollHandle: UIView {
     private weak var scroll: UIScrollView?
-    private var watches: [NSKeyValueObservation] = [], grabbed: CGFloat?
+    private var watches: [NSKeyValueObservation] = [], grabbed: CGFloat?, landed: CGFloat = 0
+    /// It is being dragged, and until that ends a palm on the page must neither scroll nor write.
+    private var isHolding = false {
+        didSet {
+            guard isHolding != oldValue, let s = scroll else { return }
+            s.isUserInteractionEnabled = !isHolding
+            s.panGestureRecognizer.isEnabled = !isHolding
+        }
+    }
     private let thumb = UIView()
     /// Beside the bars at the top and the page number at the bottom.
     var room = UIEdgeInsets(top: 72, left: 0, bottom: 88, right: 0) { didSet { if room != oldValue { setNeedsLayout() } } }
@@ -57,7 +65,6 @@ final class ScrollHandle: UIView {
         thumb.layer.cornerRadius = 4
         thumb.isUserInteractionEnabled = false
         addSubview(thumb)
-        isExclusiveTouch = true
         isAccessibilityElement = true
         accessibilityLabel = "Scroll Handle"
         accessibilityIdentifier = "Scroll Handle"
@@ -67,6 +74,7 @@ final class ScrollHandle: UIView {
 
     func follow(_ s: UIScrollView?) {
         guard s !== scroll else { return }
+        isHolding = false
         scroll = s
         watches = s.map { s in [s.observe(\.contentOffset) { [weak self] _, _ in MainActor.assumeIsolated { self?.setNeedsLayout() } }, s.observe(\.contentSize) { [weak self] _, _ in MainActor.assumeIsolated { self?.setNeedsLayout() } }] } ?? []
         setNeedsLayout()
@@ -86,24 +94,39 @@ final class ScrollHandle: UIView {
     }
     /// Only the handle takes touches. The rest of the edge can be written on.
     private var grip: CGRect { CGRect(x: isOnLeft ? 0 : bounds.width - 34, y: thumb.frame.minY - 14, width: 34, height: thumb.frame.height + 28) }
-    override func point(inside p: CGPoint, with event: UIEvent?) -> Bool { !isHidden && grip.contains(p) }
+    override func point(inside p: CGPoint, with event: UIEvent?) -> Bool {
+        guard !isHidden, grip.contains(p) else { return false }
+        // Several fingers that land at once are a tap or a pinch on the page, so none of them is for the handle.
+        let all = event?.allTouches ?? []
+        return all.contains { $0.type == .pencil } || !all.contains { $0.phase == .began && $0.view != nil && $0.view !== self }
+    }
+    /// Three fingers on the page redo. If one of them was here, the system would show its own editing bar over the buttons.
+    override var editingInteractionConfiguration: UIEditingInteractionConfiguration { .none }
     override var accessibilityFrame: CGRect { get { window.map { convert(grip, to: $0.screen.coordinateSpace) } ?? grip } set {} }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let t = touches.first, grabbed == nil else { return }
         layoutIfNeeded()
         scroll?.setContentOffset(scroll?.contentOffset ?? .zero, animated: false)
-        grabbed = t.location(in: self).y - thumb.frame.minY
+        landed = t.location(in: self).y
+        grabbed = landed - thumb.frame.minY
+        if t.type == .pencil { isHolding = true }
         began?()
         setNeedsLayout()
     }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let g = grabbed, let t = touches.first, track > 0 else { return }
+        if !isHolding {
+            // A finger that only taps, perhaps with others on the page, moves nothing.
+            guard abs(t.location(in: self).y - landed) > 4 else { return }
+            isHolding = true
+        }
         move(to: (t.location(in: self).y - g - room.top) / track)
     }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { letGo() }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { letGo() }
-    private func letGo() { grabbed = nil; setNeedsLayout(); ended?() }
+    private func letGo() { grabbed = nil; isHolding = false; setNeedsLayout(); ended?() }
+    override func didMoveToWindow() { super.didMoveToWindow(); if window == nil, isDragging { letGo() } }
     private func move(to t: CGFloat) { scroll?.contentOffset.y = least + range * min(max(t, 0), 1) }
     private func page(_ by: CGFloat) {
         guard let s = scroll, range > 0 else { return }

@@ -46,8 +46,9 @@ struct PageView: UIViewRepresentable {
         /// Called once PencilKit has drawn the ink.
         var drawn: (() -> Void)?
         private var ended = Date.distantPast
-        /// The Pencil is down here, and it is not the start of a pinch.
+        /// How many strokes there were when the pen came down. More of them means that something was written.
         private var strokesBefore = 0
+        /// The Pencil is down here, and it is not the start of a pinch.
         var isWriting: Bool { penDown && !fingers.areTogether }
         /// Ink of this page may still be on its way, so its canvas must stay.
         var isBusy: Bool { penDown || commitWaiting || changed || !erasedShapes.isEmpty || Date().timeIntervalSince(ended) < 0.5 }
@@ -219,6 +220,8 @@ struct PageView: UIViewRepresentable {
             if !changed, let c = canvas, c.drawing != last { last = last.fresh; quietly { $0.drawing = last } }
         }
         private func settle() {
+            // Ink that redo brings back was not written now, so the page does not move up for it.
+            strokesBefore = .max
             if penDown { dropStroke(); if last != canvas?.drawing { changed = true } }
             commit()
         }
@@ -718,7 +721,11 @@ struct PageView: UIViewRepresentable {
         @objc private func manyTapped(_ g: UITapGestureRecognizer) {
             // A quick pinch can look like a tap.
             guard canEdit, let v = view, !fingers.haveMoved else { return }
-            if g.numberOfTouchesRequired == 2 { v.app.undo(v.session) } else { v.app.redo(v.session) }
+            switch g.numberOfTouchesRequired + fingers.onHandle {
+            case 2: v.app.undo(v.session)
+            case 3: v.app.redo(v.session)
+            default: break
+            }
         }
         @objc private func swiped(_ g: UISwipeGestureRecognizer) {
             guard let v = view else { return }
