@@ -33,12 +33,12 @@ import XCTest
         XCTAssertEqual(p.zoom, "100%")
         // Writing, two fingers and pinching work below it.
         p.draw(0.3, 0.75, 0.6, 0.78)
-        p.expect(strokes: 2, "Writing below the video.")
+        p.expect(strokes: 2, nil, "Writing below the video.")
         p.fingers(2)
-        p.expect(strokes: 1, "Two fingers undo below the video.")
+        p.expect(strokes: 1, nil, "Two fingers undo below the video.")
         p.pinch(1.6)
         XCTAssertNotEqual(p.zoom, "100%", "Pinching zooms below the video")
-        p.expect(strokes: 1, "A pinch is not an undo.")
+        p.expect(strokes: 1, nil, "A pinch is not an undo.")
         // The chat and back.
         p.tap("Show ChatGPT"); p.wait(0.8); picture("2-chat")
         XCTAssertTrue(p.button("Close Ask AI").exists)
@@ -56,7 +56,7 @@ import XCTest
         picture("4-side-above")
         p.tap("Video Beside Notes"); p.wait(0.8); picture("5-side-beside")
         p.draw(0.65, 0.6, 0.85, 0.63)
-        p.expect(strokes: 2, "Writing beside the video.")
+        p.expect(strokes: 2, nil, "Writing beside the video.")
         p.tap("Show ChatGPT"); p.wait(0.8); picture("6-side-beside-chat")
         XCTAssertTrue(p.button("Lasso").isHittable, "The notes stay in sight beside the chat")
         // Upright there is no room beside, so it goes above.
@@ -77,13 +77,13 @@ import XCTest
         XCTAssertTrue(p.button("Eraser").isHittable, "The palette has the main tools now")
         let before = p.ink().firstMatch.frame
         p.draw(0.3, 0.5, 0.6, 0.52); p.expect(strokes: 2)
-        p.fingers(2); p.expect(strokes: 1, "Two fingers undo without the bars.")
+        p.fingers(2); p.expect(strokes: 1, nil, "Two fingers undo without the bars.")
         p.tap("Show Toolbar"); p.wait(0.5)
         XCTAssertTrue(p.button("Options").isHittable)
         XCTAssertEqual(p.ink().firstMatch.frame.minY, before.minY, accuracy: 1, "The page stayed where it was")
         p.tap("Hide Toolbar"); p.wait(0.5)
         XCTAssertFalse(p.button("Options").exists)
-        p.pinch(1.6); XCTAssertNotEqual(p.zoom, "100%"); p.expect(strokes: 1, "A pinch is not an undo.")
+        p.pinch(1.6); XCTAssertNotEqual(p.zoom, "100%"); p.expect(strokes: 1, nil, "A pinch is not an undo.")
         // Recording stays in sight.
         p.tap("Show Toolbar"); p.tap("Record Sound"); p.wait(2)
         p.draw(0.3, 0.6, 0.6, 0.62); p.wait(1); picture("bars-3-recording")
