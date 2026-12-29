@@ -405,7 +405,7 @@ private struct Dice {
     }
 }
 
-private extension Person {
+extension Person {
     /// Covers on screen.
     var notes: Int { wait(0.5); return app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Options for '")).count }
     func has(_ title: String, within t: Double = 5) -> Bool { cover(title).waitForExistence(timeout: t) }
