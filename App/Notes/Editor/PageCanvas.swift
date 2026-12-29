@@ -176,11 +176,10 @@ final class PageCanvas: PKCanvasView {
     var middle: CGPoint { CGPoint(x: (contentOffset.x + bounds.width / 2) / zoomScale, y: (contentOffset.y + bounds.height / 2) / zoomScale) }
     var seek: ((CGRect) -> Void)?
     /// Shows what a search found, and moves to the match it is at.
-    func show(_ f: FoundMarks) {
+    func show(_ f: FoundMarks, go: () -> Bool) {
         guard f != marks.shown else { return }
-        let old = marks.shown.place
         marks.shown = f
-        guard let r = f.place, r != old else { return }
+        guard let r = f.place, go() else { return }
         // Among other pages, the page itself never scrolls.
         if isInStack { seek?(r); return }
         let z = zoomScale
@@ -241,6 +240,7 @@ final class FingerWatch: UIGestureRecognizer {
     /// Set while scrolling through pages.
     @ObservationIgnored weak var stack: PageStackView?
     private var all: [PageCanvas] { stack?.canvases ?? [canvas].compactMap { $0 } }
+    var isEditing: Bool { all.contains { $0.items.isEditing } }
     func finishEditing() { all.forEach { $0.finishEditing() } }
     func settle() { all.forEach { $0.settle?() } }
     func toolChosen(_ t: ToolState) { all.forEach { $0.toolChosen?(t) }; stack?.toolChosen(t) }

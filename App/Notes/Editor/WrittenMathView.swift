@@ -65,14 +65,15 @@ struct WrittenLine: Equatable {
 actor PageMath {
     private let math: WrittenMath
     /// Turning ink into points is slow on a full page, so it is done once for each stroke.
-    private var known: [Key: [InkStroke]] = [:]
+    private var known: [PageID: [Key: [InkStroke]]] = [:]
     private struct Key: Hashable {
-        var date: Date, seed: UInt32, count: Int, bounds: [CGFloat]
+        var date: Date, seed: UInt32, count: Int, bounds: [CGFloat], mask: CGPath?
         init(_ s: PKStroke) {
             let b = s.renderBounds, t = s.transform
             date = s.path.creationDate
             seed = s.randomSeed
             count = s.path.count
+            mask = s.mask?.cgPath
             bounds = [b.minX, b.minY, b.width, b.height, t.a, t.b, t.c, t.d]
         }
     }
@@ -82,7 +83,8 @@ actor PageMath {
         math = WrittenMath(reader: r)
     }
 
-    private func ink(_ d: PKDrawing) -> [InkStroke] {
+    private func ink(_ d: PKDrawing, _ page: PageID) -> [InkStroke] {
+        let known = self.known[page] ?? [:]
         var used: [Key: [InkStroke]] = [:], out: [InkStroke] = []
         for s in d.strokes where s.kind != .highlighter {
             let k = Key(s)
@@ -90,15 +92,16 @@ actor PageMath {
             used[k] = made
             out += made
         }
-        known = used
+        // A long note must not fill the memory.
+        if self.known.count > 12 { self.known = [:] }
+        self.known[page] = used
         return out
     }
     /// A stroke that was partly erased gives one piece for each part that is left.
     private static func points(_ s: PKStroke) -> [InkStroke] {
         guard s.path.count > 0 else { return [] }
         let start = s.path.creationDate.timeIntervalSinceReferenceDate
-        let parts = s.mask == nil ? [0...CGFloat(s.path.count - 1)] : s.maskedPathRanges
-        return parts.compactMap { part in
+        return s.visibleRanges.compactMap { part in
             var points = s.path.interpolatedPoints(in: part, by: .distance(1.5)).map { p in
                 let q = p.location.applying(s.transform)
                 return InkPoint(q.x, q.y, time: start + p.timeOffset)
@@ -113,7 +116,7 @@ actor PageMath {
 
     /// Throws only if it was cancelled, because the writing went on.
     func lines(_ page: PageID, _ d: PKDrawing, typed: [InkPage.Typed], degrees: Bool) async throws -> (lines: [WrittenLine], failed: Bool) {
-        let strokes = ink(d), found = try await math.update(page, strokes: strokes, typed: typed, degrees: degrees)
+        let strokes = ink(d, page), found = try await math.update(page, strokes: strokes, typed: typed, degrees: degrees)
         let byID = Dictionary(strokes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         func box(_ id: StrokeID) -> CGRect? {
             guard let p = byID[id]?.points, let a = p.first else { return nil }
@@ -133,13 +136,14 @@ actor PageMath {
         }
         return (out, found.readerFailed)
     }
-    /// The strokes of a drawing that are not part of a line, to replace the line with typed math.
-    func without(_ ids: Set<StrokeID>, _ d: PKDrawing) -> PKDrawing {
-        PKDrawing(strokes: d.strokes.filter { s in
+    /// The strokes of a page that are not part of a line, to replace the line with typed math. Nil if none of the line was found.
+    func without(_ ids: Set<StrokeID>, _ d: PKDrawing, on page: PageID) -> PKDrawing? {
+        let known = known[page] ?? [:], left = PKDrawing(strokes: d.strokes.filter { s in
             guard s.kind != .highlighter else { return true }
             let mine = (known[Key(s)] ?? []).map(\.id)
             return mine.isEmpty || !mine.allSatisfy(ids.contains)
         })
+        return left.strokes.count < d.strokes.count ? left : nil
     }
 }
 

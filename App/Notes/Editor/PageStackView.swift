@@ -351,6 +351,8 @@ final class PageStackView: UIView, UIScrollViewDelegate, UIPencilInteractionDele
             // The page must not move on under the tip.
             for g in [scroll.panGestureRecognizer, scroll.pinchGestureRecognizer] as [UIGestureRecognizer?] where mine.canvas?.drawingPolicy == .pencilOnly { g?.isEnabled = false; g?.isEnabled = true }
             scroll.setContentOffset(scroll.contentOffset, animated: false)
+            isFast = false
+            lastY = scroll.contentOffset.y
         }
         var typed = false
         for s in slots.values where s !== mine {
@@ -389,6 +391,8 @@ final class PageStackView: UIView, UIScrollViewDelegate, UIPencilInteractionDele
             guard let self, !self.isLeft, !self.isWriting, self.scroll.zoomScale == 1, let f = self.stack.frame(p) else { return }
             let z = self.zoom
             self.scroll.scrollRectToVisible(CGRect(x: (f.x + r.minX) * z, y: (f.y + r.minY) * z, width: r.width * z, height: r.height * z).insetBy(dx: -40, dy: -90), animated: false)
+            self.isFast = false
+            self.lastY = self.scroll.contentOffset.y
             self.place()
         }
     }

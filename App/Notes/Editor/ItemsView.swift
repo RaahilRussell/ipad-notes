@@ -226,7 +226,7 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
     private var selectedItem: Item? { page.items.first { $0.id == selected } }
     func frame(of i: Item) -> CGRect { ItemDrawing.frame(i, results[i.id]) }
     /// Shows items elsewhere for now, while they are dragged.
-    func slide(_ ids: Set<ItemID>, _ t: CGAffineTransform) { for i in ids { views[i]?.show(by: t); graphs[i]?.transform = t } }
+    func slide(_ ids: Set<ItemID>, _ t: CGAffineTransform) { for i in ids { views[i]?.show(by: t); graphs[i]?.show(by: t) } }
     private func placeBox() {
         let chosen = editing == nil ? selectedItem.flatMap { graphs[$0.id] } : nil
         for v in graphs.values where v !== chosen && v.isUserInteractionEnabled { v.isUserInteractionEnabled = false; v.keepGestures() }

@@ -97,6 +97,22 @@ import XCTest
 
     // MARK: Cases
 
+    /// A 14 wide gap in a 20 wide line stays open when the line gets thicker, and is still known after a move.
+    func testErasedGapsStayErased() throws {
+        var line = stroke(CGPoint(x: 100, y: 100), CGPoint(x: 500, y: 100), .red, width: 20)
+        line.mask = UIBezierPath(cgPath: CGPath(rect: CGRect(x: 50, y: 50, width: 243, height: 100), transform: nil).union(CGPath(rect: CGRect(x: 307, y: 50, width: 250, height: 100), transform: nil)))
+        func check(_ s: PKStroke, _ y: Int, _ why: String) {
+            let i = PKDrawing(strokes: [s]).image(from: CGRect(x: 0, y: 0, width: 600, height: 600), scale: 1)
+            let p = Pixels(size: CGSize(width: 600, height: 600)) { _ in UIColor.white.setFill(); UIRectFill(CGRect(x: 0, y: 0, width: 600, height: 600)); i.draw(at: .zero) }
+            XCTAssertTrue(Pixels.red(p.at(200, y)) && Pixels.red(p.at(400, y)) && Pixels.red(p.at(103, y)) && Pixels.red(p.at(497, y)), why + ": the line")
+            XCTAssertTrue(p.at(300, y).g > 230, why + ": the gap")
+            XCTAssertEqual(s.visibleRanges.count, 2, why)
+        }
+        check(line, 100, "as erased")
+        check(line.thickened(1.5), 100, "thicker")
+        check(line.thickened(1.5).thickened(1.5), 100, "thicker twice")
+        check(line.transformed(CGAffineTransform(translationX: 0, y: 300)), 400, "moved")
+    }
     /// Three pages with a contents list and two links join a note of one page, as one step.
     func testAddingAPDFToANote() async throws {
         let made = try XCTUnwrap(PDFDocument(data: UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { c in

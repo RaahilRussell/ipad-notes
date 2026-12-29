@@ -164,7 +164,10 @@ final class GraphView: UIView, UIGestureRecognizerDelegate {
     }
 
     /// SwiftUI draws as sharp as this says, so a graph is not blurred when the page is zoomed.
-    func sharpen(_ scale: CGFloat) { if traitOverrides.displayScale != scale { traitOverrides.displayScale = scale } }
+    func sharpen(_ scale: CGFloat) {
+        // UIKit stops the app if a setting is read before it was set.
+        if !traitOverrides.contains(UITraitDisplayScale.self) || traitOverrides.displayScale != scale { traitOverrides.displayScale = scale }
+    }
 
     // MARK: Menu
 

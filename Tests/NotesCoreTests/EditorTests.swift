@@ -260,4 +260,16 @@ private func note(_ s: String) -> Item { .sticky(StickyNote(frame: Rect(x: 0, y:
             }
         }
     }
+
+    /// Settings from a version that did not know one of them.
+    @Test func olderSettingsAreKept() throws {
+        var t = ToolState()
+        t.eraserWidth = 33
+        t.fingerDraws = true
+        var old = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(t)) as? [String: Any])
+        old["answersInk"] = nil
+        let read = try #require(ToolState(saved: JSONSerialization.data(withJSONObject: old)))
+        #expect(read == t)
+        #expect(ToolState(saved: Data("no".utf8)) == nil)
+    }
 }

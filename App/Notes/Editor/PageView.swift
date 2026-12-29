@@ -154,7 +154,7 @@ struct PageView: UIViewRepresentable {
                 setDrawing(c)
             }
             if v.page != nil { dark = v.page!.isDark(app: app); look(c); showItems() }
-            c.show(v.page == nil ? FoundMarks() : v.found)
+            c.show(v.page == nil ? FoundMarks() : v.found) { !penDown && v.app.finder.shouldGo(to: v.found) }
 
             c.topRoom = v.topRoom
             c.drawingPolicy = v.tools.fingerDraws ? .anyInput : .pencilOnly
@@ -348,8 +348,8 @@ struct PageView: UIViewRepresentable {
             commit()
             let ink = last
             Task { [weak self] in
-                let left = await math.without(l.strokes, ink)
-                guard let self, self.shown == p, self.last == ink, self.mayChange else { return }
+                let left = await math.without(l.strokes, ink, on: p)
+                guard let left, let self, self.shown == p, self.last == ink, self.mayChange else { return }
                 let m = MathLine(frame: Rect(x: Double(l.frame.minX), y: Double(l.frame.minY), width: 200, height: 30), source: l.source)
                 self.write(left) { $0.items.append(.math(m)) }
                 v.app.tools.pick(.math)

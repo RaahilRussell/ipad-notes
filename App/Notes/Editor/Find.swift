@@ -5,6 +5,8 @@ import SwiftUI
 /// What a search found on one page, in page units, and which of them it is at.
 struct FoundMarks: Equatable {
     var places: [CGRect] = [], at = 0
+    /// Goes up each time the person asks for a match. Only then may the page move.
+    var asked = 0
     var place: CGRect? { places.indices.contains(at) ? places[at] : nil }
 }
 
@@ -21,6 +23,8 @@ struct FoundMarks: Equatable {
     private var search = 0
     private var page: PageID?
     private var marks = FoundMarks()
+    @ObservationIgnored private var asks = 0
+    @ObservationIgnored private var went = 0
     /// Set by Previous Match, which comes to a page from its end.
     @ObservationIgnored private var fromEnd = false
     /// Which way to go on when a page has nothing after all, and how many pages may still be passed over.
@@ -40,6 +44,13 @@ struct FoundMarks: Equatable {
         // A title says nothing about the page.
         (direction, skips) = (1, hit.page == nil ? found.count : 0)
         search += 1
+        asks += 1
+    }
+    /// True once for each match asked for. Writing or scrolling with an open search must not pull the page back.
+    func shouldGo(to m: FoundMarks) -> Bool {
+        guard m.place != nil, m.asked != went else { return false }
+        went = m.asked
+        return true
     }
     /// Ends the search in this document, and leaves one in another alone.
     func end(_ id: DocumentID) {
@@ -75,9 +86,9 @@ struct FoundMarks: Equatable {
         isLooking = false
         let places = SearchOrder.reading((typed + rest).map { Rect($0) }).map(\.cg)
         if page == p {
-            marks = FoundMarks(places: places, at: min(marks.at, max(places.count - 1, 0)))
+            marks = FoundMarks(places: places, at: min(marks.at, max(places.count - 1, 0)), asked: asks)
         } else {
-            marks = FoundMarks(places: places, at: fromEnd ? max(places.count - 1, 0) : 0)
+            marks = FoundMarks(places: places, at: fromEnd ? max(places.count - 1, 0) : 0, asked: asks)
             page = p
             fromEnd = false
         }
@@ -87,7 +98,8 @@ struct FoundMarks: Equatable {
 
     func step(_ by: Int, in s: Session, _ app: AppState) {
         let next = marks.at + by
-        if page == s.current, marks.places.indices.contains(next) { marks.at = next; return say(s) }
+        asks += 1
+        if page == s.current, marks.places.indices.contains(next) { marks.at = next; marks.asked = asks; return say(s) }
         (direction, skips) = (by, pages.count)
         Task { await turn(by, in: s, app) }
     }
@@ -97,6 +109,7 @@ struct FoundMarks: Equatable {
             // The only page: go round on it.
             skips = 0
             marks.at = by > 0 ? 0 : max(marks.places.count - 1, 0)
+            marks.asked = asks
             return say(s)
         }
         fromEnd = by < 0

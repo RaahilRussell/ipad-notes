@@ -66,6 +66,15 @@ public struct ToolState: Hashable, Codable, Sendable {
     private var before: Tool?
     public init() {}
 
+    /// Reads saved settings. One that is new in this version gets its usual value, and the others are kept.
+    public init?(saved: Data) {
+        guard let usual = try? JSONEncoder().encode(ToolState()), var all = try? JSONSerialization.jsonObject(with: usual) as? [String: Any],
+              let old = try? JSONSerialization.jsonObject(with: saved) as? [String: Any] else { return nil }
+        all.merge(old) { $1 }
+        guard let d = try? JSONSerialization.data(withJSONObject: all), let t = try? JSONDecoder().decode(ToolState.self, from: d) else { return nil }
+        self = t
+    }
+
     public static let defaultStyles: [WritingKind: WritingStyle] = [
         .pen: WritingStyle(colors: [0x26231F, 0x1F5FA8, 0xB4472A, 0x3F7A57, 0x8A4FB0], widths: [1.6, 2.6, 5]),
         .pencil: WritingStyle(colors: [0x26231F, 0x5F5A52, 0x1F5FA8], widths: [2, 3.5, 7]),

@@ -61,7 +61,7 @@ final class AppState {
             tools.fingerDraws = ProcessInfo.processInfo.environment["NOTES_TEST_PENCIL"] != "1"
             return
         }
-        tools = UserDefaults.standard.data(forKey: "tools").flatMap { try? JSONDecoder().decode(ToolState.self, from: $0) } ?? ToolState()
+        tools = UserDefaults.standard.data(forKey: "tools").flatMap { ToolState(saved: $0) } ?? ToolState()
         scrollsPages = UserDefaults.standard.bool(forKey: "scrollsPages")
     }
 
@@ -192,12 +192,15 @@ final class AppState {
         // The note may have been closed meanwhile.
         guard model.sessions[s.id] === s else { return }
         if model.session === s { canvas.finishEditing() }
-        let was = s.current
+        let was = s.current, page = s.editor.page(was), ink = s.editor.ink(was)
         guard let first = await s.addPDF(data, name: url.deletingPathExtension().lastPathComponent, sizes: sizes, after: p) else {
             model.notice = "The PDF could not be added. Your note is as it was."
             return
         }
-        if model.session === s, s.current == was { canvas.finishEditing(); await s.show(first) }
+        guard model.session === s else { return }
+        // Someone who went on writing or typing must not find another page under the Pencil.
+        let busy = s.isDrawing || canvas.isEditing || s.editor.page(was) != page || s.editor.ink(was) != ink
+        if s.current == was, !busy { canvas.finishEditing(); await s.show(first) } else { tell("PDF added") }
     }
 
     // MARK: Links
