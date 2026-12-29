@@ -155,6 +155,46 @@ private let cases: [Case] = [
         #expect(Double(wrong.count) <= Double(all) * 0.01)
     }
 
+    /// Letters alone, with no number in the sum.
+    @Test func lettersThroughTheModel() async throws {
+        let reader = try await Real.reader.value
+        let all: [(rows: [String], answer: String)] = [
+            (["x=5", "y=3", "x+y="], "8"), (["a=2", "b=4", "a×b="], "8"), (["a=7", "b=4", "a-b="], "3"), (["x=5", "x+x="], "10"),
+            (["x=5", "y=3", "2x+3y="], "19"), (["x=5", "y=3", "x+y+2="], "10"), (["m=4", "n=6", "m+n="], "10"), (["x=6", "y=3", "x÷y="], "2"), (["x=5", "y=3", "xy="], "15"), (["x+y="], "x has no value yet"), (["a+b="], "a has no value yet"), (["x=5", "x+y="], "y has no value yet"),
+        ]
+        var right = 0, wrong: [String] = []
+        for (n, c) in all.enumerated() {
+            var seen: [String] = []
+            for seed in 0..<8 {
+                var hand = Hand(seed: UInt64(seed * 100 + n), shapes: seed % 2 == 0 ? HandShapes.a : HandShapes.b)
+                for (i, r) in c.rows.enumerated() { hand.write([.text(r)], x: 60, baseline: 150 + Double(i) * hand.size * 2.3) }
+                var p = InkPage()
+                try p.update(hand.strokes, with: reader)
+                var said = "silent"
+                switch p.lines.last?.result.verdict {
+                case .answer(let q, _)?: said = q.text(); if said == c.answer { right += 1 } else { wrong.append("\(c.rows) as \(p.lines.last?.result.source ?? "")") }
+                case .unclear?: said = "unclear"
+                case .unsolved(let t)?: said = t.message; if said == c.answer { right += 1 }
+                default: break
+                }
+                if said != c.answer, let l = p.lines.last { let r = try reader.read(hand.strokes.filter { l.line.strokes.contains($0.id) }.flatMap { l.line.sign == [$0.id] ? $0.asTwoLines : [$0] }); said += " loose \(l.line.loose.count) label \(l.line.maybeLabel.count) \(l.line.kind) (\(p.lines.count) lines: " + p.lines.map { $0.result.source ?? "-" }.joined(separator: ";") + " | " + r.prefix(2).map { "\($0.latex) \(String(format: "%.2f", $0.tokens.map(\.confidence).min() ?? 0))" }.joined(separator: ", ") + ")" }
+                seen.append(said)
+            }
+            print("LETTERS \(c.rows) want \(c.answer):", seen)
+        }
+        print("LETTERS \(right) right, wrong", wrong)
+        #expect(wrong.isEmpty)
+        #expect(right >= 80)
+        // The other way round: the sum first, the values under it.
+        var hand = Hand(seed: 2, shapes: HandShapes.a), p = InkPage()
+        for (i, r) in ["x+y=", "x=5", "y=3"].enumerated() {
+            hand.write([.text(r)], x: 60, baseline: 150 + Double(i) * hand.size * 2.3)
+            try p.update(hand.strokes, with: reader)
+        }
+        guard case .answer(let q, _)? = p.lines.first?.result.verdict else { Issue.record("\(p.lines.map(\.result))"); return }
+        #expect(q.text() == "8")
+    }
+
     /// Notes mix the two: a sum after some words is answered, and a line of words is left alone.
     @Test func sumsAfterWords() async throws {
         let reader = try await Real.reader.value

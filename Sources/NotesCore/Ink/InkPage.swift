@@ -51,7 +51,7 @@ public struct InkPage: Sendable {
             if let f = rows.last?.first, e.y - f.y < min(e.h, f.h) / 2 { rows[rows.count - 1].append(e) } else { rows.append([e]) }
         }
 
-        var above = before, out: [Line] = []
+        var above = before, out: [Line] = [], starts: [Int: [String]] = [:]
         for e in rows.flatMap({ $0.sorted { $0.x < $1.x } }) {
             switch e.entry {
             case .typed(let t): above.append(t.source)
@@ -67,9 +67,21 @@ public struct InkPage: Sendable {
                         if sum.isSure || sum.isAsking { line = rest; result = sum }
                     }
                 }
+                starts[out.count] = above
                 above += result.below
                 out.append(Line(line: line, result: result))
             }
+        }
+        // x + y = may be written before x = 5 is, further down. A letter with one value on the page has that value.
+        var setBelow: [String: [String]] = [:]
+        for l in out { if case .set(let n, _) = l.result.verdict, let s = l.result.source { setBelow[n, default: []].append(s) } }
+        for i in out.indices {
+            guard case .sum = out[i].line.kind, case .unsolved(.math(.unknownName)) = out[i].result.verdict, let before = starts[i] else { continue }
+            let known = InkJudge.names(before, degrees: degrees), more = setBelow.filter { $0.value.count == 1 && !known.contains($0.key) }.sorted { $0.key < $1.key }.flatMap(\.value)
+            guard !more.isEmpty else { continue }
+            let line = out[i].line
+            let new = judge.judge(line, try read(line.strokes, sign: line.sign), strokes: line.strokes.compactMap { byID[$0] }, above: before + more, degrees: degrees)
+            if new.isSure || new.isAsking { out[i].result = new }
         }
         kept = used
         lines = out

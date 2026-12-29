@@ -48,8 +48,8 @@ public struct InkJudge: Sendable {
     /// `above` holds the lines before this one, written and typed, in page order.
     public func judge(_ line: InkLine, _ readings: [InkReading], strokes: [InkStroke], above: [String] = [], degrees: Bool = false) -> InkResult {
         guard let best = readings.first, best.isFinished, !best.tokens.isEmpty, best.score.isFinite else { return InkResult(verdict: .silent) }
-        let known = Self.names(above, degrees: degrees), tokens = best.tokens.map(\.latex)
-        func translate(_ r: InkReading) -> InkSource? { try? LatexSource.read(r.tokens.map(\.latex), known: known, degrees: degrees) }
+        let known = Self.names(above, degrees: degrees), tokens = Self.plain(best.tokens.map(\.latex), known)
+        func translate(_ r: InkReading) -> InkSource? { try? LatexSource.read(Self.plain(r.tokens.map(\.latex), known), known: known, degrees: degrees) }
         var out = InkResult(verdict: .silent, latex: best.latex)
         // Whatever name this may set is no longer safe to use, unless it is set below.
         out.below = readings.filter(\.isFinished).compactMap { Self.nameSet($0.tokens.map(\.latex)) }.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }.map { $0 + "=?" }
@@ -67,7 +67,8 @@ public struct InkJudge: Sendable {
         if line.sign.count == 1, known.contains("z") { unsure += line.sign }
         let isUnsure = !unsure.isEmpty
         // A page of notes has many letters the reader is unsure of. A sum has a few symbols at most.
-        let mayAsk = doubts.count <= max(2, tokens.count / 3) && tokens.contains(where: LatexSource.isDigit)
+        let isLetterSum = Self.isLetterSum(tokens, known)
+        let mayAsk = doubts.count <= max(2, tokens.count / 3) && (tokens.contains(where: LatexSource.isDigit) || isLetterSum && tokens.allSatisfy { !LatexSource.isLetter($0) || known.contains($0) })
 
         let source: InkSource
         do { source = try LatexSource.read(tokens, known: known, degrees: degrees) } catch let problem as InkProblem {
@@ -93,8 +94,9 @@ public struct InkJudge: Sendable {
         case .function(let f):
             out.verdict = isUnsure ? (mayAsk ? .unclear(unsure) : .silent) : .graph(f)
             if !isUnsure { out.below = [source.text] }
-        case .error(.unknownName) where !endsInSign || !hasDigit: out.source = nil
-        case .error(let e): if hasDigit { out.verdict = isUnsure ? (mayAsk ? .unclear(unsure) : .silent) : .unsolved(.math(e)) }
+        case .error(.unknownName) where !endsInSign || !(hasDigit || isLetterSum): out.source = nil
+        // x + y = is clearly a sum, so it says which letter has no value yet.
+        case .error(let e): if hasDigit || isLetterSum && !isUnsure { out.verdict = isUnsure ? (mayAsk ? .unclear(unsure) : .silent) : .unsolved(.math(e)) }
         case .empty, .text: out.source = nil
         }
         return out
@@ -196,6 +198,28 @@ public struct InkJudge: Sendable {
     }
 
     // MARK: Is it math?
+
+    /// Letters that look the same big and small, or in Greek, are the one that has a value.
+    static func plain(_ tokens: [String], _ known: Set<String>) -> [String] {
+        let isSum = tokens.last == "="
+        return tokens.map { t in
+            let t = t == "\\chi" ? "x" : t
+            guard isSum, t.count == 1, "ckopsuvwxyz".contains(t.lowercased()), !known.contains(t) else { return t }
+            let other = t == t.lowercased() ? t.uppercased() : t.lowercased()
+            return known.contains(other) ? other : t
+        }
+    }
+    /// Single letters with signs between them, such as x + y = or a × b =. Words have letters beside each other.
+    static func isLetterSum(_ tokens: [String], _ known: Set<String>) -> Bool {
+        let signs: Set<String> = ["+", "-", "\\times", "\\cdot", "\\div", "/", "\\frac"], rest: Set<String> = ["(", ")", "{", "}", "^", "="]
+        guard tokens.last == "=", tokens.contains(where: signs.contains) else { return false }
+        for (i, t) in tokens.enumerated() {
+            if LatexSource.isLetter(t) {
+                if i > 0, LatexSource.isLetter(tokens[i - 1]), !(known.contains(t) && known.contains(tokens[i - 1])) { return false }
+            } else if !signs.contains(t), !rest.contains(t), !LatexSource.isDigit(t) { return false }
+        }
+        return tokens.contains(where: LatexSource.isLetter)
+    }
 
     /// The names that have a value after some lines.
     static func names(_ lines: [String], degrees: Bool) -> Set<String> {
