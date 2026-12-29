@@ -6,6 +6,8 @@ import Vision
 /// A handwritten word that is probably misspelled.
 struct Misspelled: Hashable {
     var word: String, guesses: [String]
+    /// The right word, if it can be corrected without asking.
+    var sure: String?
     /// Around its ink, and where the next word on the line begins.
     var frame: CGRect, room: CGFloat
     /// Its strokes, which belong to one revision of the ink only.
@@ -49,7 +51,9 @@ enum Spelling {
                     sample = Misspelled.Sample(text: other.text, strokes: other.strokes)
                     break
                 }
-                out.append(Misspelled(word: w.text, guesses: guesses, frame: ink, room: next, strokes: w.strokes, ink: id, sample: sample))
+                // A number in the row may belong to a sum.
+                let sure = row.contains { $0.text.contains(where: \.isNumber) } ? nil : CommonMistakes.sure(w.text, guesses: guesses, others: w.others)
+                out.append(Misspelled(word: w.text, guesses: guesses, sure: sure, frame: ink, room: next, strokes: w.strokes, ink: id, sample: sample))
             }
         }
         return out
@@ -162,6 +166,7 @@ enum Spelling {
         for m in mine { if let l = all.contains(m) ? m : all.first(where: { $0.prefix(2) == m.prefix(2) }), !out.contains(l) { out.append(l) } }
         return out.isEmpty ? ["en_US"] : out
     }()
+    private static let isEnglish = languages.contains { $0.hasPrefix("en") }
     static func isGood(_ w: String) -> Bool {
         let t = w.trimmingCharacters(in: .punctuationCharacters), all = NSRange(location: 0, length: t.utf16.count)
         return languages.contains { checker.rangeOfMisspelledWord(in: t, range: all, startingAt: 0, wrap: false, language: $0).location == NSNotFound }
@@ -169,11 +174,12 @@ enum Spelling {
     /// Nil if the word is fine, or if it is not sure what was written.
     static func guesses(for w: String, others: [String], isFirst: Bool = true) -> [String]? {
         // Names, short forms and codes are not looked at.
-        guard w.count > 3, isFirst || w.first?.isLowercase == true, w.allSatisfy(\.isLetter), w.dropFirst().allSatisfy(\.isLowercase), !ignored.contains(w.lowercased()), !isGood(w), !isGood(w.lowercased()) else { return nil }
+        let common = isEnglish ? CommonMistakes.fix(w) : nil
+        guard w.count > 3 || common != nil, isFirst || w.first?.isLowercase == true, w.allSatisfy(\.isLetter), w.dropFirst().allSatisfy(\.isLowercase), !ignored.contains(w.lowercased()), !isGood(w), !isGood(w.lowercased()) else { return nil }
         // Another way to read the same ink is a proper word, so the ink is hard to read and not misspelled.
-        guard !others.contains(where: { $0.count > 3 && isGood($0) }) else { return nil }
+        guard common != nil || !others.contains(where: { $0.count > 3 && isGood($0) }) else { return nil }
         if let k = known[w] { return k.isEmpty ? nil : k }
-        let near = guesses(w)
+        let near = Array(((common.map { [$0] } ?? []) + guesses(w).filter { $0 != common }).filter(PenWriter.canWrite).prefix(3))
         if known.count > 2000 { known = [:] }
         known[w] = near
         return near.isEmpty ? nil : near
@@ -182,7 +188,9 @@ enum Spelling {
         let all = checker.guesses(forWordRange: NSRange(location: 0, length: w.utf16.count), in: w, language: languages[0]) ?? []
         // "lighl" is "light" with a faint cross on its t.
         guard !all.contains(where: { looksLike($0, w) }) else { return [] }
-        return Array(all.filter { !$0.contains(" ") && PenWriter.canWrite($0) && abs($0.count - w.count) < 3 }.prefix(3))
+        // The nearest first. Those as near as each other stay in the order they came.
+        let near = all.filter { !$0.contains(" ") && PenWriter.canWrite($0) && abs($0.count - w.count) < 3 }.enumerated().map { (n: $0, w: $1, far: CommonMistakes.distance(w.lowercased(), $1.lowercased())) }
+        return Array(near.sorted { ($0.far, $0.n) < ($1.far, $1.n) }.map(\.w).prefix(4))
     }
     private static let alike: [Set<Character>] = [Set("ltifj1"), Set("oau"), Set("uvy"), Set("nhrm"), Set("ceo"), Set("gqy"), Set("bh"), Set("dl"), Set("wv"), Set("sz")]
     /// The two differ only in letters that are easily read as one another.

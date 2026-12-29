@@ -13,7 +13,7 @@ public enum Tidy {
     struct Body { var x: Double, right: Double, base: Double, slope: Double, small: Double, isSure: Bool; var middle: Double { (x + right) / 2 } }
 
     /// `words` are the words of one row, each as its strokes. `rule` is the distance between the lines on the paper and where the first one is.
-    public static func moves(_ words: [[[Point]]], strength: Double = 0.9, rule: (first: Double, step: Double)? = nil) -> [Move] {
+    public static func moves(_ words: [[[Point]]], strength: Double = 1, rule: (first: Double, step: Double)? = nil) -> [Move] {
         let bodies = words.map(body)
         let sure = bodies.compactMap { $0 }.filter(\.isSure)
         guard !sure.isEmpty else { return words.map { _ in Move() } }
@@ -30,7 +30,7 @@ public enum Tidy {
         }
         return zip(words, bodies).map { word, body in
             guard let body else { return Move() }
-            let size = body.isSure ? min(max(pow(small / body.small, 0.6 * k), 0.86), 1.16) : 1
+            let size = body.isSure ? min(max(pow(small / body.small, 0.8 * k), 0.82), 1.2) : 1
             let turn = body.isSure ? -atan(min(max(body.slope - calm, -0.2), 0.2) * k) : 0
             let to = level + calm * (body.middle - center)
             let shift = body.isSure ? min(max((to - body.base) * k, -small), small) : 0

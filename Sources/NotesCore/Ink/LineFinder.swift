@@ -194,10 +194,17 @@ public struct LineFinder: Sendable {
         guard wide < h * 2.2 else { return nil }
 
         // The sums reach up and down for tall fractions, but no further than this.
-        let near = page.between(middle - h * 5, middle + h * 5).filter { m in
+        let close = page.between(middle - h * 5, middle + h * 5).filter { m in
             // A box or circle drawn around the sum is not part of it.
             !mine.contains(m.id) && !(m.box.x < box.x && m.box.maxX > box.maxX && m.box.y < box.y && m.box.maxY > box.maxY)
         }
+        // "x = 5, y = 3" is two lines on one row.
+        let row = close.filter { $0.box.y < middle + h * 0.75 && $0.box.maxY > middle - h * 0.9 }
+        let others = row.filter { signs.contains($0.id) && abs($0.box.center.y - middle) < h * 0.6 }
+        let after = others.filter { $0.box.x > box.maxX }.map(\.box.x).min(), before = others.filter { $0.box.maxX < box.x }.map(\.box.maxX).max()
+        let end = after.flatMap { cut(row, signs, from: box.maxX, to: $0, h: h, middle: middle) }?.end ?? .infinity
+        let start = before.flatMap { cut(row, signs, from: $0, to: box.x, h: h, middle: middle) }?.start ?? -.infinity
+        let near = close.filter { $0.box.x >= start && $0.box.maxX <= end }
         let left = grow(from: box, middle: middle, h: h, near.filter { $0.box.center.x < box.center.x }, toRight: false, signs: signs)
         guard !left.isEmpty else { return nil }
         let right = grow(from: box, middle: middle, h: h, near.filter { $0.box.center.x > box.center.x }, toRight: true, signs: signs)
@@ -207,17 +214,17 @@ public struct LineFinder: Sendable {
         guard !all.contains(where: { signs.contains($0.id) }) else { return nil }
 
         // Ink further along the row, after a wide space: the sum may have started there.
-        let start = all.map(\.box.x).min()!
+        let first = all.map(\.box.x).min()!
         // More so if what was taken starts with a minus.
         let reach = h * (all.min { $0.box.x < $1.box.x }!.isLevel ? 5 : 3)
-        let before = near.filter { $0.box.maxX < start + h * 0.3 && $0.box.maxX > start - reach && $0.box.y < middle + h * 0.4 && $0.box.maxY > middle - h * 0.4 && !all.map(\.id).contains($0.id) && !($0.isUpright && $0.box.height > h * 2.6) }
+        let ahead = near.filter { $0.box.maxX < first + h * 0.3 && $0.box.maxX > first - reach && $0.box.y < middle + h * 0.4 && $0.box.maxY > middle - h * 0.4 && !all.map(\.id).contains($0.id) && !($0.isUpright && $0.box.height > h * 2.6) }
         // An underline is not part of the sum, unless something hangs from it.
         let taken = Set(all.map(\.id)), whole = all.reduce(box) { $0.union($1.box) }
-        let others = near.filter { !taken.contains($0.id) && !signs.contains($0.id) }
-        let loose = others.filter { m in
+        let rest = near.filter { !taken.contains($0.id) && !signs.contains($0.id) }
+        let loose = rest.filter { m in
             guard (all + sign).contains(where: { let g = $0.box.gaps(m.box); return g.down < h * 0.35 && g.across < h * 0.35 }) || whole.contains(m.box.center) else { return false }
             guard m.isLevel, m.box.width > h * 1.2, m.box.center.y > whole.maxY - h * 0.2 else { return true }
-            return others.contains { $0.id != m.id && !$0.isLevel && $0.box.center.y > m.box.y && $0.box.gaps(m.box).down < h * 0.5 && $0.box.gaps(m.box).across == 0 }
+            return rest.contains { $0.id != m.id && !$0.isLevel && $0.box.center.y > m.box.y && $0.box.gaps(m.box).down < h * 0.5 && $0.box.gaps(m.box).across == 0 }
         }
 
         let digits = left.filter { !$0.isLevel && $0.box.height > h * 0.6 && $0.box.height < h * 1.5 && $0.box.y < middle && $0.box.maxY > middle }
@@ -233,8 +240,21 @@ public struct LineFinder: Sendable {
             line.frame = strokes.dropFirst().reduce(strokes[0].box) { $0.union($1.box) }
         } else { line.maybeLabel = label.marks.map(\.id) }
         line.strokes = strokes.map(\.id)
-        line.loose = (loose + before.filter { m in !loose.contains { $0.id == m.id } }).map(\.id)
+        line.loose = (loose + ahead.filter { m in !loose.contains { $0.id == m.id } }).map(\.id)
         return line
+    }
+
+    /// Between two equals signs on one row: where the first line ends and the second begins. Nil without one clearly wide space.
+    private func cut(_ row: [InkMark], _ signs: Set<StrokeID>, from: Double, to: Double, h: Double, middle: Double) -> (end: Double, start: Double)? {
+        let marks = row.filter { !signs.contains($0.id) && $0.box.center.x > from && $0.box.center.x < to }.sorted { $0.box.x < $1.box.x }
+        var gaps: [(wide: Double, at: Int)] = [], edge = marks.first?.box.maxX ?? 0
+        for (i, m) in marks.enumerated().dropFirst() { gaps.append((m.box.x - edge, i)); edge = max(edge, m.box.maxX) }
+        gaps.sort { $0.wide > $1.wide }
+        guard let g = gaps.first, g.wide > h * 0.4, gaps.count < 2 || g.wide > gaps[1].wide * 1.5 else { return nil }
+        var front = marks[..<g.at]
+        // The comma between them belongs to neither.
+        if front.count > 1, let c = front.last, c.box.height < h * 0.5, c.box.width < h * 0.35, c.box.center.y > middle + h * 0.25 { front.removeLast() }
+        return (front.map(\.box.maxX).max()! + h * 0.01, marks[g.at...].map(\.box.x).min()!)
     }
 
     /// A number and a dot in front, then a wide space, as in "1. 5 + 5 =". Read as part of the sum it would be 1.5.

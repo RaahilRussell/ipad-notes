@@ -312,11 +312,12 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
                 UIAction(title: "Copy as Text") { [weak self] _ in self?.type(replacing: false) },
             ]))
         }
-        return UIMenu(children: styles + [
+        // First, because the menu hides what does not fit.
+        let erase = UIAction(title: p.strokes.isEmpty ? "Delete" : "Erase", attributes: .destructive) { [weak self] _ in self?.deletePicked() }
+        return UIMenu(children: [erase] + styles + [
             UIAction(title: "Cut") { [weak self] _ in self?.copyPicked(); self?.deletePicked() },
             UIAction(title: "Copy") { [weak self] _ in self?.copyPicked() },
             UIAction(title: "Duplicate") { [weak self] _ in self?.duplicatePicked() },
-            UIAction(title: "Delete", attributes: .destructive) { [weak self] _ in self?.deletePicked() },
         ])
     }
     /// Beside what was picked, never over it, so it can still be dragged.

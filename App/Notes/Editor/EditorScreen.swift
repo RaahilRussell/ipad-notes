@@ -102,7 +102,11 @@ struct EditorScreen: View {
             IconButton(name: "Search", symbol: "magnifyingglass", tint: tint) { showsFind = true }
                 .popover(isPresented: $showsFind) { FindPanel { showsFind = false }.frame(width: 360, height: 420) }
         case .readOnly: IconButton(name: "Read Only", symbol: app.isReading ? "pencil.slash" : "book", selected: app.isReading, tint: tint) { app.isReading.toggle() }
-        case .tool(let t): IconButton(name: t.name, symbol: t.symbol, selected: app.tools.tool == t && !app.isReading, tint: tint) { app.isReading = false; app.tools.pick(t) }
+        case .tool(let t): IconButton(name: t.name, symbol: t.symbol, selected: app.tools.tool == t && !app.isReading, tint: tint) {
+            // Tapping the chosen pen or eraser again pops out its colors and thickness.
+            if t == app.tools.tool, !app.isReading, t == .writing || t == .eraser { app.canvas.showsStyle = app.tools.palette.isTucked || !app.canvas.showsStyle; app.tools.palette.isTucked = false; return }
+            app.isReading = false; app.tools.pick(t)
+        }
         case .more:
             Menu {
                 ForEach(hidden, id: \.self) { t in Button(t.name, systemImage: t.symbol) { app.isReading = false; app.tools.pick(t) } }
@@ -153,6 +157,7 @@ struct EditorScreen: View {
             }
             Toggle("Tidy My Handwriting", isOn: Binding { app.tidiesWriting } set: { app.tidiesWriting = $0 })
             Toggle("Check Handwritten Spelling", isOn: Binding { app.checksSpelling } set: { app.checksSpelling = $0 })
+            Toggle("Fix Obvious Misspellings", isOn: Binding { app.fixesSpelling } set: { app.fixesSpelling = $0 }).disabled(!app.checksSpelling)
             Toggle("Angles in Degrees", isOn: Binding { app.tools.degrees } set: { app.tools.degrees = $0 })
             Toggle("Compact Mode", isOn: Binding { app.tools.isCompact } set: { app.tools.isCompact = $0 })
             Divider()
@@ -182,6 +187,7 @@ struct EditorScreen: View {
             .overlay {
                 if !app.isReading, !session.isReadOnly { Palette(session: session).padding(.top, app.tools.isCompact ? (app.model.tabs.count > 1 ? 116 : 72) : 8) }
             }
+            .overlay { if let tip = app.canvas.tip, !app.isReading, !session.isReadOnly { TipMenu(session: session, tip: tip) } }
             .overlay(alignment: .bottomLeading) { ZoomControl().padding(16) }
             .overlay(alignment: .bottomTrailing) { PageCount(session: session).padding(16) }
             .overlay(alignment: .bottom) { VStack(spacing: 8) { WayBack(session: session); SoundStrip(session: session); if app.finder.document == session.id { FindBar(session: session) } }.padding(.bottom, 72) }
@@ -494,6 +500,7 @@ struct Palette: View {
             .highPriorityGesture(moving(g))
             ToolMenu(session: session, isUpright: p.isUpright)
         }
+        .modifier(PopOut(edge: p.edge, isOn: app.canvas.showsStyle && (app.tools.tool == .writing || app.tools.tool == .eraser)) { StyleCard(session: session) })
         .padding(p.edge == .bottom ? .bottom : [], 72)
         .padding(.horizontal, p.isUpright ? 6 : 0)
     }
@@ -528,6 +535,86 @@ struct Palette: View {
     }
 }
 
+/// Puts something beside the palette, on the side of the page.
+private struct PopOut<Card: View>: ViewModifier {
+    let edge: PalettePlace.Edge, isOn: Bool
+    @ViewBuilder let card: () -> Card
+    func body(content: Content) -> some View {
+        let isUpright = edge == .left || edge == .right
+        let stack = isUpright ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 8))
+        stack {
+            if isOn, edge == .bottom || edge == .right { card().transition(.scale(scale: 0.9).combined(with: .opacity)) }
+            content
+            if isOn, edge == .top || edge == .left { card().transition(.scale(scale: 0.9).combined(with: .opacity)) }
+        }.animation(.spring(duration: 0.25), value: isOn)
+    }
+}
+
+/// Pops out of the chosen pen or eraser: its colors and thickness. Writing goes on beside it, and closes it.
+struct StyleCard: View {
+    @Environment(AppState.self) private var app
+    @Environment(\.colorScheme) private var scheme
+    let session: Session
+    var body: some View {
+        @Bindable var app = app
+        let s = app.tools.style, i = s.widthIndex, dark = session.editor.page(session.current)?.isDark(app: scheme == .dark) ?? false
+        VStack(alignment: .leading, spacing: 12) {
+            if app.tools.tool == .eraser {
+                Picker("Eraser Type", selection: $app.tools.eraser) { Text("Precise").tag(EraserMode.precise); Text("Whole Stroke").tag(EraserMode.stroke) }.pickerStyle(.segmented)
+                if app.tools.eraser == .precise {
+                    Text("Size \(Int(app.tools.eraserWidth))").font(.footnote)
+                    Slider(value: $app.tools.eraserWidth, in: 4...60).accessibilityLabel("Size")
+                }
+            } else {
+                if app.tools.kind == .pen { Picker("Pen Type", selection: $app.tools.penType) { ForEach(PenType.allCases, id: \.self) { Text($0.rawValue.capitalized) } }.pickerStyle(.segmented) }
+                if s.widths.indices.contains(i) {
+                    let c = Color(uiColor: s.colors.indices.contains(s.colorIndex) ? s.colors[s.colorIndex].ui(dark: dark) : .label)
+                    HStack {
+                        Text("Thickness \(s.widths[i], format: .number.precision(.fractionLength(1)))").font(.footnote)
+                        Spacer()
+                        Capsule().fill(c).frame(width: 70, height: min(s.widths[i], 24))
+                    }.frame(height: 24)
+                    Slider(value: $app.tools.style.widths[i], in: app.tools.kind == .highlighter ? 6...40 : 0.8...16).accessibilityLabel("Thickness")
+                }
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(44), spacing: 0), count: 6), alignment: .leading, spacing: 0) {
+                    ForEach(s.colors.indices, id: \.self) { i in
+                        Button { app.tools.style.pickColor(i) } label: {
+                            Circle().fill(Color(uiColor: s.colors[i].ui(dark: dark))).frame(width: 30, height: 30).overlay { Circle().stroke(Theme.small.opacity(0.4), lineWidth: 0.5) }
+                                .padding(3).overlay { Circle().stroke(i == s.colorIndex ? Theme.accent : .clear, lineWidth: 2) }.frame(width: 44, height: 44).contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityLabel("Pick Color \(i + 1)").accessibilityAddTraits(i == s.colorIndex ? .isSelected : [])
+                    }
+                }
+            }
+        }.foregroundStyle(Theme.text).padding(14).frame(width: 296).card()
+    }
+}
+
+/// The tools beside the tip of the Pencil, after a squeeze.
+struct TipMenu: View {
+    @Environment(AppState.self) private var app
+    let session: Session, tip: CGPoint
+    @State private var size = CGSize(width: 300, height: 260)
+    var body: some View {
+        GeometryReader { g in
+            let area = g.frame(in: .global), x = tip.x - area.minX, y = tip.y - area.minY
+            // Above the tip, where the hand is not. Below it if there is no room.
+            let top = y - size.height - 24 > 8 ? y - size.height - 24 : y + 24
+            VStack(spacing: 8) {
+                HStack(spacing: 0) {
+                    ForEach(WritingKind.allCases, id: \.self) { k in
+                        IconButton(name: "Quick " + k.rawValue.capitalized, symbol: k.symbol, selected: app.tools.tool == .writing && app.tools.kind == k, tint: Theme.text) { app.tools.kind = k }
+                    }
+                    IconButton(name: "Quick Eraser", symbol: Tool.eraser.symbol, selected: app.tools.tool == .eraser, tint: Theme.text) { app.tools.pick(.eraser) }
+                    IconButton(name: "Quick Lasso", symbol: Tool.lasso.symbol, selected: app.tools.tool == .lasso, tint: Theme.text) { app.tools.pick(.lasso); app.canvas.tip = nil }
+                }.padding(.horizontal, 6).card()
+                if app.tools.tool == .writing || app.tools.tool == .eraser { StyleCard(session: session) }
+            }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+            .offset(x: min(max(x - size.width / 2, 8), max(8, g.size.width - size.width - 8)), y: min(max(top, 8), max(8, g.size.height - size.height - 8)))
+        }.transition(.opacity)
+    }
+}
+
 private extension WritingKind {
     var symbol: String { self == .pen ? "pencil.tip" : self == .pencil ? "pencil" : "highlighter" }
 }
@@ -555,14 +642,14 @@ struct ToolMenu: View {
                 case .writing: tall(writing)
                 case .eraser: tall(eraser)
                 case .image: PictureMenu(session: session, isUpright: true).card()
-                case .lasso: insertSpace.card()
+                case .lasso: lassoTools.card()
                 case .text: tall(typing)
                 default: EmptyView()
                 }
             }
         }
         .frame(width: 48).padding(.vertical, 4)
-        .onChange(of: app.tools.tool) { app.canvas.addsSpace = false }
+        .onChange(of: app.tools.tool) { app.canvas.addsSpace = false; app.canvas.showsStyle = false }
     }
     private func tall(_ v: some View) -> some View {
         ViewThatFits(in: .vertical) { v; ScrollView(showsIndicators: false) { v } }.card()
@@ -575,11 +662,11 @@ struct ToolMenu: View {
             } else if app.tools.tool == .eraser {
                 ScrollView(.horizontal, showsIndicators: false) { eraser }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: app.tools.eraser == .precise ? 610 : 494).card()
             } else if app.tools.tool == .image { PictureMenu(session: session).card() }
-            else if app.tools.tool == .lasso { insertSpace.card() }
+            else if app.tools.tool == .lasso { lassoTools.card() }
             else if app.tools.tool == .text { ScrollView(.horizontal, showsIndicators: false) { typing }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: 520).card() }
         }
         .frame(height: 48).padding(.horizontal, 12)
-        .onChange(of: app.tools.tool) { app.canvas.addsSpace = false }
+        .onChange(of: app.tools.tool) { app.canvas.addsSpace = false; app.canvas.showsStyle = false }
     }
 
     /// How typed text looks. It changes the text being typed or chosen, and what is typed next.
@@ -604,6 +691,20 @@ struct ToolMenu: View {
                         .padding(3).overlay { Circle().stroke(colors[i] == s.color ? Theme.accent : .clear, lineWidth: 2) }.frame(width: 38, height: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel("Text Color \(i + 1)").accessibilityAddTraits(colors[i] == s.color ? .isSelected : [])
             }
+        }
+    }
+
+    private var lassoTools: some View {
+        row {
+            Button {
+                guard let l = app.canvas.canvas?.lasso, l.isPicking else { return app.tell("Circle something first, then tap Erase Selected") }
+                l.deletePicked()
+            } label: {
+                Group { if isUpright { Image(systemName: "trash") } else { Label("Erase Selected", systemImage: "trash") } }.font(.footnote.weight(.medium)).foregroundStyle(Theme.text)
+                    .padding(.horizontal, 14).frame(height: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("Erase Selected")
+            line
+            insertSpace
         }
     }
 
@@ -662,9 +763,12 @@ struct ToolMenu: View {
     @ViewBuilder private var kinds: some View {
         let writes = app.tools.tool == .writing
         ForEach(WritingKind.allCases, id: \.self) { k in
-            IconButton(name: k.rawValue.capitalized, symbol: k.symbol, selected: writes && app.tools.kind == k, tint: Theme.text) { app.tools.kind = k }
+            IconButton(name: k.rawValue.capitalized, symbol: k.symbol, selected: writes && app.tools.kind == k, tint: Theme.text) {
+                // Tapping the chosen one again pops out its colors and thickness.
+                if writes, app.tools.kind == k { app.canvas.showsStyle.toggle() } else { app.tools.kind = k }
+            }
         }
-        IconButton(name: "Erase", symbol: Tool.eraser.symbol, selected: !writes, tint: Theme.text) { app.tools.pick(.eraser) }
+        IconButton(name: "Erase", symbol: Tool.eraser.symbol, selected: !writes, tint: Theme.text) { if writes { app.tools.pick(.eraser) } else { app.canvas.showsStyle.toggle() } }
     }
 
     private var style: some View {

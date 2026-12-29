@@ -46,7 +46,11 @@ final class AppState {
         willSet { if newValue != scrollsPages { canvas.settle(); canvas.finishEditing() } }
         didSet { if !isTest { UserDefaults.standard.set(scrollsPages, forKey: "scrollsPages") } }
     }
-    /// Marks misspelled handwritten words. Nothing is changed unless a suggestion is chosen.
+    /// Writes obviously misspelled new words again. The others are only marked.
+    var fixesSpelling = true {
+        didSet { if !isTest { UserDefaults.standard.set(fixesSpelling, forKey: "fixesSpelling") } }
+    }
+    /// Marks misspelled handwritten words.
     var checksSpelling = true {
         didSet { if !isTest { UserDefaults.standard.set(checksSpelling, forKey: "checksSpelling") } }
     }
@@ -77,6 +81,7 @@ final class AppState {
         tools = UserDefaults.standard.data(forKey: "tools").flatMap { ToolState(saved: $0) } ?? ToolState()
         scrollsPages = UserDefaults.standard.object(forKey: "scrollsPages") as? Bool ?? true
         tidiesWriting = UserDefaults.standard.object(forKey: "tidiesWriting") as? Bool ?? true
+        fixesSpelling = UserDefaults.standard.object(forKey: "fixesSpelling") as? Bool ?? true
         checksSpelling = UserDefaults.standard.object(forKey: "checksSpelling") as? Bool ?? true
     }
 
@@ -148,15 +153,26 @@ final class AppState {
     // MARK: Undo
 
     /// A double tap or squeeze of the Pencil: to the eraser, and back to the same pen. Two parts of the screen may hear of the same tap, and it counts once.
-    func pencil(_ action: UIPencilPreferredAction, at time: TimeInterval) {
-        guard !isReading, abs(time - lastPencil) > 0.05 else { return }
+    private func isNewGesture(_ time: TimeInterval) -> Bool {
+        guard !isReading, abs(time - lastPencil) > 0.05 else { return false }
         lastPencil = time
+        return true
+    }
+    /// A double tap goes between the eraser and the last pen, whatever tool was chosen. Only Off in the iPad's settings stops it.
+    func pencilTapped(_ action: UIPencilPreferredAction, at time: TimeInterval) {
+        guard isNewGesture(time), action != .ignore else { return }
+        canvas.closeMenus()
+        tools.pick(tools.tool == .eraser ? .writing : .eraser)
+    }
+    /// A squeeze brings the tools to the tip of the Pencil, and puts them away again.
+    func pencilSqueezed(_ action: UIPencilPreferredAction, at time: TimeInterval, tip: CGPoint?) {
+        guard isNewGesture(time) else { return }
         switch action {
-        case .ignore: break
+        case .ignore, .runSystemShortcut: break
         case .switchPrevious: tools.pickPrevious()
-        // The person asked the iPad for the palette or its colors: bring it out, or put it away.
-        case .showColorPalette, .showInkAttributes, .showContextualPalette: tools.palette.isTucked.toggle()
-        default: tools.switchEraser()
+        case .switchEraser: tools.pick(tools.tool == .eraser ? .writing : .eraser)
+        default:
+            if canvas.tip != nil { canvas.tip = nil } else if let tip { canvas.showsStyle = false; canvas.tip = tip } else { tools.palette.isTucked.toggle() }
         }
     }
     @ObservationIgnored private var lastPencil: TimeInterval = -1

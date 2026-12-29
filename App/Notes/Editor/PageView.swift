@@ -474,10 +474,17 @@ struct PageView: UIViewRepresentable {
                 let found = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
                 guard !Task.isCancelled, self.spelled == new, self.canEdit else { return }
                 c.spelling.show(found)
+                // Only words written just now, one at a time. A word that was put back with undo is not corrected again.
+                if v.app.fixesSpelling, self.isQuiet, !c.lasso.isPicking, !c.items.isEditing,
+                   let m = found.first(where: { m in m.sure != nil && m.strokes.allSatisfy { ink.strokes.indices.contains($0) && self.fresh.contains(ink.strokes[$0].path.creationDate) } }), let word = m.sure {
+                    self.rewrite(m, as: word, isAsked: false)
+                }
             }
         }
         /// The misspelled word goes, and the right one comes in its place. One undo step.
-        private func rewrite(_ m: Misspelled, as word: String) {
+        /// Strokes written here since the page was opened, in words that have not been corrected.
+        private var fresh: Set<Date> = []
+        private func rewrite(_ m: Misspelled, as word: String, isAsked: Bool = true) {
             guard mayChange, !penDown, let v = view, let p = shown, m.ink == shownInk else { return }
             let ink = last, app = v.app
             Task { [weak self] in
@@ -492,8 +499,9 @@ struct PageView: UIViewRepresentable {
                     return PKDrawing(strokes: all)
                 }.value
                 guard let self, self.shown == p, self.mayChange else { return }
-                guard self.shownInk == m.ink, !self.penDown, !self.changed, self.last == ink else { return app.tell("The page changed, so “\(m.word)” was left as it is. Tap it again to correct it.") }
-                guard let made else { return app.tell("There is no good way to write “\(word)” here") }
+                guard self.shownInk == m.ink, !self.penDown, !self.changed, self.last == ink else { return isAsked ? app.tell("The page changed, so “\(m.word)” was left as it is. Tap it again to correct it.") : () }
+                for n in m.strokes { self.fresh.remove(ink.strokes[n].path.creationDate) }
+                guard let made else { return isAsked ? app.tell("There is no good way to write “\(word)” here") : () }
                 // It remembers strokes by their number, and those are others now.
                 self.canvas?.lasso.clear()
                 self.write(made) { _ in }
@@ -512,6 +520,7 @@ struct PageView: UIViewRepresentable {
             // The canvas already draws this stroke with `t`, so handing over the last one must not change the tool now.
             let t = tool ?? view?.tools
             penDown = true
+            view?.app.canvas.closeMenus()
             if changed { commit() }
             strokeTool = t
             view?.session.isDrawing = true
@@ -578,7 +587,7 @@ struct PageView: UIViewRepresentable {
                 quietly { $0.drawing = d }
             }
             if isNew, fixed == nil, t.tool == .writing, t.kind != .highlighter, d.strokes.count > last.strokes.count {
-                for s in d.strokes.suffix(d.strokes.count - last.strokes.count) { untidy.insert(s.path.creationDate) }
+                for s in d.strokes.suffix(d.strokes.count - last.strokes.count) { untidy.insert(s.path.creationDate); fresh.insert(s.path.creationDate) }
                 tidySoon()
             }
             if !isNew { v.session.change { $0.edit(p) { $0.items.removeAll { gone.contains($0.id) } } } } else {
@@ -726,10 +735,10 @@ struct PageView: UIViewRepresentable {
         func scrollViewDidEndZooming(_ s: UIScrollView, with view: UIView?, atScale scale: CGFloat) { canvas?.zoomEnded() }
 
         func pencilInteraction(_ i: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
-            view?.app.pencil(UIPencilInteraction.preferredTapAction, at: tap.timestamp)
+            view?.app.pencilTapped(UIPencilInteraction.preferredTapAction, at: tap.timestamp)
         }
         func pencilInteraction(_ i: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
-            if squeeze.phase == .ended { view?.app.pencil(UIPencilInteraction.preferredSqueezeAction, at: squeeze.timestamp) }
+            if squeeze.phase == .ended { view?.app.pencilSqueezed(UIPencilInteraction.preferredSqueezeAction, at: squeeze.timestamp, tip: squeeze.hoverPose.flatMap { p in i.view.map { $0.convert(p.location, to: nil) } }) }
         }
     }
 }

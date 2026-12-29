@@ -48,7 +48,7 @@ enum Tidying {
     private static func smooth(_ s: PKStroke) -> PKStroke {
         // A partly erased stroke has a mask that belongs to its old shape.
         guard s.mask == nil, s.path.count > 4 else { return s }
-        let old = Array(s.path), new = Tidy.smooth(old.map { Point($0.location.x, $0.location.y) })
+        let old = Array(s.path), new = Tidy.smooth(Tidy.smooth(old.map { Point($0.location.x, $0.location.y) }, amount: 0.8), amount: 0.8)
         let made = zip(old, new).map { o, n in PKStrokePoint(location: CGPoint(x: n.x, y: n.y), timeOffset: o.timeOffset, size: o.size, opacity: o.opacity, force: o.force, azimuth: o.azimuth, altitude: o.altitude) }
         return PKStroke(ink: s.ink, path: PKStrokePath(controlPoints: made, creationDate: s.path.creationDate), transform: s.transform, mask: nil, randomSeed: s.randomSeed)
     }

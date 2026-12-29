@@ -137,4 +137,42 @@ import XCTest
         try? await Task.sleep(for: .seconds(3))
         XCTAssertTrue(app.canvas.canvas?.spelling.words.isEmpty == true)
     }
+
+    /// An obvious mistake just written is corrected without asking, in one undo step, and not again after the undo. What was there before stays.
+    func testObviousMistakesAreCorrectedOnce() async throws {
+        setenv("NOTES_TEST_LIBRARY", UUID().uuidString, 1)
+        let app = AppState()
+        app.model.indexDelay = 1000
+        app.tidiesWriting = false
+        await app.start()
+        let window = UIWindow(windowScene: UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first!)
+        window.rootViewController = UIHostingController(rootView: RootView().environment(app))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let made = await app.model.create(title: "Fix", pages: [Page()]), s = try XCTUnwrap(made), page = s.current
+        func dated(_ d: PKDrawing, _ from: Double, _ down: CGFloat) -> [PKStroke] {
+            d.strokes.enumerated().map { n, s in PKStroke(ink: s.ink, path: PKStrokePath(controlPoints: Array(s.path), creationDate: Date(timeIntervalSince1970: from + Double(n))), transform: CGAffineTransform(translationX: 0, y: down)) }
+        }
+        let old = dated(try Self.ink(["keep them seperate today"]), 1000, 400)
+        s.setDrawing(PKDrawing(strokes: old), on: page)
+        try await Task.sleep(for: .seconds(1))
+        let c = try XCTUnwrap(app.canvas.canvas)
+        func write(_ k: PKStroke) { c.delegate?.canvasViewDidBeginUsingTool?(c); c.drawing = PKDrawing(strokes: c.drawing.strokes + [k]); c.delegate?.canvasViewDidEndUsingTool?(c) }
+        func bounds() -> [CGRect] { s.drawing(page)!.strokes.map(\.renderBounds) }
+        for k in dated(try Self.ink(["the letter you recieve"]), 5000, 0) { write(k); try await Task.sleep(for: .seconds(0.03)) }
+        let before = bounds()
+        for _ in 0..<400 where bounds() == before { try await Task.sleep(for: .seconds(0.05)) }
+        let after = bounds()
+        XCTAssertNotEqual(after, before, "nothing was corrected")
+        XCTAssertEqual(Array(after.prefix(old.count)), Array(before.prefix(old.count)), "older writing changed")
+        let words = Spelling.read(s.drawing(page)!, CGSize(width: 816, height: 1056)).flatMap { $0 }.map { $0.text.lowercased() }
+        XCTAssertTrue(words.contains("receive"), "\(words)")
+        let shot = XCTAttachment(image: UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) })
+        shot.name = "corrected"; shot.lifetime = .keepAlways; add(shot)
+        app.undo(s)
+        XCTAssertEqual(bounds().count, before.count)
+        try await Task.sleep(for: .seconds(7))
+        XCTAssertEqual(bounds().count, before.count, "it was corrected again after the undo")
+        XCTAssertFalse(c.spelling.words.isEmpty, "it is still marked")
+    }
 }

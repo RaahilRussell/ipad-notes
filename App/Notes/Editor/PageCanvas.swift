@@ -256,6 +256,10 @@ final class FingerWatch: UIGestureRecognizer {
     var zoom: CGFloat = 1
     /// Insert Space is on, for one drag.
     var addsSpace = false
+    /// What pops out of the chosen pen or eraser, and the tools at the tip of the Pencil, in the window.
+    var showsStyle = false
+    var tip: CGPoint?
+    func closeMenus() { if showsStyle { showsStyle = false }; if tip != nil { tip = nil } }
     func step(_ by: CGFloat) {
         let z = (zoom * 100 + by * 100).rounded() / 100
         if let stack { stack.setRelativeZoom(z) } else { canvas?.setRelativeZoom(z) }

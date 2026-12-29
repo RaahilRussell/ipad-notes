@@ -185,6 +185,32 @@ private let cases: [Case] = [
         print("LETTERS \(right) right, wrong", wrong)
         #expect(wrong.isEmpty)
         #expect(right >= 80)
+        // Both values on one row, close together, far apart or with a comma.
+        for (g, between) in [[Written.gap(1.0)], [.gap(2)], [.gap(3.5)], [.text(","), .gap(0.8)]].enumerated() {
+            var seen: [String] = []
+            for seed in 0..<8 {
+                var hand = Hand(seed: UInt64(seed + 700), shapes: seed % 2 == 0 ? HandShapes.a : HandShapes.b)
+                hand.write([.text("x=5")] + between + [.text("y=5")], x: 60, baseline: 150)
+                hand.write([.text("y+x=")], x: 60, baseline: 150 + hand.size * 2.4)
+                var p = InkPage()
+                try p.update(hand.strokes, with: reader)
+                if case .answer(let q, _)? = p.lines.last?.result.verdict { seen.append(q.text()) } else { seen.append("\(p.lines.map { "\($0.result.source ?? "-") \($0.result.verdict)".prefix(60) })") }
+            }
+            print("LETTERS one row \(g):", seen)
+            #expect(seen.filter { $0 == "10" }.count >= 6)
+        }
+        for (ink, want) in [([Written.text("x"), .raised([.text("2")]), .text("=")], "25"), ([.text("x"), .raised([.text("2")]), .text("+y=")], "30"), ([.text("2(x+y)=")], "20"), ([.over([.text("x+y")], [.text("2")]), .text("=")], "5"), ([.root([.text("x×y")]), .text("=")], "5"), ([.text("3x-y=")], "10"), ([.text("y+x=")], "10")] {
+            var seen: [String] = []
+            for seed in 0..<8 {
+                var hand = Hand(seed: UInt64(seed + 800), shapes: seed % 2 == 0 ? HandShapes.a : HandShapes.b)
+                hand.write([.text("x=5")], x: 60, baseline: 150); hand.write([.text("y=5")], x: 60, baseline: 150 + hand.size * 2.3)
+                hand.write(ink, x: 60, baseline: 150 + hand.size * 5.4)
+                var p = InkPage()
+                try p.update(hand.strokes, with: reader)
+                if case .answer(let q, _)? = p.lines.last?.result.verdict { seen.append(q.text()); #expect(q.text() == want) } else { if let l = p.lines.last { let r = try reader.read(hand.strokes.filter { l.line.strokes.contains($0.id) }.flatMap { l.line.sign == [$0.id] ? $0.asTwoLines : [$0] }); print("LETTERS why", r.prefix(2).map(\.latex), l.line.loose.count, l.line.strokes.count, hand.strokes.count) }; seen.append("\(p.lines.last?.result.source ?? "-") \(p.lines.last.map { "\($0.result.verdict)" } ?? "")") }
+            }
+            print("LETTERS want \(want):", seen)
+        }
         // The other way round: the sum first, the values under it.
         var hand = Hand(seed: 2, shapes: HandShapes.a), p = InkPage()
         for (i, r) in ["x+y=", "x=5", "y=3"].enumerated() {

@@ -100,6 +100,47 @@ import XCTest
         return Look(ink: l.ink.map(f), items: l.items.map(f))
     }
 
+    /// What was circled is erased in one tap, from the menu and from the palette's button, and comes back with one undo.
+    func testErasingWhatWasCircled() async throws {
+        let before = now
+        loop(CGRect(x: 60, y: 260, width: 340, height: 60))
+        XCTAssertTrue(c.lasso.isPicking)
+        let menu = try XCTUnwrap(c.lasso.editMenuInteraction(UIEditMenuInteraction(delegate: nil), menuFor: UIEditMenuConfiguration(identifier: nil, sourcePoint: .zero), suggestedActions: []))
+        XCTAssertEqual((menu.children.first as? UIAction)?.title, "Erase")
+        c.lasso.deletePicked()
+        await same(Look(ink: before.ink.filter { ![4, 5].contains($0.id) }, items: before.items), "erased")
+        app.undo(s); await same(before, "one undo")
+    }
+
+    /// A double tap goes between eraser and pen from any tool, with the same color and thickness. A squeeze brings the tools to the tip.
+    func testPencilGestures() async throws {
+        app.tools.kind = .highlighter; app.tools.style.pickColor(2); app.tools.style.pickWidth(2)
+        let style = app.tools.style
+        var t = 100.0
+        let window = try XCTUnwrap(window)
+        func tap(_ a: UIPencilPreferredAction) { t += 1; app.pencilTapped(a, at: t) }
+        for a in [UIPencilPreferredAction.switchEraser, .switchPrevious, .showColorPalette, .showInkAttributes, .showContextualPalette] {
+            for start in [Tool.lasso, .text, .writing] {
+                app.tools.pick(start)
+                tap(a); XCTAssertEqual(app.tools.tool, .eraser)
+                tap(a); XCTAssertEqual(app.tools.tool, .writing); XCTAssertEqual(app.tools.kind, .highlighter); XCTAssertEqual(app.tools.style, style)
+            }
+        }
+        app.pencilTapped(.switchEraser, at: t); XCTAssertEqual(app.tools.tool, .writing, "the same tap heard twice counts once")
+        tap(.ignore); XCTAssertEqual(app.tools.tool, .writing)
+        app.pencilSqueezed(.showContextualPalette, at: 500, tip: CGPoint(x: 500, y: 700))
+        XCTAssertNotNil(app.canvas.tip)
+        await pause(600)
+        let shot = XCTAttachment(image: UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) })
+        shot.name = "tip menu"; shot.lifetime = .keepAlways; add(shot)
+        app.pencilSqueezed(.showContextualPalette, at: 501, tip: CGPoint(x: 500, y: 700)); XCTAssertNil(app.canvas.tip)
+        app.canvas.showsStyle = true
+        await pause(600)
+        let pop = XCTAttachment(image: UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) })
+        pop.name = "pen menu"; pop.lifetime = .keepAlways; add(pop)
+        app.canvas.closeMenus()
+    }
+
     /// Ink turns around its middle by the round handle, in one step.
     func testTurningInk() async throws {
         let before = now
