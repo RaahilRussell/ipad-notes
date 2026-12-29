@@ -31,6 +31,9 @@ public struct InkResult: Sendable {
     public var source: String?, latex: String?
     /// What lines below must know. If `x = …` could not be read, an older x must not be used either.
     public var below: [String] = []
+
+    var isSure: Bool { switch verdict { case .answer, .set, .graph: true; default: false } }
+    var isAsking: Bool { if case .unclear = verdict { true } else { false } }
 }
 
 /// Decides if a reading is sure enough to answer. When in doubt it says so, or says nothing.

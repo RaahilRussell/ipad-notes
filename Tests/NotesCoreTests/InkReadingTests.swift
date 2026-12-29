@@ -155,6 +155,34 @@ private let cases: [Case] = [
         #expect(Double(wrong.count) <= Double(all) * 0.01)
     }
 
+    /// Notes mix the two: a sum after some words is answered, and a line of words is left alone.
+    @Test func sumsAfterWords() async throws {
+        let reader = try await Real.reader.value
+        let words = "total cost area force mass time homework answer left milk trip light price speed weight".split(separator: " ").map(String.init)
+        let sums = [("5+5=", "10"), ("12-7=", "5"), ("3×4=", "12"), ("36+48=", "84"), ("2.5+1=", "3.5"), ("(3+4)×2=", "14")]
+        var right = 0, silent = 0, unclear = 0, wrong: [String] = [], alone = 0
+        for seed in 0..<(isFull ? 300 : 36) {
+            var r = SeededRandom(seed: UInt64(seed) + 900), hand = Hand(seed: UInt64(seed) + 70_000, shapes: seed % 2 == 0 ? HandShapes.a : HandShapes.b)
+            let (sum, answer) = sums[seed % sums.count], word = words.randomElement(using: &r)!, more = words.randomElement(using: &r)!
+            let gap = [0.5, 0.9, 1.6, 2.4][seed / 6 % 4]
+            hand.write([.text(seed % 3 == 0 ? word + " " + more : word), .gap(gap), .text(sum)], x: 60, baseline: 100)
+            var p = InkPage()
+            try p.update(hand.strokes, with: reader)
+            var plain = InkPage(), same = Hand(seed: UInt64(seed) + 70_000, shapes: seed % 2 == 0 ? HandShapes.a : HandShapes.b)
+            same.write([.text(sum)], x: 60, baseline: 100)
+            try plain.update(same.strokes, with: reader)
+            if case .answer? = plain.lines.first?.result.verdict { alone += 1 }
+            switch p.lines.first?.result.verdict {
+            case .answer(let q, _)?: if q.text() == answer { right += 1 } else { wrong.append("\(word) \(sum) as \(p.lines[0].result.source ?? "")") }
+            case nil, .silent?: silent += 1
+            default: unclear += 1
+            }
+        }
+        print("Sums after words: \(right) right, \(silent) silent, \(unclear) unclear or not solved, \(wrong.count) wrong; without the words \(alone) answered", wrong)
+        #expect(wrong.isEmpty)
+        #expect(Double(right) > Double(alone) * 0.6)
+    }
+
     @Test(.enabled(if: isFull)) func oneLineAtATime() async throws {
         let folder = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../App/Notes/MathReader").standardizedFileURL
         let e = try await MLModel.compileModel(at: folder.appending(path: "MathEncoder.mlpackage")), d = try await MLModel.compileModel(at: folder.appending(path: "MathDecoder.mlpackage"))

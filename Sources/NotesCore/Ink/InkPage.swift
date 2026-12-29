@@ -55,12 +55,17 @@ public struct InkPage: Sendable {
         for e in rows.flatMap({ $0.sorted { $0.x < $1.x } }) {
             switch e.entry {
             case .typed(let t): above.append(t.source)
-            case .written(let line):
-                let result: InkResult
+            case .written(var line):
+                var result: InkResult
                 if case .column(let parts) = line.kind {
                     result = judge.judgeColumn(line, try parts.map { try read($0) }, above: above, degrees: degrees)
                 } else {
-                    result = judge.judge(line, try read(line.strokes, sign: line.sign), strokes: line.strokes.compactMap { byID[$0] }, above: above, degrees: degrees)
+                    let first = try read(line.strokes, sign: line.sign)
+                    result = judge.judge(line, first, strokes: line.strokes.compactMap { byID[$0] }, above: above, degrees: degrees)
+                    if !result.isSure, !line.loose.isEmpty || WordsBefore.mayBe(in: first), let rest = try WordsBefore.removed(from: line, strokes, known: InkJudge.names(above, degrees: degrees), read: { try read($0) }) {
+                        let sum = judge.judge(rest, try read(rest.strokes, sign: rest.sign), strokes: rest.strokes.compactMap { byID[$0] }, above: above, degrees: degrees)
+                        if sum.isSure || sum.isAsking { line = rest; result = sum }
+                    }
                 }
                 above += result.below
                 out.append(Line(line: line, result: result))
