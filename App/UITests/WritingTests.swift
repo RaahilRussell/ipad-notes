@@ -52,6 +52,7 @@ import XCTest
         p.draw(0.2, 0.4, 0.7, 0.4); p.draw(0.2, 0.5, 0.7, 0.5)
         p.expect(strokes: 2)
         for s in [1.6, 3, 0.6] { p.pinch(s); p.expect(strokes: 2, nil, "Pinch by \(s).") }
+        p.tap(p.zoom)     // XCTest cannot place two fingers on a page zoomed past the screen
         p.fingers(2); p.expect(strokes: 1, nil, "A real tap still undoes.")
     }
     /// W13, W14, W37: pinching and many-finger taps leave no dots, and never clear redo.
