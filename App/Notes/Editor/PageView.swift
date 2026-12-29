@@ -675,7 +675,7 @@ struct PageView: UIViewRepresentable {
             }
         }
         private func held() {
-            guard penDown, track.count > 6, let c = canvas, let v = view, let p = shown, let t = strokeTool ?? tool,
+            guard penDown, track.count > 6, let v = view, let p = shown, let t = strokeTool ?? tool,
                   let s = Geometry.shape(from: track, width: t.style.width, color: t.style.color) else { return }
             track = []
             dropStroke()

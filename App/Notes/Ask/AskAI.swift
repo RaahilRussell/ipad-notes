@@ -317,6 +317,7 @@ final class AskAI {
             sheet = .answer(a)
         }
     }
+    func forgetCopy() { hasCopy = false }
     func added() { sheet = nil; hasCopy = false; if !isBusy { clear() } }
 
     // MARK: Buttons
