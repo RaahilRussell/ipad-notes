@@ -4,7 +4,7 @@
 
 Continue here. It holds everything from `claude/letters-in-math` (fcf45a4), the finished recording and transcripts, and the **Ask AI sidebar**. The spec is [docs/ask-ai-spec.md](docs/ask-ai-spec.md). All of it was made in the cloud: the core tests pass on Linux and the app compiles on a GitHub Mac, but **nothing here has run on a simulator or an iPad.**
 
-**Install file.** Change `.github/build-request` and push. A GitHub Mac makes `Notes.ipa` in about 2 minutes and keeps it as a draft release. The account has few free Mac minutes, so do this sparingly and never turn on paid usage.
+**Install file.** Change `.github/build-request` and push. A GitHub Mac makes `Notes.ipa` in about 2 minutes and keeps it with the run on the Actions page for 7 days. (Runs 6, 9 and 10 also made draft releases. That step is gone, because cloud sessions are not allowed to make releases. The drafts can be deleted.) A cloud session can download the file only if its network allows `*.blob.core.windows.net`. The account has few free Mac minutes, so do this sparingly and never turn on paid usage.
 
 **SideStore puts its copy beside the one installed by cable.** It adds the team's ID to `private.notes.ipad` (`FetchProvisioningProfilesOperation.swift` in AltStore, which SideStore is made from). So it starts empty, and the cable copy with the real notes stays. The file is named "Notes 2" to keep them apart (`NOTES_NAME`). Never delete the cable copy.
 

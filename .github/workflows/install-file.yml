@@ -6,7 +6,7 @@ on:
     branches: [claude/project-thread-juy10f]
     paths: [.github/build-request]
 permissions:
-  contents: write      # only to keep the file in a draft release of this private repository
+  contents: read
 concurrency:
   group: install-file
   cancel-in-progress: true
@@ -25,8 +25,9 @@ jobs:
           NOTES_NAME="Notes 2" tools/make-ipa.sh || { grep -E "error:|warning: unre" -A3 build/ipa.log | head -120; tail -30 build/ipa.log; exit 1; }
           grep -E "App/Notes/.*warning:" build/ipa.log | sort -u | head -40 || true
           shasum -a 256 build/Notes.ipa
-      # A draft makes no tag, and only people who can change this repository see it.
-      - name: Keep in a draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "install-${GITHUB_RUN_NUMBER}" build/Notes.ipa --draft --title "Install file ${GITHUB_RUN_NUMBER}" --notes "Commit ${GITHUB_SHA}. Not tried on a simulator or an iPad." --target "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Notes-ipa
+          path: build/Notes.ipa
+          retention-days: 7
+          compression-level: 0
