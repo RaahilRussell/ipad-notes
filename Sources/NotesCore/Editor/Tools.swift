@@ -108,20 +108,21 @@ public struct ToolState: Hashable, Codable, Sendable {
 
 /// Which buttons fit in the main bar.
 public struct BarLayout: Hashable, Sendable {
-    public enum Button: Hashable, Sendable { case pages, search, readOnly, tool(Tool), more, addPage, share, options }
+    public enum Button: Hashable, Sendable { case pages, search, readOnly, tool(Tool), more, record, addPage, share, options }
     public static let buttonWidth = 44.0, margin = 12.0, gap = 16.0
     public var left: [Button], center: [Button], right: [Button]
     /// Tools behind ⌄.
     public var hidden: [Tool]
 
     public init(width: Double, tools: [Tool] = Tool.finished) {
-        var left: [Button] = [.pages, .search, .readOnly], right: [Button] = [.addPage, .share, .options]
+        var left: [Button] = [.pages, .search, .readOnly], right: [Button] = [.record, .addPage, .share, .options]
         let always: [Tool] = [.lasso, .writing, .eraser]
         func room() -> Int {
             // The tools stay centered, so the wider side counts twice.
             let side = Double(max(left.count, right.count)) * Self.buttonWidth + Self.margin + Self.gap
             return Int((width - 2 * side) / Self.buttonWidth)
         }
+        if room() < tools.count { right.removeFirst() }
         // On a narrow screen, side buttons go before the three main tools do.
         if room() < always.count + 1 { right = [.addPage, .options] ; left = [.pages, .readOnly] }
         if room() < always.count + 1 { right = [.options]; left = [.pages] }
