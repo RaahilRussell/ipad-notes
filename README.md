@@ -16,4 +16,4 @@ A private iPad notes app: Goodnotes' layout, typed and handwritten math that sol
 
 **Run the tests:** `swift test` on a Mac, or `powershell -File tools/test-windows.ps1` on Windows.
 
-**Work by others:** the handwriting model in `App/Notes/MathReader/` is Professor Euler's, under CC BY-NC-SA 4.0. It may not be used in anything sold. Parts of the editor follow OpenLeaf (GPL-3) and OwlLuna (MIT); see `ThirdParty/`.
+**Work by others:** the handwriting model in `App/Notes/MathReader/` is Professor Euler's, under CC BY-NC-SA 4.0. It may not be used in anything sold. The model in `App/Notes/PenWriter/` that writes a corrected word is Evgenii Dolotov's (MIT), trained on research data, so it is for private use. Parts of the editor follow OpenLeaf (GPL-3) and OwlLuna (MIT); see `ThirdParty/`.

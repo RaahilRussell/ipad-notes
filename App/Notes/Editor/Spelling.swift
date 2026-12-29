@@ -22,8 +22,10 @@ enum Spelling {
     private struct Word { var text: String, others: [String], box: CGRect, strokes: [Int] = [] }
 
     /// `avoid` is where there is math.
-    static func find(_ d: PKDrawing, size: CGSize, ink id: InkID?, avoid: [CGRect]) async -> [Misspelled] {
+    static func find(_ d: PKDrawing, size: CGSize, ink id: InkID?, avoid: [CGRect], items: [CGRect] = []) async -> [Misspelled] {
         let rows = autoreleasepool { () -> [[Word]] in read(d, size) }
+        if Task.isCancelled { return [] }
+        let boxes = d.strokes.map(\.renderBounds)
         var out: [Misspelled] = []
         let signs = Set("=+×÷√")
         for row in rows {
@@ -32,9 +34,13 @@ enum Spelling {
             if isMath { continue }
             for (i, w) in row.enumerated() {
                 if Task.isCancelled { return [] }
-                guard !w.strokes.isEmpty, let guesses = await SpellingRules.guesses(for: w.text, others: w.others) else { continue }
-                let next = i + 1 < row.count ? row[i + 1].box.minX - w.box.height * 0.25 : size.width - 12
-                let ink = w.strokes.reduce(CGRect.null) { $0.union(d.strokes[$1].renderBounds) }
+                guard !w.strokes.isEmpty, let guesses = await SpellingRules.guesses(for: w.text, others: w.others, isFirst: i == 0) else { continue }
+                let ink = w.strokes.reduce(CGRect.null) { $0.union(boxes[$1]) }, own = Set(w.strokes)
+                // The new word must stop before whatever is to the right of the old one, also a drawing or a text box.
+                var next = i + 1 < row.count ? row[i + 1].box.minX - w.box.height * 0.25 : size.width - 12
+                for b in boxes.enumerated().filter({ !own.contains($0.offset) }).map(\.element) + items where b.minY < ink.maxY && b.maxY > ink.minY && b.maxX > ink.maxX {
+                    next = min(next, max(b.minX, ink.maxX) - w.box.height * 0.15)
+                }
                 var sample: Misspelled.Sample?
                 let near = row.indices.filter { $0 != i }.sorted { abs($0 - i) < abs($1 - i) }
                 for o in near {
@@ -68,6 +74,7 @@ enum Spelling {
             }
         }
         // Each stroke belongs to the word it is most in. One that is in two words means that neither can be changed.
+        // So does a line under or through a word, a ring around it, or a stroke that is only partly in it.
         var shared: [(Int, Int)] = []
         for (n, s) in d.strokes.enumerated() where s.kind != .highlighter {
             let b = s.renderBounds
@@ -76,13 +83,25 @@ enum Spelling {
                 for j in out[i].indices {
                     let o = out[i][j].box.insetBy(dx: -2, dy: -4).intersection(b)
                     guard !o.isNull else { continue }
-                    let part = o.width / max(b.width, 1) * min(1, o.height / max(b.height, 1) + 0.3)
+                    let part = o.width / max(b.width, 1) * o.height / max(b.height, 1), w = out[i][j].box
+                    if part > 0.1, part < 0.45 || b.width > max(b.height * 4, w.width * 0.5) || b.width > w.width * 0.8 && b.height > w.height * 1.35 { shared.append((i, j)); continue }
                     if part > best?.part ?? 0 { second = best; best = (i, j, part) } else if part > second?.part ?? 0 { second = (i, j, part) }
                 }
             }
-            guard let best, best.part > 0.3 else { continue }
+            guard let best, best.part >= 0.45 else { continue }
             out[best.row][best.word].strokes.append(n)
             if let second, second.part > 0.25 { shared += [(best.row, best.word), (second.row, second.word)] }
+        }
+        // A ring ends where it began, with other strokes of the word inside.
+        for i in out.indices {
+            for j in out[i].indices {
+                let all = out[i][j].strokes
+                for n in all where all.count > 2 {
+                    let s = d.strokes[n], b = s.renderBounds
+                    guard let from = s.path.first?.location.applying(s.transform), let to = s.path.last?.location.applying(s.transform), hypot(from.x - to.x, from.y - to.y) < b.width * 0.35 else { continue }
+                    if all.filter({ $0 != n && b.contains(CGPoint(x: d.strokes[$0].renderBounds.midX, y: d.strokes[$0].renderBounds.midY)) }).count > 1, b.width > out[i][j].box.width * 0.5 { shared.append((i, j)) }
+                }
+            }
         }
         for (i, j) in shared { out[i][j].strokes = [] }
         return out
@@ -92,7 +111,7 @@ enum Spelling {
     static func rewrite(_ m: Misspelled, as word: String, in d: PKDrawing, writer: PenWriter) -> [PKStroke]? {
         guard let model = m.strokes.first.map({ d.strokes[$0] }) else { return nil }
         // The body of the word says how tall the writing is, without the thickness of the pen.
-        let thick = model.path.first?.size.width ?? 2, box = m.frame.insetBy(dx: thick / 2, dy: thick / 2)
+        let t = model.transform, thick = (model.path.first?.size.width ?? 2) * sqrt(abs(t.a * t.d - t.b * t.c)), box = m.frame.insetBy(dx: thick / 2, dy: thick / 2)
         func points(_ list: [Int]) -> [[Point]] { list.map { n in let s = d.strokes[n]; return s.path.interpolatedPoints(by: .distance(2)).map { let p = $0.location.applying(s.transform); return Point(p.x, p.y) } } }
         let shown = m.sample.map { (text: $0.text, strokes: points($0.strokes)) }
         for seed in 0..<6 {
@@ -129,27 +148,38 @@ enum Spelling {
 @MainActor enum SpellingRules {
     private static let checker = UITextChecker(), key = "SpellingIgnored"
     private static var ignored: Set<String> { Set(UserDefaults.standard.stringArray(forKey: key) ?? []) }
-    static func ignore(_ w: String) { UserDefaults.standard.set(Array(ignored.union([w.lowercased()])).sorted(), forKey: key) }
+    static func ignore(_ w: String) { known = [:]; UserDefaults.standard.set(Array(ignored.union([w.lowercased()])).sorted(), forKey: key) }
+    /// Words already looked up, because the whole page is read again after each pause.
+    private static var known: [String: [String]] = [:]
 
-    private static var language: String {
+    /// Every language this person uses, their first one first.
+    private static let languages: [String] = {
         let all = UITextChecker.availableLanguages, mine = Locale.preferredLanguages.map { $0.replacingOccurrences(of: "-", with: "_") }
-        return mine.first(where: all.contains) ?? mine.compactMap { m in all.first { $0.prefix(2) == m.prefix(2) } }.first ?? "en_US"
-    }
+        var out: [String] = []
+        for m in mine { if let l = all.contains(m) ? m : all.first(where: { $0.prefix(2) == m.prefix(2) }), !out.contains(l) { out.append(l) } }
+        return out.isEmpty ? ["en_US"] : out
+    }()
     static func isGood(_ w: String) -> Bool {
-        let t = w.trimmingCharacters(in: .punctuationCharacters)
-        return checker.rangeOfMisspelledWord(in: t, range: NSRange(location: 0, length: t.utf16.count), startingAt: 0, wrap: false, language: language).location == NSNotFound
+        let t = w.trimmingCharacters(in: .punctuationCharacters), all = NSRange(location: 0, length: t.utf16.count)
+        return languages.contains { checker.rangeOfMisspelledWord(in: t, range: all, startingAt: 0, wrap: false, language: $0).location == NSNotFound }
     }
     /// Nil if the word is fine, or if it is not sure what was written.
-    static func guesses(for w: String, others: [String]) -> [String]? {
+    static func guesses(for w: String, others: [String], isFirst: Bool = true) -> [String]? {
         // Names, short forms and codes are not looked at.
-        guard w.count > 3, w.allSatisfy(\.isLetter), w.dropFirst().allSatisfy(\.isLowercase), !ignored.contains(w.lowercased()), !isGood(w), !isGood(w.lowercased()) else { return nil }
+        guard w.count > 3, isFirst || w.first?.isLowercase == true, w.allSatisfy(\.isLetter), w.dropFirst().allSatisfy(\.isLowercase), !ignored.contains(w.lowercased()), !isGood(w), !isGood(w.lowercased()) else { return nil }
         // Another way to read the same ink is a proper word, so the ink is hard to read and not misspelled.
         guard !others.contains(where: { $0.count > 3 && isGood($0) }) else { return nil }
-        let all = checker.guesses(forWordRange: NSRange(location: 0, length: w.utf16.count), in: w, language: language) ?? []
+        if let k = known[w] { return k.isEmpty ? nil : k }
+        let near = guesses(w)
+        if known.count > 2000 { known = [:] }
+        known[w] = near
+        return near.isEmpty ? nil : near
+    }
+    private static func guesses(_ w: String) -> [String] {
+        let all = checker.guesses(forWordRange: NSRange(location: 0, length: w.utf16.count), in: w, language: languages[0]) ?? []
         // "lighl" is "light" with a faint cross on its t.
-        guard !all.contains(where: { looksLike($0, w) }) else { return nil }
-        let near = all.filter { !$0.contains(" ") && PenWriter.canWrite($0) && abs($0.count - w.count) < 3 }.prefix(3)
-        return near.isEmpty ? nil : Array(near)
+        guard !all.contains(where: { looksLike($0, w) }) else { return [] }
+        return Array(all.filter { !$0.contains(" ") && PenWriter.canWrite($0) && abs($0.count - w.count) < 3 }.prefix(3))
     }
     private static let alike: [Set<Character>] = [Set("ltifj1"), Set("oau"), Set("uvy"), Set("nhrm"), Set("ceo"), Set("gqy"), Set("bh"), Set("dl"), Set("wv"), Set("sz")]
     /// The two differ only in letters that are easily read as one another.

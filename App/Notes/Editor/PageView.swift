@@ -233,7 +233,7 @@ struct PageView: UIViewRepresentable {
         private func drawAgain(over old: CGRect, on p: PageID) {
             guard !old.isNull, !old.isEmpty else { return }
             let d = last
-            func isStill() -> Bool { shown == p && !penDown && !changed && last == d && canvas?.lasso.isPicking == false }
+            func isStill() -> Bool { shown == p && isQuiet && last == d && canvas?.lasso.isPicking == false }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 guard let self, isStill() else { return }
                 let points = [CGPoint(x: old.minX, y: old.minY), CGPoint(x: old.maxX, y: old.minY), CGPoint(x: old.minX, y: old.maxY), CGPoint(x: old.maxX, y: old.maxY)].enumerated().map {
@@ -242,18 +242,24 @@ struct PageView: UIViewRepresentable {
                 let cover = PKStroke(ink: PKInk(.pen, color: UIColor.black.withAlphaComponent(0.004)), path: PKStrokePath(controlPoints: points, creationDate: Date()))
                 self.isCovered = true
                 self.quietly { $0.drawing = PKDrawing(strokes: d.strokes + [cover]) }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-                    // During a stroke, the end of the stroke does it.
-                    if let self, self.shown == p, !self.penDown { self.uncover() }
-                }
+                self.uncoverSoon(p)
             }
         }
         /// The invisible stroke must never be saved, also if something was written in that moment.
         private func uncover() {
             guard isCovered, let c = canvas else { return }
             isCovered = false
-            let d = PKDrawing(strokes: c.drawing.strokes.filter { $0.ink.color.cgColor.alpha > 0.01 })
+            let d = bare(c.drawing)
             quietly { $0.drawing = d }
+        }
+        private func bare(_ d: PKDrawing) -> PKDrawing { PKDrawing(strokes: d.strokes.filter { $0.ink.color.cgColor.alpha > 0.01 }) }
+        /// A finished stroke may not have arrived yet.
+        private var isQuiet: Bool { !penDown && !changed && Date().timeIntervalSince(ended) > 0.5 }
+        private func uncoverSoon(_ p: PageID) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                guard let self, self.isCovered, self.shown == p else { return }
+                if self.isQuiet { self.uncover() } else { self.uncoverSoon(p) }
+            }
         }
         private var isCovered: Bool {
             get { covered != nil && covered == shown }
@@ -399,6 +405,7 @@ struct PageView: UIViewRepresentable {
 
         // MARK: Spelling
 
+        private var spellingWork: Task<[Misspelled], Never>?
         private struct Spelled: Equatable { var page: PageID, ink: InkID? }
         private func checkAgain() {
             spelled = nil
@@ -421,12 +428,16 @@ struct PageView: UIViewRepresentable {
             spelling?.cancel()
             let ink = last, size = page.size.cg
             guard !ink.strokes.isEmpty else { return }
+            let before = spellingWork, items = page.items.map(\.frame.cg)
             spelling = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(1.5))
+                // Reading a page cannot be stopped halfway, so two never run at once.
+                _ = await before?.value
                 guard !Task.isCancelled, let self, self.spelled == new, let c = self.canvas else { return }
                 // By now the sums are known.
                 let sums = c.math.lines.map(\.frame)
-                let work = Task.detached(priority: .utility) { await Spelling.find(ink, size: size, ink: new.ink, avoid: sums) }
+                let work = Task.detached(priority: .utility) { await Spelling.find(ink, size: size, ink: new.ink, avoid: sums, items: items) }
+                self.spellingWork = work
                 let found = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
                 guard !Task.isCancelled, self.spelled == new, self.canEdit else { return }
                 c.spelling.show(found)
@@ -447,8 +458,11 @@ struct PageView: UIViewRepresentable {
                     }
                     return PKDrawing(strokes: all)
                 }.value
-                guard let self, self.shown == p, self.shownInk == m.ink, !self.penDown, !self.changed, self.last == ink, self.mayChange else { return }
+                guard let self, self.shown == p, self.mayChange else { return }
+                guard self.shownInk == m.ink, !self.penDown, !self.changed, self.last == ink else { return app.tell("The page changed, so “\(m.word)” was left as it is. Tap it again to correct it.") }
                 guard let made else { return app.tell("There is no good way to write “\(word)” here") }
+                // It remembers strokes by their number, and those are others now.
+                self.canvas?.lasso.clear()
                 self.write(made) { _ in }
             }
         }
@@ -503,8 +517,9 @@ struct PageView: UIViewRepresentable {
             changed = false
             erasedShapes = []
             // Comparing and listing ink takes longer the more there is, so each is done once.
-            uncover()
-            var d = c.drawing, isNew = d != last
+            // Never while another stroke is being drawn, which could be lost.
+            if !penDown { uncover() }
+            var d = isCovered ? bare(c.drawing) : c.drawing, isNew = d != last
             let t = strokeTool ?? tool ?? v.tools
             if !penDown { strokeTool = nil }
             var gone = shapes.intersection(v.session.editor.page(p)?.items.map(\.id) ?? [])
@@ -601,9 +616,10 @@ struct PageView: UIViewRepresentable {
             if canEdit, stack?.came(to: self) == true { return }
             let p = c.pagePoint(g), hit = c.items.item(at: p)
             guard canEdit else { if hit == nil { followLink(at: p) }; return }
+            let mayAsk = !v.tools.leavesInk ? !(v.tools.tool == .lasso && c.lasso.contains(p)) : c.drawingPolicy == .pencilOnly && tapIsFinger && !penDown && CACurrentMediaTime() - penLifted > 0.6
             // With the pen, only a finger can ask about an answer, because the Pencil writes there.
-            if hit == nil, !c.items.isEditing, !v.tools.leavesInk || c.drawingPolicy == .pencilOnly && !penDown, let l = c.math.line(at: p) { return c.math.showMenu(l) }
-            if hit == nil, !c.items.isEditing, !v.tools.leavesInk || c.drawingPolicy == .pencilOnly && !penDown, let w = c.spelling.word(at: p) { return c.spelling.showMenu(w) }
+            if hit == nil, !c.items.isEditing, mayAsk, let l = c.math.line(at: p) { return c.math.showMenu(l) }
+            if hit == nil, !c.items.isEditing, mayAsk, let w = c.spelling.word(at: p) { return c.spelling.showMenu(w) }
             if hit == nil, c.drawingPolicy == .pencilOnly, followLink(at: p) { return }
             switch v.tools.tool {
             case .text, .math:

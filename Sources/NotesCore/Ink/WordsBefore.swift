@@ -41,12 +41,14 @@ struct WordsBefore {
         return out
     }
 
+    /// Words that change what the sum means, so it is not answered without them.
+    private static let counts: Set<String> = ["pi", "e", "half", "third", "quarter", "twice", "double", "triple", "minus", "plus", "times", "over", "by", "square", "squared", "cube", "cubed", "root", "negative", "not"]
     /// How many letters a word has. Nil if this may be math.
     private static func letters(_ readings: [InkReading], _ known: Set<String>) -> Int? {
         guard let best = readings.first, best.isFinished else { return nil }
         let tokens = best.tokens.map(\.latex).filter { !["{", "}", "_", "^", ".", ",", ":"].contains($0) }
         let word = tokens.filter(LatexSource.isLetter).joined()
-        guard !tokens.isEmpty, word.count == tokens.count, !known.contains(word), UnitName(rawValue: word) == nil,
+        guard !tokens.isEmpty, word.count == tokens.count, !known.contains(word), !counts.contains(word.lowercased()), UnitName(rawValue: word) == nil,
               LatexSource.functions[word] == nil, !LatexSource.unsupported.contains(word) else { return nil }
         return word.count
     }

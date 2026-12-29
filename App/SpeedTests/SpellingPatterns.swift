@@ -73,6 +73,27 @@ import XCTest
         XCTAssertLessThanOrEqual(wrong.count, 2)
     }
 
+    /// A line under a word, a ring around it or a line through it must never be taken for a part of the word.
+    func testLinesAndRingsAreNotPartOfAWord() async throws {
+        let size = CGSize(width: 816, height: 1056), d = try Self.ink(["the letter you recieve", "is on the table"])
+        let plain = await Spelling.find(d, size: size, ink: nil, avoid: [])
+        let word = try XCTUnwrap(plain.first { $0.word == "recieve" }).frame
+        func with(_ p: [CGPoint]) -> PKDrawing {
+            PKDrawing(strokes: d.strokes + [PKStroke(ink: PKInk(.pen, color: .black), path: PKStrokePath(controlPoints: p.map { PKStrokePoint(location: $0, timeOffset: 0, size: CGSize(width: 2.5, height: 2.5), opacity: 1, force: 1, azimuth: 0, altitude: 1) }, creationDate: Date()))])
+        }
+        let ring = (0...24).map { i in let a = Double(i) / 24 * 2 * .pi; return CGPoint(x: word.midX + cos(a) * word.width * 0.62, y: word.midY + sin(a) * word.height * 0.95) }
+        func level(_ y: CGFloat, _ from: CGFloat = 0, _ to: CGFloat = 1) -> [CGPoint] { (0...6).map { CGPoint(x: word.minX + word.width * (from + (to - from) * CGFloat($0) / 6), y: y) } }
+        for (name, p) in [("under", level(word.maxY + 3)), ("close under", level(word.maxY - 2)), ("short under", level(word.maxY + 1, 0.2, 0.8)), ("through", level(word.midY)), ("ring", ring)] {
+            let x = with(p), found = await Spelling.find(x, size: size, ink: nil, avoid: [])
+            for m in found { XCTAssertFalse(m.strokes.contains(x.strokes.count - 1), "\(name): the line would go with \(m.word)") }
+            print("PATTERN | \(name): \(found.map(\.word))")
+        }
+        // Something close to the right of the word limits the room, on the page or in the ink.
+        let box = CGRect(x: word.maxX + 20, y: word.minY - 20, width: 100, height: 100)
+        let tight = await Spelling.find(d, size: size, ink: nil, avoid: [], items: [box])
+        XCTAssertLessThan(try XCTUnwrap(tight.first { $0.word == "recieve" }).room, box.minX)
+    }
+
     /// On the real screen: one mark, one choice, one undo step, and a sum is left alone.
     func testAFixIsOneStepAndStaysOnItsPage() async throws {
         setenv("NOTES_TEST_LIBRARY", UUID().uuidString, 1)
