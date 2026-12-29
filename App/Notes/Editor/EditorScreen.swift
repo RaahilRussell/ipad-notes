@@ -35,6 +35,7 @@ struct EditorScreen: View {
             Button("Open") { UIApplication.shared.open(u) }
         } message: { Text($0.absoluteString) }
         .background { shortcuts }
+        .modifier(SoundCare(session: session))
         .task { await session.show(session.current) }
         .task(id: app.finder.key(session)) { await app.finder.look(in: session, app) }
         .onDisappear { app.finder.end(session.id) }
@@ -91,7 +92,7 @@ struct EditorScreen: View {
         HStack(spacing: 0) { ForEach(buttons, id: \.self) { button($0, hidden, missing, tint) } }
     }
     /// Buttons that do not fit in a narrow window. They go in the Options menu.
-    private func missing(_ bar: BarLayout) -> [BarLayout.Button] { [.search, .readOnly, .addPage, .share].filter { !bar.left.contains($0) && !bar.right.contains($0) } }
+    private func missing(_ bar: BarLayout) -> [BarLayout.Button] { [.search, .readOnly, .record, .addPage, .share].filter { !bar.left.contains($0) && !bar.right.contains($0) } }
     private var locked: Bool { session.isReadOnly || app.isReading }
 
     @ViewBuilder private func button(_ b: BarLayout.Button, _ hidden: [Tool], _ missing: [BarLayout.Button], _ tint: Color) -> some View {
@@ -106,6 +107,7 @@ struct EditorScreen: View {
             Menu {
                 ForEach(hidden, id: \.self) { t in Button(t.name, systemImage: t.symbol) { app.isReading = false; app.tools.pick(t) } }
             } label: { menuIcon("chevron.down", tint) }.accessibilityLabel("More tools")
+        case .record: RecordButton(session: session, inMenu: false, tint: tint)
         case .addPage:
             Menu { addPageButtons } label: { menuIcon("doc.badge.plus", tint) }.accessibilityLabel("Add Page").disabled(locked)
         case .share:
@@ -133,6 +135,7 @@ struct EditorScreen: View {
         Menu {
             if missing.contains(.search) { Button("Search", systemImage: "magnifyingglass") { showsFind = true } }
             if missing.contains(.readOnly) { Toggle("Read Only", systemImage: "book", isOn: Binding { app.isReading } set: { app.isReading = $0 }) }
+            if missing.contains(.record) { RecordButton(session: session, inMenu: true) }
             if missing.contains(.addPage) { Menu("Add Page", systemImage: "doc.badge.plus") { addPageButtons }.disabled(locked) }
             if missing.contains(.share) { Menu("Share", systemImage: "square.and.arrow.up") { shareButtons } }
             if !missing.isEmpty { Divider() }
@@ -181,7 +184,7 @@ struct EditorScreen: View {
             }
             .overlay(alignment: .bottomLeading) { ZoomControl().padding(16) }
             .overlay(alignment: .bottomTrailing) { PageCount(session: session).padding(16) }
-            .overlay(alignment: .bottom) { VStack(spacing: 8) { WayBack(session: session); if app.finder.document == session.id { FindBar(session: session) } }.padding(.bottom, 72) }
+            .overlay(alignment: .bottom) { VStack(spacing: 8) { WayBack(session: session); SoundStrip(session: session); if app.finder.document == session.id { FindBar(session: session) } }.padding(.bottom, 72) }
             .overlay(alignment: .leading) {
                 if showsPages { PagesPanel(session: session).transition(.move(edge: .leading)).padding(.top, app.tools.isCompact ? (app.model.tabs.count > 1 ? 116 : 72) : 0) }
             }

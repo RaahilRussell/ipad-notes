@@ -50,6 +50,8 @@ public final class DocumentSession<Drawing> {
     @ObservationIgnored public var isDrawing = false
     /// Called after each save.
     @ObservationIgnored public var onSave: ((Manifest) -> Void)?
+    /// Called before the document is closed, so that a recording can be finished.
+    @ObservationIgnored public var onClose: (() async -> Void)?
 
     @ObservationIgnored public let store: DocumentStore
     @ObservationIgnored private let worker: DiskWorker

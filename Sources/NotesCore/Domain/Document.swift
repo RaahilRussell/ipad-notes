@@ -83,5 +83,7 @@ public struct Manifest: Hashable, Codable, Sendable, Identifiable {
     public var pages: [PageRef] = []
     public var trashed: [TrashedPage] = []
     public var files: [FileRef] = []
+    /// Nil in documents from before there were recordings.
+    public var recordings: [Recording]?
     public init(title: String, date: Date) { self.title = title; created = date; modified = date }
 }

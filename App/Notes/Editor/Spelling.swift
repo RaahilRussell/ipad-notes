@@ -115,22 +115,24 @@ enum Spelling {
         let t = model.transform, thick = (model.path.first?.size.width ?? 2) * sqrt(abs(t.a * t.d - t.b * t.c)), box = m.frame.insetBy(dx: thick / 2, dy: thick / 2)
         func points(_ list: [Int]) -> [[Point]] { list.map { n in let s = d.strokes[n]; return s.path.interpolatedPoints(by: .distance(2)).map { let p = $0.location.applying(s.transform); return Point(p.x, p.y) } } }
         let shown = m.sample.map { (text: $0.text, strokes: points($0.strokes)) }
+        // It counts as written when the word was, for playing a recording.
+        let written = m.strokes.map { d.strokes[$0].path.creationDate }.min() ?? Date()
         for seed in 0..<6 {
             if Task.isCancelled { return nil }
             // The last tries do without the sample, in case it was more trouble than help.
             guard let made = writer.write(word, like: seed < 4 ? shown : nil, neatness: 1.2 + Float(seed) * 0.2, seed: UInt64(seed)),
                   let placed = WordFit.place(made, saying: word, over: m.word, at: Rect(box), room: m.room - thick * 2) else { continue }
-            let strokes = placed.map { stroke($0, like: model, thick: thick) }
+            let strokes = placed.enumerated().map { stroke($1, like: model, thick: thick, date: written.addingTimeInterval(Double($0) * 0.01)) }
             if reads(strokes, as: word) { return strokes }
         }
         return nil
     }
-    private static func stroke(_ points: [Point], like s: PKStroke, thick: CGFloat) -> PKStroke {
+    private static func stroke(_ points: [Point], like s: PKStroke, thick: CGFloat, date: Date) -> PKStroke {
         let first = s.path.first, list = points.count > 1 ? points : points + points
         let made = list.enumerated().map { i, p in
             PKStrokePoint(location: CGPoint(x: p.x, y: p.y), timeOffset: Double(i) * 0.012, size: CGSize(width: thick, height: thick), opacity: first?.opacity ?? 1, force: first?.force ?? 1, azimuth: first?.azimuth ?? 0, altitude: first?.altitude ?? .pi / 2)
         }
-        return PKStroke(ink: s.ink, path: PKStrokePath(controlPoints: made, creationDate: Date()))
+        return PKStroke(ink: s.ink, path: PKStrokePath(controlPoints: made, creationDate: date))
     }
     private static func reads(_ s: [PKStroke], as word: String) -> Bool {
         let d = PKDrawing(strokes: s), b = d.bounds

@@ -128,6 +128,11 @@ public struct DocumentStore: Sendable {
                 guard parts.count == 2, let f = FileID(parts[0]) else { return nil }
                 return FileRef(id: f, type: parts[1], name: "Recovered file")
             }
+            // When each was recorded is lost, but it can still be played.
+            let sounds = try m.files.filter { $0.type == "aac" }.compactMap { f in
+                try disk.readIfPresent(filePath(f)).map { Recording(name: "Recovered recording", pieces: [.init(file: f.id, seconds: AACFrames.seconds(AACFrames.count($0).frames), last: 0)]) }
+            }
+            if !sounds.isEmpty { m.recordings = sounds }
             return try pastEverySavedFile(m)
         } catch let e as DiskError { throw StoreError.unreadable("\(e)") }
     }

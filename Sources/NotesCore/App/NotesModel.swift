@@ -267,6 +267,7 @@ public final class NotesModel<Drawing> {
     /// Keeps the tab if its changes cannot be saved.
     @discardableResult public func close(_ id: DocumentID) async -> Bool {
         guard let s = sessions[id] else { return true }
+        await s.onClose?()
         guard await s.finish() else {
             notice = "“\(s.editor.title)” is not saved yet, so it stays open."
             return false

@@ -18,7 +18,7 @@ struct NotesApp: App {
                 .task { await app.start() }
                 .onOpenURL { u in Task { await app.openFromOutside(u) } }
         }
-        .onChange(of: phase) { _, new in if new != .active { app.saveBeforeLeaving() } else { Task { await app.dailyBackup() } } }
+        .onChange(of: phase) { _, new in if new != .active { app.saveBeforeLeaving() } else { app.recorder.comeBack(); Task { await app.dailyBackup() } } }
     }
 }
 
@@ -33,6 +33,7 @@ final class AppState {
     let canvas = CanvasLink()
     let finder = Finder()
     let pdfText: PDFTextReader
+    let recorder: Recorder, player: Player
     var tools: ToolState { didSet { if tools != oldValue { store(tools); canvas.toolChosen(tools) } } }
     /// Read Only. Whatever is being typed or drawn is finished first.
     var isReading = false { willSet { if newValue, !isReading { canvas.settle(); canvas.finishEditing() } } }
@@ -64,6 +65,10 @@ final class AppState {
         let scans = reader.scans
         model = Model(disk: FolderDisk(root: root), codec: .pencilKit, pdfText: { reader.text(path: $0, page: $1) }, inkText: { HandwritingReader.text($0, $1) }, scanText: { await scans.text(path: $0, page: $1) })
         isTest = test != nil
+        // Tests never listen to the room.
+        recorder = Recorder(source: test == nil ? Microphone() : ToneSource())
+        player = Player(root: root, isTest: test != nil)
+        defer { recorder.app = self; player.app = self }
         if test != nil {
             // The simulator has no Pencil. Tests start from the same settings every time and do not keep them.
             tools = ToolState()
@@ -286,6 +291,7 @@ struct RootView: View {
                 ProgressView().frame(maxHeight: .infinity)
             }
             VStack(spacing: 10) {
+                RecordingElsewhere()
                 if let h = app.hint { Text(h).font(.callout).foregroundStyle(Theme.text).padding(.horizontal, 16).padding(.vertical, 10).card().allowsHitTesting(false).accessibilityElement(children: .ignore).accessibilityLabel(h).accessibilityAddTraits(.isStaticText).transition(.opacity) }
                 if let n = app.model.notice {
                     HStack(spacing: 12) {

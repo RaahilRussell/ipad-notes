@@ -5,7 +5,7 @@ import UIKit
 /// The writing surface. The drawing is always in page units, and zoom scales it to the screen.
 /// Turning the iPad therefore never changes the ink. The layering follows OpenLeaf's canvas (GPL-3.0).
 final class PageCanvas: PKCanvasView {
-    let paper = PaperView(), pictures = PicturesView(), marks = FindMarksView(), items = ItemsView(), math = WrittenMathView(), spelling = SpellingView(), lasso = LassoLayer(), lassoGesture = LassoGesture()
+    let paper = PaperView(), pictures = PicturesView(), marks = FindMarksView(), items = ItemsView(), math = WrittenMathView(), spelling = SpellingView(), replay = ReplayView(), lasso = LassoLayer(), lassoGesture = LassoGesture()
     var pageSize = PageSize.letter { didSet { if pageSize != oldValue { fitted = .zero; if isInStack { placed = 0 }; setNeedsLayout() } } }
     /// Room kept clear for the floating tool menu.
     var topRoom: CGFloat = 64 {
@@ -60,6 +60,8 @@ final class PageCanvas: PKCanvasView {
         addSubview(pictures)
         pictures.isUserInteractionEnabled = false
         addSubview(marks)
+        addSubview(replay)
+        replay.layer.zPosition = 0.5
         addSubview(items)
         items.layer.zPosition = 1
         addSubview(math)
@@ -111,6 +113,8 @@ final class PageCanvas: PKCanvasView {
     var catchUp: (() -> Void)?
     /// Drops a stroke that is still being drawn, and hands over the finished ones.
     var settle: (() -> Void)?
+    /// The sound has moved on, or began or ended.
+    var replayChanged: (() -> Void)?
     /// Call before leaving a page, a document or the app.
     func finishEditing() { items.finishEditing(); flush?() }
 
@@ -146,7 +150,7 @@ final class PageCanvas: PKCanvasView {
         if subviews.first !== paper || subviews[1] !== pictures || subviews[2] !== marks { sendSubviewToBack(marks); sendSubviewToBack(pictures); sendSubviewToBack(paper) }
         guard z != placed else { return }
         placed = z
-        for v in [paper, pictures, marks, items, math, spelling, lasso] as [UIView] {
+        for v in [paper, pictures, marks, items, math, spelling, replay, lasso] as [UIView] {
             v.transform = .identity
             v.bounds = CGRect(origin: .zero, size: page)
             v.center = CGPoint(x: page.width * z / 2, y: page.height * z / 2)
@@ -159,6 +163,7 @@ final class PageCanvas: PKCanvasView {
         }
         paper.zoom = z
         lasso.zoom = z
+        (replay.zoom, replay.fit) = (z, fit)
         onZoom?(relativeZoom)
     }
     func zoomEnded() { items.sharpen(zoom: zoomScale); math.sharpen(zoom: zoomScale) }
@@ -247,6 +252,7 @@ final class FingerWatch: UIGestureRecognizer {
     func settle() { all.forEach { $0.settle?() } }
     func toolChosen(_ t: ToolState) { all.forEach { $0.toolChosen?(t) }; stack?.toolChosen(t) }
     func catchUp() { if let stack { stack.sync() } else { canvas?.catchUp?() } }
+    func replayChanged() { all.forEach { $0.replayChanged?() } }
     var zoom: CGFloat = 1
     /// Insert Space is on, for one drag.
     var addsSpace = false
