@@ -194,7 +194,7 @@ import XCTest
     func testInsertSpace() {
         let p = Person()
         p.newNote()
-        p.write("Text", "alpha", 0.3, 0.3); p.tapPage(0.6, 0.8)
+        p.write("Text", "alpha", 0.3, 0.3); p.tapPage(0.6, 0.55)
         p.write("Text", "beta", 0.3, 0.5)
         p.tap("Lasso")
         p.wait(1.2)
@@ -314,7 +314,7 @@ import XCTest
         p.write("Math", "y = x^2", 0.3, 0.4)
         p.tap("Lasso")
         p.tapPage(0.33, 0.41)
-        p.tap("Make Graph")
+        choose(p, "Make Graph")
         p.wait(1)
         let shot = XCTAttachment(screenshot: p.app.screenshot())
         shot.lifetime = .keepAlways
