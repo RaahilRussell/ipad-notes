@@ -135,7 +135,7 @@ struct TranscriptPanel: View {
                 }
                 Spacer(minLength: 8)
                 if let transcript, !transcript.lines.isEmpty {
-                    IconButton(name: "Copy Transcript", symbol: "doc.on.doc", tint: Theme.text) { UIPasteboard.general.string = transcript.text; app.tell("Transcript copied") }
+                    IconButton(name: "Copy Transcript", symbol: "doc.on.doc", tint: Theme.text) { AskAI.copyOut(transcript.text); app.tell("Transcript copied") }
                 }
                 IconButton(name: "Close Transcript", symbol: "xmark", tint: Theme.text) { app.transcripts.isShown = false }
             }
@@ -201,7 +201,7 @@ private struct TranscriptLines: View {
                             .background(i == now ? Theme.tile.opacity(0.6) : .clear, in: RoundedRectangle(cornerRadius: 8)).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain).accessibilityHint("Plays from here").accessibilityAddTraits(i == now ? .isSelected : [])
-                        .contextMenu { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = l.text } }
+                        .contextMenu { Button("Copy", systemImage: "doc.on.doc") { AskAI.copyOut(l.text) } }
                     }
                 }.padding(.bottom, 80)
             }

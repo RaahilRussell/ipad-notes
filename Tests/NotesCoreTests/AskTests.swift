@@ -22,13 +22,21 @@ struct AskTests {
         // An equation that never ends does not eat the rest.
         #expect(Answer("$$x = 1\nnext line\n- point").blocks == [.text("x = 1"), .text("next line"), .bullet("point", level: 0)])
         #expect(Answer(" \n\n").isEmpty)
+        for s in ["x = 2**3 + 4**5", "def __init__(self)", "+ 3x = 6", "I have $5, you have US$ too"] { #expect(Answer(s).blocks == [.text(s)], "\(s)") }
+        #expect(Answer("```x = 5```\nnext").blocks == [.text("x = 5"), .text("next")])
         #expect(Answer("**bold** and __more__ and `a*b` and 2**3").blocks == [.text("bold and more and a*b and 2**3")])
+    }
+    /// Odd text must not stop the app. These took seconds or crashed before.
+    @Test func oddTextIsQuick() {
+        let began = Date()
+        for s in ["\\[x\n", "$$x\n", "\\(x ", "[a", "**a ", "`", "$x "] { _ = Answer(String(repeating: s, count: 6000)) }
+        #expect(Date().timeIntervalSince(began) < 20)
     }
     @Test func readableMath() {
         let cases = ["E=mc^2": "E = mc²", "\\frac{a+b}{2}": "(a + b)/2", "\\sqrt{x}": "√x", "\\sqrt{x+1}": "√(x + 1)", "x_{12}^{-1}": "x₁₂⁻¹", "\\sin x": "sin x", "\\sin\\theta": "sin θ",
                      "a-b": "a − b", "-b": "−b", "\\int_0^1 x\\,dx": "∫₀¹ x dx", "90^\\circ": "90°", "e^{i\\pi}": "e^(iπ)", "\\left(\\frac{1}{2}\\right)": "(1/2)", "v = 3\\ \\text{m/s}": "v = 3 m/s", "f'(x)": "f′(x)"]
         for (l, s) in cases { #expect(PlainMath.text(l) == s, "\(l)") }
-        for l in ["\\foo", "{", "}", "x^", "a & b", "\\", "\\frac{1}", String(repeating: "{", count: 5000)] { #expect(PlainMath.text(l) == nil, "\(l.prefix(20))") }
+        for l in ["\\foo", "{", "}", "x^", "a & b", "\\", "\\frac{1}", String(repeating: "{", count: 5000), String(repeating: "\\sqrt", count: 12000), String(repeating: "\\hat", count: 12000)] { #expect(PlainMath.text(l) == nil, "\(l.prefix(20))") }
     }
     @Test func pagesKeepEveryWordAndFit() {
         let long = (1...400).map { "- point number \($0) with a few words behind it to fill the line up a bit more than once" }.joined(separator: "\n")

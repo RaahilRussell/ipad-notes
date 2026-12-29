@@ -20,6 +20,7 @@ final class PageCanvas: PKCanvasView {
     var onZoom: ((CGFloat) -> Void)?
     private(set) var fit: CGFloat = 1
     private var fitted = CGSize.zero, placed: CGFloat = 0
+    var penIsDown = false { didSet { if !penIsDown, fitted != bounds.size { setNeedsLayout() } } }
     /// One of several pages under one another. The stack owns the zoom and the place, and this is a window onto its page.
     private(set) var isInStack = false
     func joinStack() {
@@ -121,7 +122,8 @@ final class PageCanvas: PKCanvasView {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.width > 60, bounds.height > 60 else { return }
-        if fitted != bounds.size, !isInStack { refit() }
+        // A stroke that is being drawn counts on the page staying where it is.
+        if fitted != bounds.size, !isInStack, fitted == .zero || !penIsDown { refit() }
         place()
     }
 
@@ -262,6 +264,8 @@ final class FingerWatch: UIGestureRecognizer {
     /// Set while scrolling through pages.
     @ObservationIgnored weak var stack: PageStackView?
     private var all: [PageCanvas] { stack?.canvases ?? [canvas].compactMap { $0 } }
+    /// When a stroke last ended. The hand may still rest beside the page.
+    @ObservationIgnored var penLifted = 0.0
     /// Something with a color is circled, so the lasso's bar offers colors.
     var canColor = false
     func pickedChanged() { DispatchQueue.main.async { [self] in let now = all.contains { $0.lasso.canColor }; if canColor != now { canColor = now } } }

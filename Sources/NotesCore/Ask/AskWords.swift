@@ -27,8 +27,8 @@ public struct AskPreset: Hashable, Codable, Sendable, Identifiable {
     public init(name: String, words: String) { self.name = name; self.words = words }
 
     public static let usual: [AskPreset] = [
-        AskPreset(name: "Teach me this", words: "Teach me what is on this page, step by step, at the level of my notes. Start with the main idea, then one short worked example. End with one question to check I understood."),
-        AskPreset(name: "Check my work", words: "Check my work line by line. Tell me the first line that is wrong and why, but don't give the full solution. If it is all right, say so. If you can't read something, ask."),
+        AskPreset(name: "Teach me", words: "Teach me what is on this page, step by step, at the level of my notes. Start with the main idea, then one short worked example. End with one question to check I understood."),
+        AskPreset(name: "Check", words: "Check my work line by line. Tell me the first line that is wrong and why, but don't give the full solution. If it is all right, say so. If you can't read something, ask."),
         AskPreset(name: "Hint", words: "Give me one small hint for the next step. Don't give the answer."),
         AskPreset(name: "Quiz me", words: "Quiz me on this page. Ask one question at a time and wait for my answer."),
         AskPreset(name: "Summarize", words: "Summarize this page for studying. Answer in one code block with a title starting with #, short headings starting with ##, bullets starting with -, and each equation on its own line in LaTeX between $$ and $$. Use only what is on the page, and mark anything you can't read."),

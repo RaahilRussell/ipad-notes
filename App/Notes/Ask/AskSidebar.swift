@@ -10,7 +10,8 @@ struct AskBeside<Content: View>: View {
     @ViewBuilder let content: Content
     /// The whole window. The keyboard does not change it, so typing never turns the layout around.
     @State private var window = CGSize.zero
-    @State private var pull: CGFloat?
+    /// Goes away by itself if the system ends the drag.
+    @GestureState private var pull: CGFloat?
 
     var body: some View {
         @Bindable var ask = app.ask
@@ -20,7 +21,7 @@ struct AskBeside<Content: View>: View {
             // One layout for both, so that the page is never made again.
             let row = isBelow ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
             row {
-                content
+                content.accessibilityHidden(ask.isOpen && isSmall)
                 if now > 0 {
                     bar(isBelow, now, g.size, all)
                     AskSidebar(session: session, isWide: isBelow).padding(.top, isBelow ? 0 : top).frame(width: isBelow ? nil : now, height: isBelow ? now : nil)
@@ -36,30 +37,34 @@ struct AskBeside<Content: View>: View {
         .sheet(item: $ask.sheet) { s in
             switch s {
             case .agree(let q): AskAgree(question: q)
-            case .answer(let a): AnswerScreen(session: session, answer: a)
+            case .answer(let a): AnswerScreen(session: session, answer: a) { if window.width < 700 { ask.close() } }
             case .preset(let p, let isNew): PresetScreen(preset: p, isNew: isNew)
             }
         }
+        .onAppear { ask.shows(session.id) }
         .onDisappear { if ask.sheet != nil { ask.sheet = nil } }
     }
     private func size(_ room: CGSize, _ all: CGSize, _ isBelow: Bool) -> CGFloat {
         isBelow ? min(max(all.height * app.ask.share, 280), max(room.height - 200, 120)) : min(max(app.ask.width, 340), all.width / 2)
     }
     private func bar(_ isBelow: Bool, _ now: CGFloat, _ room: CGSize, _ all: CGSize) -> some View {
-        Theme.panel.frame(width: isBelow ? nil : 12, height: isBelow ? 12 : nil)
+        Theme.panel.frame(width: isBelow ? nil : 20, height: isBelow ? 20 : nil)
             .overlay { Capsule().fill(Theme.small.opacity(0.55)).frame(width: isBelow ? 36 : 5, height: isBelow ? 5 : 36) }
-            .contentShape(Rectangle().inset(by: -8))
+            .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
-                .onChanged { v in pull = limited(now - (isBelow ? v.translation.height : v.translation.width), isBelow, all) }
+                .updating($pull) { v, pull, _ in pull = limited(now - (isBelow ? v.translation.height : v.translation.width), isBelow, all) }
                 .onEnded { v in
-                    let n = limited(now - (isBelow ? v.translation.height : v.translation.width), isBelow, all)
-                    pull = nil
-                    if isBelow { app.ask.share = n / all.height } else { app.ask.width = n }
+                    let n = now - (isBelow ? v.translation.height : v.translation.width)
+                    // Dragged to the edge, it closes.
+                    if n < 160 { app.ask.close() } else { resize(limited(n, isBelow, all), isBelow, all) }
                 })
-            .accessibilityElement().accessibilityLabel("Sidebar Size").accessibilityAdjustableAction { d in
-                let by: CGFloat = d == .increment ? 40 : -40, n = limited(now + by, isBelow, all)
-                if isBelow { app.ask.share = n / all.height } else { app.ask.width = n }
-            }
+            .accessibilityElement().accessibilityLabel("Sidebar Size").accessibilityAdjustableAction { d in resize(limited(now + (d == .increment ? 40 : -40), isBelow, all), isBelow, all) }
+    }
+    private func resize(_ n: CGFloat, _ isBelow: Bool, _ all: CGSize) {
+        Task {
+            await app.ask.strokeEnds()
+            if isBelow { app.ask.share = n / all.height } else { app.ask.width = n }
+        }
     }
     private func limited(_ n: CGFloat, _ isBelow: Bool, _ all: CGSize) -> CGFloat { isBelow ? min(max(n, 280), all.height * 0.6) : min(max(n, 340), all.width / 2) }
 }
@@ -78,7 +83,7 @@ struct AskSidebar: View {
                 sites.frame(maxWidth: isWide ? 280 : .infinity)
                 if isWide { AskPresets().padding(.leading, 8) }
                 Menu {
-                    Button("Reload", systemImage: "arrow.clockwise") { ask.reload() }
+                    Button(ask.site.sendsByItself ? "Reload" : "Start \(ask.site.name) Again", systemImage: "arrow.clockwise") { ask.reload() }
                     Button("Open \(ask.site.name) Outside Notes", systemImage: "arrow.up.forward.app") { openURL(ask.site.address) }
                     Divider()
                     Button("New Button…", systemImage: "plus") { ask.sheet = .preset(AskPreset(name: "", words: ""), isNew: true) }
@@ -112,7 +117,7 @@ struct AskPresets: View {
             HStack(spacing: 6) {
                 ForEach(ask.presets) { p in
                     let b = Button { if let pick { pick(p) } else { ask.ask(p.words) } } label: {
-                        Text(p.name).font(.footnote.weight(.medium)).foregroundStyle(Theme.text).padding(.horizontal, 12).frame(height: 32).background(Theme.background, in: Capsule()).frame(height: 44).contentShape(Rectangle())
+                        Text(p.name).font(.footnote.weight(.medium)).foregroundStyle(Theme.text).padding(.horizontal, 11).frame(height: 32).background(Theme.background, in: Capsule()).frame(height: 44).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                     if pick != nil { b } else {
                         b.accessibilityHint("Asks about this page").contextMenu {
@@ -123,10 +128,9 @@ struct AskPresets: View {
                         }
                     }
                 }
-                if pick == nil { IconButton(name: "New Button", symbol: "plus", tint: Theme.text) { ask.sheet = .preset(AskPreset(name: "", words: ""), isNew: true) } }
             }
         }
-        .frame(height: 44).disabled(ask.phase == .making || ask.phase == .sending)
+        .frame(height: 44).disabled(ask.isBusy)
     }
 }
 
@@ -138,7 +142,7 @@ private struct AskStrip: View {
         let ask = app.ask
         if ask.phase != .none || ask.hasCopy {
             HStack(spacing: 10) {
-                if ask.hasCopy, ask.phase != .sending, ask.phase != .making {
+                if ask.hasCopy, [.none, .sent].contains(ask.phase) {
                     Text("Copied. Add it to your note?").frame(maxWidth: .infinity, alignment: .leading)
                     PasteButton(payloadType: String.self) { all in Task { @MainActor in ask.pasted(all.first) } }.buttonBorderShape(.capsule).tint(Theme.accent)
                     IconButton(name: "Dismiss", symbol: "xmark", tint: Theme.small) { ask.forgetCopy() }
@@ -149,29 +153,28 @@ private struct AskStrip: View {
                             .popover(isPresented: $isLarge) { AskPicture(question: q).frame(width: 420, height: 560) }
                     }
                     says(ask).frame(maxWidth: .infinity, alignment: .leading)
-                    IconButton(name: ask.phase == .sending ? "Stop" : "Dismiss", symbol: "xmark", tint: Theme.small) { ask.clear() }
+                    IconButton(name: ask.phase == .sending ? "Stop" : "Dismiss", symbol: "xmark", tint: Theme.small) { ask.dismiss() }
                 }
             }
             .font(.footnote).foregroundStyle(Theme.text).padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 6).background(Theme.background)
         }
     }
-    @ViewBuilder private func says(_ ask: AskAI) -> some View {
-        switch ask.phase {
-        case .none: EmptyView()
-        case .making: HStack(spacing: 8) { ProgressView(); Text("Getting the page ready") }
-        case .sending: HStack(spacing: 8) { ProgressView(); Text("Sending to \(ask.site.name)") }
-        case .sent: Text("Sent to \(ask.site.name)")
-        case .copied: with("Copied. Tap the message box below, then Paste, then Send.", "Copy Again") { ask.copy() }
-        case .ready: with("Ready for \(ask.site.name)", ask.site.sendsByItself ? "Send" : "Copy") { ask.go() }
-        case .stopped(let why, let mayRetry):
-            if mayRetry { with(why, ask.site.sendsByItself ? "Send" : "Copy") { ask.go() } } else { Text(why) }
+    private func says(_ ask: AskAI) -> some View {
+        HStack(spacing: 8) {
+            if ask.isBusy { ProgressView() }
+            Text(ask.says ?? "").frame(maxWidth: .infinity, alignment: .leading)
+            switch ask.phase {
+            case .ready: button(ask.site.sendsByItself ? "Send" : "Copy") { ask.again() }
+            case .copied: button("Copy Again") { ask.copy() }
+            case .stopped(_, mayRetry: true): button("Try Again") { ask.again() }
+            default: EmptyView()
+            }
         }
     }
-    private func with(_ s: String, _ name: String, _ act: @escaping () -> Void) -> some View {
-        HStack(spacing: 10) {
-            Text(s).frame(maxWidth: .infinity, alignment: .leading)
-            Button(name, action: act).buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Theme.accent)
-        }
+    private func button(_ name: String, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            Text(name).font(.footnote.weight(.semibold)).foregroundStyle(Theme.accent).padding(.horizontal, 12).frame(height: 32).background(Theme.accent.opacity(0.14), in: Capsule()).frame(height: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 }
 
@@ -238,11 +241,13 @@ struct AskBox: View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
                 TextField("Ask about this part", text: $words, axis: .vertical).lineLimit(1...4).focused($isTyping).padding(.horizontal, 12).padding(.vertical, 9).background(Theme.background, in: RoundedRectangle(cornerRadius: Theme.corner))
-                Button("Ask") { ask(words) }.buttonStyle(.borderedProminent).disabled(words.allSatisfy(\.isWhitespace))
+                Button("Ask") { ask(words) }.buttonStyle(.borderedProminent).disabled(app.ask.isBusy || words.allSatisfy(\.isWhitespace))
             }
-            AskPresets { ask($0.words) }
+            // What was typed goes along with a button.
+            AskPresets { ask($0.words + " " + words) }
+            if app.ask.isBusy { Text("The last question is still on its way").font(.footnote).foregroundStyle(Theme.small) }
         }
-        .padding(12).frame(width: 380).foregroundStyle(Theme.text).onAppear { isTyping = true }
+        .padding(12).frame(width: 400).foregroundStyle(Theme.text).onAppear { isTyping = true }
     }
 }
 
@@ -253,7 +258,7 @@ extension AppState {
         while let next = top?.presentedViewController { top = next }
         guard let top else { return }
         let v = UIHostingController(rootView: AnyView(EmptyView()))
-        v.rootView = AnyView(AskBox { [weak self, weak v] words in v?.dismiss(animated: true); self?.ask.ask(words, circled: r, on: p) }.environment(self).tint(Theme.accent))
+        v.rootView = AnyView(AskBox { [weak self, weak v] words in v?.dismiss(animated: true) { self?.ask.ask(words, circled: r, on: p) } }.environment(self).tint(Theme.accent))
         v.sizingOptions = .preferredContentSize
         v.modalPresentationStyle = .popover
         v.view.backgroundColor = Theme.panelUI

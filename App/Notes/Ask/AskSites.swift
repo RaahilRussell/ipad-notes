@@ -10,7 +10,7 @@ struct AskSiteView: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> Host { Host() }
     func updateUIViewController(_ h: Host, context: Context) {
         // The hand rests on the sidebar while the Pencil writes beside it.
-        h.isWriting = { [weak session] in session?.isDrawing == true }
+        h.isWriting = { [weak session, weak link = ask.app?.canvas] in session?.isDrawing == true || CACurrentMediaTime() - (link?.penLifted ?? 0) < 0.6 }
         h.show(ask.controller(for: site))
     }
     static func dismantleUIViewController(_ h: Host, coordinator: ()) { h.show(nil) }
@@ -18,7 +18,7 @@ struct AskSiteView: UIViewControllerRepresentable {
     final class Host: UIViewController {
         private final class Still: UIView {
             var isWriting: () -> Bool = { false }
-            override func hitTest(_ p: CGPoint, with event: UIEvent?) -> UIView? { isWriting() ? self : super.hitTest(p, with: event) }
+            override func hitTest(_ p: CGPoint, with event: UIEvent?) -> UIView? { bounds.contains(p) && isWriting() ? self : super.hitTest(p, with: event) }
         }
         var isWriting: () -> Bool = { false } { didSet { (view as? Still)?.isWriting = isWriting } }
         private var shown: UIViewController?
@@ -65,7 +65,7 @@ struct AskSiteView: UIViewControllerRepresentable {
 
 /// ChatGPT's website. On a tap, it pastes one picture and one question and presses Send, once. It never reads a chat.
 final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate {
-    enum Result: String { case sent, hasWords, busy, signedOut, robot, inBox, noWords, unsure, failed, stopped }
+    enum Result: String { case sent, hasWords, busy, signedOut, robot, notLoaded, inBox, noWords, late, unsure, failed, stopped }
 
     private weak var app: AppState?
     private let site: AskSite, web: WKWebView
@@ -73,6 +73,10 @@ final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var popup: UIView?
     /// The app's own corner of the page, which the website cannot see.
     private let world = WKContentWorld.world(name: "Notes")
+    /// Which sending is going on. A stop or a newer one ends an older one, wherever it is.
+    private var run = 0
+    /// The system ended the website while it was hidden. It loads again when it next shows.
+    private var hasDied = false
 
     init(_ s: AskSite, app: AppState?) {
         site = s
@@ -90,6 +94,14 @@ final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate
         view.backgroundColor = .systemBackground
         fill(view, with: web)
     }
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        if hasDied { reload() }
+    }
+    func reload() {
+        hasDied = false
+        if web.url == nil { web.load(URLRequest(url: site.address)) } else { web.reload() }
+    }
     private func fill(_ v: UIView, with w: UIView) {
         w.frame = v.bounds
         w.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -98,69 +110,89 @@ final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     // MARK: Sending
 
-    func send(_ png: Data, words: String) async -> Result {
-        for _ in 0..<100 where web.isLoading && web.url == nil || web.estimatedProgress < 0.5 && web.isLoading { try? await Task.sleep(for: .seconds(0.15)) }
-        guard popup == nil, isOurs(web.url?.host()) else { return .signedOut }
+    func send(_ base64: String, words: String) async -> Result {
+        run += 1
+        let mine = run
+        if web.url == nil, !web.isLoading { reload() }      // it could not load before
+        for _ in 0..<100 where web.isLoading && web.estimatedProgress < 0.5 && run == mine { try? await Task.sleep(for: .seconds(0.15)) }
+        guard run == mine else { return .stopped }
+        guard let host = web.url?.host(), web.estimatedProgress > 0.1 else { return .notLoaded }
+        guard popup == nil, isOurs(host) else { return .signedOut }
         do {
-            let r = try await web.callAsyncJavaScript(Self.script, arguments: ["png": png.base64EncodedString(), "words": words], in: nil, contentWorld: world)
+            let r = try await web.callAsyncJavaScript(Self.script, arguments: ["png": base64, "words": words, "run": mine], in: nil, contentWorld: world)
             return (r as? String).flatMap(Result.init) ?? .unsure
         } catch { return .unsure }
     }
-    func stop() { web.evaluateJavaScript("window.notesStopped = true", in: nil, in: world) }
+    func stop() {
+        run += 1
+        web.evaluateJavaScript("window.notesRun = 0", in: nil, in: world)
+    }
     private func isOurs(_ host: String?) -> Bool { host == "chatgpt.com" || host == "www.chatgpt.com" }
 
     /// Does what a person would: paste the picture, type the question, press Send. Whatever is not as expected stops it before Send.
     private static let script = #"""
-    window.notesStopped = false;
+    window.notesRun = run;
+    const off = () => window.notesRun !== run;
     const wait = ms => new Promise(r => setTimeout(r, ms));
-    const until = async (f, ms) => { const end = Date.now() + ms; for (;;) { const v = f(); if (v) return v; if (Date.now() > end || window.notesStopped) return null; await wait(150); } };
+    const until = async (f, ms) => { const end = Date.now() + ms; for (;;) { if (off()) return null; const v = f(); if (v) return v; if (Date.now() > end) return null; await wait(150); } };
     const seen = e => !!e && e.getClientRects().length > 0 && e.getBoundingClientRect().height > 1;
     const robot = () => /just a moment/i.test(document.title) || [...document.querySelectorAll('#challenge-form, #challenge-running, iframe[src*="challenges.cloudflare.com"]')].some(e => seen(e) && e.getBoundingClientRect().height > 40);
     const signedOut = () => location.pathname.startsWith('/auth') || [...document.querySelectorAll('[data-testid="login-button"]')].some(seen);
+
+    // Looked up each time, because the website may put a new message box in the place of the old one.
     const box = () => [...document.querySelectorAll('#prompt-textarea, form [contenteditable="true"], form textarea')].find(seen);
+    const form = () => { const b = box(); return b && (b.closest('form') || b.parentElement.parentElement); };
+    const tidy = s => s.replace(/\s+/g, ' ').trim();
+    const inside = () => { const b = box(); return b ? tidy(b.value ?? b.innerText ?? '') : ''; };
+    const pictures = () => form()?.querySelectorAll('img, [style*="background-image"]').length ?? 0;
+    const removers = () => form()?.querySelectorAll('button[aria-label*="Remove" i]').length ?? 0;
+    const said = tidy(words);
 
     const fresh = document.readyState !== 'complete';
     await until(() => robot() || signedOut() || (box() && document.readyState === 'complete'), 15000);
-    if (window.notesStopped) return 'stopped';
+    if (off()) return 'stopped';
     if (robot()) return 'robot';
     if (signedOut()) return 'signedOut';
     if (!box()) return 'failed';
     if (fresh || performance.now() < 8000) await wait(1500);
-
-    const b = box();
-    if (!b) return 'failed';
-    const form = b.closest('form') || b.parentElement.parentElement;
-    const inside = () => (b.value ?? b.innerText ?? '').replace(/\s+/g, ' ').trim();
-    const pictures = () => form.querySelectorAll('img, [style*="background-image"]').length;
-    const removers = () => form.querySelectorAll('button[aria-label*="Remove" i]').length;
+    if (off()) return 'stopped';
+    if (!box()) return 'failed';
     if (seen(document.querySelector('[data-testid="stop-button"]'))) return 'busy';
     if (inside() || removers()) return 'hasWords';
 
     const before = pictures();
+    const attached = () => pictures() > before || removers() > 0;
     const files = new DataTransfer();
     files.items.add(new File([Uint8Array.from(atob(png), c => c.charCodeAt(0))], 'page.png', { type: 'image/png' }));
-    b.focus();
-    const ignored = b.dispatchEvent(new ClipboardEvent('paste', { clipboardData: files, bubbles: true, cancelable: true }));
-    if (ignored) {
+    box().focus();
+    const ignored = box().dispatchEvent(new ClipboardEvent('paste', { clipboardData: files, bubbles: true, cancelable: true }));
+    if (ignored && !await until(attached, 700)) {
+        if (off()) return 'stopped';
         const input = [...document.querySelectorAll('input[type="file"]')].find(i => !i.accept || i.accept.includes('image'));
         if (!input) return 'failed';
         input.files = files.files;
         input.dispatchEvent(new Event('change', { bubbles: true }));
     }
-    if (!await until(() => pictures() > before || removers() > 0, 10000)) return window.notesStopped ? 'stopped' : 'failed';
+    if (!await until(attached, 12000)) return off() ? 'stopped' : 'late';
 
     if (inside()) return 'hasWords';
-    b.focus();
+    box().focus();
     document.execCommand('insertText', false, words);
-    await wait(200);
-    const said = words.replace(/\s+/g, ' ').trim();
+    await wait(300);
+    if (off()) return 'stopped';
     if (inside() !== said) return inside() ? 'inBox' : 'noWords';
 
-    const button = () => { const s = form.querySelector('[data-testid="send-button"], button[aria-label^="Send" i]'); return seen(s) && !s.disabled && s.getAttribute('aria-disabled') !== 'true' ? s : null; };
-    const s = await until(button, 15000);
-    if (window.notesStopped || !s || robot() || inside() !== said || !(pictures() > before || removers() > 0)) return 'inBox';
-    s.click();
-    return await until(() => !b.isConnected || inside() !== said, 6000) ? 'sent' : 'unsure';
+    const button = () => { const s = form()?.querySelector('[data-testid="send-button"], button[aria-label^="Send" i]'); return seen(s) && !s.disabled && s.getAttribute('aria-disabled') !== 'true' ? s : null; };
+    const s = await until(() => robot() || inside() !== said || button(), 20000);
+    if (off()) return 'stopped';
+    if (!inside()) return attached() ? 'noWords' : 'unsure';
+    if (!s || robot() || inside() !== said || !attached() || !button()) return 'inBox';
+    button().click();
+    // Sent only if both have left the box, and stay away.
+    const gone = () => box() && !inside() && !attached();
+    if (!await until(gone, 10000)) return 'unsure';
+    await wait(1200);
+    return gone() ? 'sent' : 'unsure';
     """#
 
     // MARK: Going places
@@ -177,7 +209,7 @@ final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate
         if a.targetFrame?.isMainFrame == true, u?.host() == "accounts.google.com" { app?.tell("Google may not allow signing in here. Use email or Apple instead") }
         decisionHandler(.allow)
     }
-    func webViewWebContentProcessDidTerminate(_ w: WKWebView) { w.reload() }
+    func webViewWebContentProcessDidTerminate(_ w: WKWebView) { if w !== web { closePopup() } else if w.window != nil { reload() } else { hasDied = true } }
     func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         let u = a.request.url
         guard isNear(u) || u?.scheme == "about" else {

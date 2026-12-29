@@ -43,6 +43,9 @@ public enum PlainMath {
             return l.isLetter || l.isNumber || ")]|!′∞".contains(l)
         }
         private mutating func argument() -> String? {
+            depth += 1
+            defer { depth -= 1 }
+            guard depth < 40 else { return nil }
             while rest.first == " " { rest.removeFirst() }
             guard let c = rest.first else { return nil }
             if c == "{" { rest.removeFirst(); return row(until: "}") }

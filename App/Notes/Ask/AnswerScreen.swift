@@ -11,6 +11,7 @@ struct AnswerScreen: View {
     @Environment(AppState.self) private var app
     @Environment(\.dismiss) private var dismiss
     let session: Session, answer: Answer
+    var added: () -> Void = {}
     @State private var place = Place.page
     @State private var plans: [Place: Plan] = [:]
     @State private var on: PageID?
@@ -54,11 +55,11 @@ struct AnswerScreen: View {
             let paper = now.background == nil ? Paper(style: .blank, color: now.paper.color) : Paper(style: .blank, color: .white)
             return await Task.detached(priority: .userInitiated) {
                 let pages = answer.pages(size: now.size, paper: paper, label: label, measure: Self.high)
-                return Plan(pages: pages, pictures: pages.prefix(20).map { PagePicture(page: $0, drawing: nil, pdf: nil).image(width: 500) })
+                return Plan(pages: pages, pictures: pages.prefix(20).map { PagePicture(page: $0, drawing: nil, pdf: nil, dark: $0.isDark(app: false)).image(width: 500) })
             }.value
         }
         guard var x = await app.picture(p, in: session) else { return Plan() }
-        let q = app.ask.question, middle = app.canvas.canvas?.middle ?? CGPoint(x: now.size.width / 2, y: now.size.height / 2)
+        let q = app.ask.lastAsked, middle = app.canvas.canvas?.middle ?? CGPoint(x: now.size.width / 2, y: now.size.height / 2)
         let near = q?.page == p ? q?.circled.map { Point(Double($0.maxX), Double($0.midY)) } : nil
         // Answers beside handwritten sums are not ink, but nothing should cover them.
         let sums = app.canvas.canvas?.math.lines.map { CGRect(x: $0.frame.minX, y: $0.frame.minY, width: $0.frame.width + 140, height: $0.frame.height) } ?? []
@@ -100,6 +101,7 @@ struct AnswerScreen: View {
             if let first = plan.pages.first { Task { await session.show(first.id) } }
         }
         app.ask.added()
+        added()
     }
 }
 
@@ -157,17 +159,19 @@ final class PageDrop: NSObject, UIDropInteractionDelegate {
 extension AppState {
     /// A text box where the words were dropped, as wide as they need.
     func addText(_ s: String, to session: Session, on p: PageID, at place: CGPoint) {
-        guard !s.isEmpty, s.count <= Answer.longest else { return }
+        guard !s.isEmpty else { return }
         // A page dragged out of the Pages panel is not text.
         if session.editor.order.contains(where: { "page " + $0.description == s }) { return }
-        guard !session.isReadOnly, !isReading, session.states[p]?.canEdit == true, let size = session.editor.page(p)?.size else { return tell("This page can't be changed now") }
+        guard mayAdd(to: session, p), let size = session.editor.page(p)?.size else { return }
+        let long = "That is too long for one page. Copy it, then add it from the sidebar"
+        guard s.count <= 10_000 else { return tell(long) }
         canvas.finishEditing()
         var t = TextBox(frame: Rect(x: 0, y: 0, width: 0, height: 0), text: s)
         t.size = 16
         let words = ItemDrawing.text(t, dark: false), most = max(60, min(420, size.width - 32))
         t.frame.width = min(Double(ItemDrawing.measure(words).width) + 8, most)
         let high = Double(ItemDrawing.measure(words, width: t.frame.width).height)
-        guard high <= size.height - 16 else { return tell("That is too long for one page. Copy it, then add it from the sidebar") }
+        guard high <= size.height - 16 else { return tell(long) }
         t.frame.height = high
         t.frame.x = min(max(Double(place.x), 8), size.width - t.frame.width - 8)
         t.frame.y = min(max(Double(place.y) - 10, 8), size.height - high - 8)

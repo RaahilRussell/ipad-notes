@@ -259,7 +259,7 @@ final class WrittenMathView: UIView, UIEditMenuInteractionDelegate {
         all.append(contentsOf: correctionActions(for: l))
         if case .trouble(let why) = l.show { all.append(UIAction(title: why, attributes: .disabled) { _ in }) }
         if case .graph(let c) = l.show { all.append(UIAction(title: "Make Graph") { [weak self] _ in self?.graph?(l, c) }) }
-        if !l.text.isEmpty { all.append(UIAction(title: "Copy Answer") { _ in UIPasteboard.general.string = l.text }) }
+        if !l.text.isEmpty { all.append(UIAction(title: "Copy Answer") { _ in AskAI.copyOut(l.text) }) }
         if !l.source.isEmpty, !l.indices.isEmpty { all.append(UIAction(title: "Change to Typed Math") { [weak self] _ in self?.retype?(l, l.source) }) }
         return UIMenu(children: all)
     }

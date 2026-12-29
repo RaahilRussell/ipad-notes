@@ -10,9 +10,10 @@ import UniformTypeIdentifiers
 final class AskAI {
     /// Exactly what is sent or copied.
     struct Question: Identifiable {
-        let id = UUID(), words: String, page: PageID, circled: CGRect?
-        /// The page, and the same with the question printed above it, for a website that takes only one of the two.
-        let picture: UIImage, png: Data, printed: Data
+        let id = UUID(), document: DocumentID, page: PageID, circled: CGRect?
+        /// As it was asked, and as it is sent.
+        let asked: String, words: String
+        let source: PagePicture, picture: UIImage, base64: String
     }
     enum Phase: Equatable {
         case none, making, ready, sending, sent, copied
@@ -36,7 +37,13 @@ final class AskAI {
     static let usualWidth = 400.0, usualShare = 0.45
 
     private(set) var question: Question?
-    private(set) var phase = Phase.none
+    private(set) var phase = Phase.none { didSet { if phase != oldValue, let s = says { UIAccessibility.post(notification: .announcement, argument: s) } } }
+    /// Where the last question was about, so that its answer can go beside it.
+    @ObservationIgnored private(set) var lastAsked: (page: PageID, circled: CGRect?)?
+    /// Goes up with each question and each stop. Work for an older one ends without a word.
+    @ObservationIgnored private var run = 0
+    /// A question that may already be in ChatGPT's chat.
+    @ObservationIgnored private var maybeSent: UUID?
     var sheet: Sheet?
     /// Something was copied since the last question, so the strip offers to add it.
     private(set) var hasCopy = false
@@ -74,6 +81,7 @@ final class AskAI {
             guard !isOpen else { done?(); return }
             seenCopy = UIPasteboard.general.changeCount
             hasCopy = false
+            app?.transcripts.isShown = false      // one thing beside the page is enough
             watchNetwork()
             // Websites that do not show are let go when memory is short.
             warning = warning ?? NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
@@ -84,15 +92,16 @@ final class AskAI {
         }
     }
     func close() {
+        if phase == .sending { stopSending() }
+        clear()
         Task {
             await strokeEnds()
-            stopSending()
             isOpen = false
             network?.cancel()
             network = nil
         }
     }
-    private func strokeEnds() async {
+    func strokeEnds() async {
         app?.canvas.closeMenus()
         // Not for ever, in case the end of a stroke was never heard of.
         for _ in 0..<100 where app?.model.session?.isDrawing == true { try? await Task.sleep(for: .seconds(0.05)) }
@@ -116,54 +125,65 @@ final class AskAI {
         let c: UIViewController
         if isTest { c = UIViewController() }      // tests never go online
         else if s.sendsByItself { c = ChatController(s, app: app) }
-        else { c = SafariSite.make(s) { [weak self] in self?.close() } }
+        else { c = SafariSite.make(s) { [weak self] in self?.sites[s] = nil; self?.close() } }
         sites[s] = c
         return c
     }
     func reload() {
         guard phase != .sending else { return }
+        if let c = sites[site] as? ChatController { return c.reload() }
         sites[site] = nil
         reloads += 1
     }
-    private func letGo() { for s in AskSite.allCases where !isOpen || s != site { sites[s] = nil } }
+    private func letGo() {
+        if !isOpen { clear() }
+        for s in AskSite.allCases where !isOpen || s != site { sites[s] = nil }
+    }
     private func siteChanged() {
-        stopSending()
-        // A question that is ready stays ready.
-        if question != nil, phase != .sent { phase = .ready } else { clear() }
+        if phase == .making { return }      // it goes to the new one
+        if phase == .sending { stopSending() }
+        guard let q = question, phase != .sent else { return clear() }
+        // A question that is ready stays ready, unless it may be there already.
+        if site.sendsByItself, q.id == maybeSent { stop("It may have been sent before. Look at the chat first.", mayRetry: false) } else { phase = .ready }
     }
 
     // MARK: Asking
 
+    var isBusy: Bool { phase == .making || phase == .sending }
     /// Makes the picture of the page and sends or copies it with the question.
     func ask(_ words: String, circled: CGRect? = nil, on p: PageID? = nil) {
-        guard let app, let s = app.model.session, phase != .making, phase != .sending else { return }
-        guard !words.allSatisfy(\.isWhitespace) else { return }
+        // A palm beside the Pencil must not send anything.
+        guard let app, let s = app.model.session, !isBusy, !s.isDrawing, !words.allSatisfy(\.isWhitespace) else { return }
         app.canvas.finishEditing()
         let page = p ?? s.current
         clear()
+        hasCopy = false
+        let mine = run
         phase = .making
         open { [weak self] in
             Task {
-                guard let self, self.phase == .making else { return }
-                guard s.states[page]?.canEdit == true, let x = await app.picture(page, in: s) else { return self.stop("This page isn't ready yet. Nothing was sent.") }
-                let full = AskWords.question(words, isCircled: circled != nil)
-                let made = await Task.detached(priority: .userInitiated) { () -> (UIImage, Data, Data)? in
-                    let i = x.asked(circled: circled, words: nil), t = x.asked(circled: circled, words: full)
-                    guard let a = i.pngData(), let b = t.pngData() else { return nil }
-                    return (i, a, b)
+                guard let self, self.run == mine else { return }
+                guard s.states[page]?.canEdit == true, let x = await app.picture(page, in: s) else { return self.run == mine ? self.stop("This page isn't ready yet. Nothing was sent.") : () }
+                guard self.run == mine else { return }
+                let hasGap = x.page.background != nil && x.pdf == nil || x.page.items.contains { if case .image(let p) = $0 { x.pictures[p.file] == nil } else { false } }
+                if hasGap { return self.stop("Part of this page can't be read. Nothing was sent.") }
+                let made = await Task.detached(priority: .userInitiated) { () -> (UIImage, String)? in
+                    let i = x.asked(circled: circled, words: nil)
+                    return i.pngData().map { (i, $0.base64EncodedString()) }
                 }.value
-                guard self.phase == .making, app.model.session === s else { return self.clear() }
+                guard self.run == mine, self.isOpen, app.model.session === s else { return }
                 guard let made else { return self.stop("The page could not be made into a picture. Nothing was sent.") }
-                let q = Question(words: full, page: page, circled: circled, picture: made.0, png: made.1, printed: made.2)
-                self.question = q
+                self.question = Question(document: s.id, page: page, circled: circled, asked: words, words: AskWords.question(words, isCircled: circled != nil), source: x, picture: made.0, base64: made.1)
+                self.lastAsked = (page, circled)
                 self.go()
             }
         }
     }
-    /// Sends or copies what is ready.
-    func go() {
+    /// The same question about the page as it is now.
+    func again() { if let q = question { ask(q.asked, circled: q.circled, on: q.page) } }
+    /// Sends or copies what was just made.
+    private func go() {
         guard let q = question, phase != .sending else { return }
-        fading?.cancel()
         if isOffline { return stop("You're offline. Nothing was sent.") }
         guard site.sendsByItself else { return copy() }
         guard hasAgreed else { phase = .ready; sheet = .agree(q); return }
@@ -178,36 +198,45 @@ final class AskAI {
     private func send(_ q: Question) {
         guard let c = controller(for: site) as? ChatController else { return stop("Nothing was sent.") }
         phase = .sending
+        let mine = run
         Task {
-            let r = await c.send(q.png, words: q.words)
-            guard phase == .sending, question?.id == q.id else { return }
+            let r = await c.send(q.base64, words: q.words)
+            guard run == mine else { return }
             switch r {
             case .sent: phase = .sent; fade()
-            case .hasWords: stop("The message box already has something in it. Send or clear it, then tap Send.")
-            case .busy: stop("ChatGPT is still answering. Tap Send when it is done.")
-            case .signedOut: stop("Sign in to ChatGPT below, then tap Send.")
-            case .robot: stop("ChatGPT wants to check that you are a person. Do that below, then tap Send.")
-            case .inBox: stop("It's in the message box, but not sent. Tap ChatGPT's own send button.", mayRetry: false)
-            case .noWords: put([[UTType.utf8PlainText.identifier: q.words]]); stop("The page is in the message box. Tap the box, then Paste to add the question.", mayRetry: false)
-            case .unsure: stop("It may have been sent. Look at the chat before you try again.", mayRetry: false)
-            case .failed: copy(); stop("Couldn't send it. It's copied, so tap the message box, then Paste.")
-            case .stopped: phase = .ready
+            case .hasWords: stop("The message box already has something in it. Send or clear it there, then try again.")
+            case .busy: stop("ChatGPT is still answering. Try again when it is done.")
+            case .signedOut: stop("Sign in to ChatGPT below, then try again.")
+            case .robot: stop("ChatGPT wants to check that you are a person. Do that below, then try again.")
+            case .notLoaded: stop("ChatGPT did not load. Nothing was sent.")
+            case .inBox: maybeSent = q.id; stop("It's in the message box, but not sent. Look at it, then send it in ChatGPT.", mayRetry: false)
+            case .noWords: put([[UTType.utf8PlainText.identifier: q.words]]); stop("The page is in the message box, without the question. Tap the box, then Paste, then send it.", mayRetry: false)
+            case .late: copy(says: "Nothing was sent. If the page is not in the message box, tap the box, then Paste, then send it.")
+            case .failed: copy(says: "Couldn't send it. It's copied, so tap the message box, then Paste, then send it.")
+            case .unsure: maybeSent = q.id; stop("It may have been sent. Look at the chat first.", mayRetry: false)
+            case .stopped: break
             }
         }
     }
     private func stopSending() {
-        guard phase == .sending else { return }
+        run += 1
         (sites[.chatGPT] as? ChatController)?.stop()
-        // The tap on Send may have come first.
-        stop("Stopped. Look at the chat before you try again.", mayRetry: false)
+        // The tap on Send may have come first, and the picture may be in the box.
+        maybeSent = question?.id
+        stop("Stopped. The page may still be in ChatGPT's message box, so look there first.", mayRetry: false)
     }
     /// For a website that the app cannot reach into. The person pastes and sends.
-    func copy() {
+    func copy(says why: String? = nil) {
         guard let q = question else { return }
-        put([[UTType.png.identifier: q.printed], [UTType.utf8PlainText.identifier: q.words]])
-        phase = .copied
-        fading?.cancel()
-        fading = Task { try? await Task.sleep(for: .seconds(Self.copyLasts)); if !Task.isCancelled, phase == .copied { phase = .ready } }
+        let mine = run
+        Task {
+            let printed = await Task.detached(priority: .userInitiated) { q.source.asked(circled: q.circled, words: q.words).pngData() }.value
+            guard run == mine, question?.id == q.id else { return }
+            guard let printed else { return stop("The page could not be copied.") }
+            put([[UTType.png.identifier: printed], [UTType.utf8PlainText.identifier: q.words]])
+            if let why { stop(why) } else { phase = .copied }
+            fade(after: Self.copyLasts)
+        }
     }
     private static let copyLasts = 600.0
     /// Only on this iPad, and gone after ten minutes.
@@ -216,39 +245,79 @@ final class AskAI {
         seenCopy = UIPasteboard.general.changeCount
         hasCopy = false
     }
-    private func stop(_ why: String, mayRetry: Bool = true) { phase = .stopped(why, mayRetry: mayRetry && question != nil) }
-    private func fade() {
+    private func stop(_ why: String, mayRetry: Bool = true) { fading?.cancel(); phase = .stopped(why, mayRetry: mayRetry && question != nil) }
+    private func fade(after s: Double = 6) {
         fading?.cancel()
-        fading = Task { try? await Task.sleep(for: .seconds(8)); if !Task.isCancelled, phase == .sent { clear() } }
+        fading = Task { try? await Task.sleep(for: .seconds(s)); if !Task.isCancelled { clear() } }
     }
-    /// Puts the strip away.
-    func clear() {
+    /// The cross on the strip. While sending it stops, and says what may be left behind.
+    func dismiss() { if phase == .sending { stopSending() } else { clear() } }
+    private func clear() {
+        run += 1
         fading?.cancel()
-        if phase == .sending { (sites[.chatGPT] as? ChatController)?.stop() }
         question = nil
         phase = .none
+    }
+    /// A question belongs to its note.
+    func shows(_ d: DocumentID) {
+        guard let q = question, q.document != d else { return }
+        if phase == .sending { stopSending() }
+        clear()
+        sheet = nil
+    }
+    /// What the strip says.
+    var says: String? {
+        switch phase {
+        case .none: nil
+        case .making: "Getting the page ready"
+        case .ready:
+            if let q = question, let s = app?.model.session, q.page != s.current, let n = s.editor.order.firstIndex(of: q.page) { "Page \(n + 1) is ready for \(site.name)" } else { "Ready for \(site.name)" }
+        case .sending: "Sending to \(site.name)"
+        case .sent: "Sent to \(site.name)"
+        case .copied: "Copied. Tap the message box below, then Paste, then send it."
+        case .stopped(let why, _): why
+        }
     }
 
     // MARK: Answers
 
     /// Looks whether something was copied, never at what. Runs only while the sidebar shows.
     func watchCopies() async {
+        var offered = 0
         while !Task.isCancelled {
-            let b = UIPasteboard.general, n = b.changeCount
-            if n != seenCopy { seenCopy = n; hasCopy = b.hasStrings }
             try? await Task.sleep(for: .seconds(1))
+            guard UIApplication.shared.applicationState == .active, app?.model.session?.isDrawing != true else { continue }
+            let b = UIPasteboard.general, n = b.changeCount
+            if n != seenCopy {
+                seenCopy = n
+                hasCopy = b.hasStrings && n != Self.ownCopy
+                offered = 0
+                // Paste would now bring something else than the question.
+                if phase == .copied { clear() }
+            } else if hasCopy { offered += 1; if offered > 90 { hasCopy = false } }
         }
     }
-    func forgetCopy() { hasCopy = false }
+    private static var ownCopy = -1
+    /// Copies words that came from the note, so they are not offered to it again.
+    static func copyOut(_ s: String) {
+        UIPasteboard.general.string = s
+        ownCopy = UIPasteboard.general.changeCount
+    }
     /// From the Paste button, so the system asks nothing.
     func pasted(_ s: String?) {
         guard let app, let session = app.model.session else { return }
         guard !session.isReadOnly, !app.isReading else { return app.tell("This note is Read Only") }
-        guard let s, s.count <= Answer.longest, case let a = Answer(s), !a.isEmpty else { return app.tell(s.map { $0.count > Answer.longest } == true ? "That is too long to add" : "There are no words in what was copied") }
-        app.canvas.finishEditing()
-        sheet = .answer(a)
+        guard let s, !s.isEmpty else { return app.tell("There are no words in what was copied") }
+        guard s.count <= Answer.longest else { return app.tell("That is too long to add") }
+        Task {
+            let a = await Task.detached(priority: .userInitiated) { Answer(s) }.value
+            guard app.model.session === session, isOpen else { return }
+            if a.isEmpty { return app.tell("There are no words in what was copied") }
+            app.canvas.finishEditing()
+            sheet = .answer(a)
+        }
     }
-    func added() { sheet = nil; hasCopy = false; if phase != .sending { clear() } }
+    func added() { sheet = nil; hasCopy = false; if !isBusy { clear() } }
 
     // MARK: Buttons
 
@@ -268,17 +337,20 @@ extension PagePicture {
     func asked(circled: CGRect?, words: String?) -> UIImage {
         var light = self
         light.dark = false
-        let page = page.size.cg, k = 1500 / max(page.width, 1), side = 40.0
+        // Ink on dark paper is kept as it looks on white.
+        if light.page.paper.color == .dark { light.page.paper.color = .white }
+        // A page can be very tall, such as a website saved as a PDF.
+        let page = page.size.cg, k = min(1500 / max(page.width, 1), 4000 / max(page.height, 1)), wide = max(600, (page.width * k).rounded()), side = 40.0
         let text = words.map { NSAttributedString(string: $0, attributes: [.font: UIFont.systemFont(ofSize: 30), .foregroundColor: UIColor.black]) }
-        let top = text.map { ItemDrawing.measure($0, width: 1500 - 2 * side).height + 2 * side } ?? 0
+        let top = text.map { ItemDrawing.measure($0, width: wide - 2 * side).height + 2 * side } ?? 0
         let f = UIGraphicsImageRendererFormat()
         f.scale = 1
         f.opaque = true
-        return UIGraphicsImageRenderer(size: CGSize(width: 1500, height: (page.height * k + top).rounded()), format: f).image { c in
+        return UIGraphicsImageRenderer(size: CGSize(width: wide, height: (page.height * k + top).rounded()), format: f).image { c in
             let x = c.cgContext
             UIColor.white.setFill()
-            x.fill(CGRect(x: 0, y: 0, width: 1500, height: page.height * k + top))
-            text?.draw(with: CGRect(x: side, y: side, width: 1500 - 2 * side, height: top), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+            x.fill(CGRect(x: 0, y: 0, width: wide, height: page.height * k + top))
+            text?.draw(with: CGRect(x: side, y: side, width: wide - 2 * side, height: top), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
             x.translateBy(x: 0, y: top)
             x.scaleBy(x: k, y: k)
             x.clip(to: CGRect(origin: .zero, size: page))

@@ -365,7 +365,7 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate, UIColorPickerView
             let lines = await Task.detached(priority: .userInitiated) { HandwritingReader.picture(mine, size).map { HandwritingReader.typed($0.image) } ?? [] }.value
             guard let self else { return }
             guard !lines.isEmpty else { tell?("No words could be read there"); return }
-            guard replacing else { UIPasteboard.general.string = lines.joined(separator: "\n"); tell?("Copied as text"); return }
+            guard replacing else { AskAI.copyOut(lines.joined(separator: "\n")); tell?("Copied as text"); return }
             // Something else happened meanwhile.
             guard let still = picked, still.strokes == p.strokes, let page = read?(), page.drawing == now.drawing else { return }
             var t = TextBox(frame: Rect(x: p.frame.minX, y: p.frame.minY, width: 0, height: 0), text: lines.joined(separator: "\n"))

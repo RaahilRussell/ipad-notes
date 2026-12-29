@@ -15,12 +15,14 @@ public struct Answer: Hashable, Sendable {
 
     public init(_ copied: String) {
         var lines = copied.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\u{2028}", with: "\n").components(separatedBy: "\n")[...]
+        // Ends that were looked for up to the last line and are not there, so that they are looked for only once.
+        var missing: Set<String> = []
         while let line = lines.popFirst() {
             let s = line.trimmingCharacters(in: .whitespaces)
             if s.isEmpty { continue }
-            if s.hasPrefix("```") || s.hasPrefix("~~~") {
+            if s.hasPrefix("```") || s.hasPrefix("~~~"), case let name = s.drop(while: { $0 == "`" || $0 == "~" }), name.allSatisfy({ !$0.isWhitespace && $0 != "`" }) {
                 // Around the layout we asked for, the fence says nothing. Around a program, spaces and signs count.
-                let language = s.drop { $0 == "`" || $0 == "~" }.lowercased()
+                let language = name.lowercased()
                 guard !["", "markdown", "md", "text", "txt", "plaintext", "latex", "tex", "plain"].contains(language) else { continue }
                 var body: [String] = []
                 while let l = lines.popFirst() { if l.trimmingCharacters(in: .whitespaces).hasPrefix(s.prefix(3)) { break }; body.append(l) }
@@ -28,8 +30,11 @@ public struct Answer: Hashable, Sendable {
                 continue
             }
             if let (open, close) = [("$$", "$$"), ("\\[", "\\]")].first(where: { s.hasPrefix($0.0) }) {
-                var body = String(s.dropFirst(2)), rest = lines
-                while !body.contains(close), let l = rest.popFirst() { body += " " + l.trimmingCharacters(in: .whitespaces) }
+                var body = String(s.dropFirst(2)), rest = lines, isWhole = body.contains(close)
+                if !isWhole, !missing.contains(close) {
+                    while !isWhole, let l = rest.popFirst() { body += " " + l.trimmingCharacters(in: .whitespaces); isWhole = l.contains(close) }
+                    if !isWhole { missing.insert(close) }
+                }
                 // Without an end it is not an equation, and the lines after it are read as usual.
                 if let end = body.range(of: close) {
                     lines = rest
@@ -47,7 +52,7 @@ public struct Answer: Hashable, Sendable {
             }
             // A line across, as in "---".
             if s.count >= 3, Set(s).count == 1, "-*_".contains(s.first!) { continue }
-            if let first = s.first, "-*+•".contains(first), s.dropFirst().first?.isWhitespace == true {
+            if let first = s.first, "-*•".contains(first), s.dropFirst().first?.isWhitespace == true {
                 let indent = line.prefix { $0 == " " || $0 == "\t" }.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
                 let t = Self.plain(s.dropFirst().trimmingCharacters(in: .whitespaces))
                 if !t.isEmpty { blocks.append(.bullet(t, level: min(indent / 2, 3))) }
@@ -76,22 +81,26 @@ public struct Answer: Hashable, Sendable {
 
     /// Words without the signs for bold, code and links, and with small equations made readable.
     static func plain(_ s: String) -> String {
-        var out = "", rest = Substring(s)
+        var out = "", rest = Substring(s), hasEnd = true
+        // Bold begins and ends at the edge of a word, so 2**3 and __init__ stay as they are.
+        func isWord(_ c: Character?) -> Bool { c.map { $0.isLetter || $0.isNumber } ?? false }
         while let c = rest.first {
-            if rest.hasPrefix("\\("), let end = rest.range(of: "\\)") {
+            if hasEnd, rest.hasPrefix("\\("), case let found = rest.range(of: "\\)"), found == nil { hasEnd = false }
+            if hasEnd, rest.hasPrefix("\\("), let end = rest.range(of: "\\)") {
                 let m = String(rest[rest.index(rest.startIndex, offsetBy: 2)..<end.lowerBound])
                 out += PlainMath.text(m) ?? m
                 rest = rest[end.upperBound...]
-            } else if c == "$", let (m, after) = dollars(rest) {
+            } else if c == "$", !isWord(out.last), let (m, after) = dollars(rest) {
                 out += PlainMath.text(m) ?? m
                 rest = after
             } else if c == "`", let end = rest.dropFirst().firstIndex(of: "`") {
                 out += rest[rest.index(after: rest.startIndex)..<end]
                 rest = rest[rest.index(after: end)...]
-            } else if let mark = ["**", "__"].first(where: rest.hasPrefix), let end = rest.dropFirst(2).range(of: mark), end.lowerBound > rest.index(rest.startIndex, offsetBy: 2) {
+            } else if let mark = ["**", "__"].first(where: rest.hasPrefix), !isWord(out.last), let end = rest.dropFirst(2).range(of: mark), end.lowerBound > rest.index(rest.startIndex, offsetBy: 2),
+                      rest.dropFirst(2).first?.isWhitespace == false, !isWord(rest[end.upperBound...].first), mark == "**" || rest[rest.index(rest.startIndex, offsetBy: 2)..<end.lowerBound].contains(" ") || !rest[end.upperBound...].hasPrefix("(") {
                 out += plain(String(rest[rest.index(rest.startIndex, offsetBy: 2)..<end.lowerBound]))
                 rest = rest[end.upperBound...]
-            } else if c == "[", let link = rest.firstMatch(of: /^\[([^\[\]]+)\]\((https?:\/\/[^\s()]+)\)/) {
+            } else if c == "[", let link = rest.prefixMatch(of: /\[([^\[\]]+)\]\((https?:\/\/[^\s()]+)\)/) {
                 out += String(link.1) + " (" + String(link.2) + ")"
                 rest = rest[link.range.upperBound...]
             } else {
@@ -107,6 +116,8 @@ public struct Answer: Hashable, Sendable {
         guard let first = inside.first, !first.isWhitespace, first != "$", let end = inside.firstIndex(of: "$") else { return nil }
         let after = inside[inside.index(after: end)...], body = inside[..<end]
         guard body.last?.isWhitespace == false, after.first?.isNumber != true else { return nil }
+        // "$5, you have US$" is two sums of money with words between them.
+        if !body.contains(where: { "\\^_=+".contains($0) }), body.split(whereSeparator: { !$0.isLetter }).contains(where: { $0.count > 2 }) { return nil }
         return (String(body), after)
     }
 }

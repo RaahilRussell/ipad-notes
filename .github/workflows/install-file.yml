@@ -3,6 +3,7 @@
 name: Install file
 on:
   push:
+    branches: [claude/project-thread-juy10f]
     paths: [.github/build-request]
 permissions:
   contents: read

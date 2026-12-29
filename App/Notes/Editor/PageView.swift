@@ -31,7 +31,8 @@ struct PageView: UIViewRepresentable {
         /// The page and ink the canvas holds now. Changes are always saved to this page.
         private var shown: PageID?, shownInk: InkID?, last = PKDrawing()
         private var solved: (page: Page, degrees: Bool, results: [ItemID: LineResult])?
-        private var isSetting = false, changed = false, commitWaiting = false, penDown = false
+        private var isSetting = false, changed = false, commitWaiting = false
+        private var penDown = false { didSet { canvas?.penIsDown = penDown } }
         private var tool: ToolState?, dark = false, isAppDark = false
         /// The tool of the stroke being drawn, even if another is chosen before it ends.
         private var toldMissing: Set<PageID> = [], asked: Asked?, reading: Task<Void, Never>?, spelled: Spelled?, spelling: Task<Void, Never>?
@@ -557,6 +558,7 @@ struct PageView: UIViewRepresentable {
             penLifted = CACurrentMediaTime()
             ended = Date()
             view?.session.isDrawing = false
+            view?.app.canvas.penLifted = penLifted
             stack?.wrote()
             glideSoon()
             // The finished stroke can arrive just after this call.

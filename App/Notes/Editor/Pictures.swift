@@ -116,12 +116,19 @@ struct PictureMenu: View {
 }
 
 extension AppState {
+    /// Whether something that took a while may still go on the page. The note may have been closed or read again meanwhile, and only its open copy may be changed.
+    func mayAdd(to s: Session, _ p: PageID) -> Bool {
+        let ok = model.sessions[s.id] === s && !s.isReadOnly && !isReading && s.editor.order.contains(p) && s.states[p]?.canEdit == true
+        if !ok { tell("This page can't be changed now. Nothing was added") }
+        return ok
+    }
     /// Puts a picture in the middle of what is on screen, or where it was dropped, chosen, so it can be moved at once.
     func addPicture(_ data: Data?, to s: Session, on p: PageID? = nil, at place: CGPoint? = nil) async {
         let page = p ?? s.current
         guard let data, let ready = await Task.detached(operation: { PictureFile.prepare(data) }).value else { model.notice = "That picture could not be read."; return }
-        guard let size = s.editor.page(page)?.size, s.states[page]?.canEdit == true, !s.isReadOnly else { return }
+        guard mayAdd(to: s, page), let size = s.editor.page(page)?.size else { return }
         guard let file = await s.addFile(ready.data, type: ready.type, name: "Picture") else { model.notice = "That picture could not be saved."; return }
+        guard mayAdd(to: s, page) else { return }
         let k = min(size.width * 0.6 / ready.size.width, size.height * 0.5 / ready.size.height, 1)
         let w = Double(ready.size.width) * k, h = Double(ready.size.height) * k, middle = place ?? canvas.canvas?.middle ?? CGPoint(x: size.width / 2, y: size.height / 3)
         let p = Picture(frame: Rect(x: min(max(Double(middle.x) - w / 2, 0), size.width - w), y: min(max(Double(middle.y) - h / 2, 0), size.height - h), width: w, height: h), file: file.id)

@@ -419,7 +419,7 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         if isShape || isText { actions.append(StyleMenu.colors(colors?() ?? []) { [weak self] c in self?.restyle(i.id) { $0.colored(c) } }) }
         if ask != nil { actions.append(UIAction(title: "Ask AI") { [weak self] _ in if let self { self.ask?(self.frame(of: i)) } }) }
         if isShape { actions.append(StyleMenu.thickness { [weak self] k in self?.restyle(i.id) { $0.thickened(k) } }) }
-        if case .answer(let q, _)? = results[i.id] { actions.append(UIAction(title: "Copy Answer") { _ in UIPasteboard.general.string = q.text() }) }
+        if case .answer(let q, _)? = results[i.id] { actions.append(UIAction(title: "Copy Answer") { _ in AskAI.copyOut(q.text()) }) }
         actions.append(UIAction(title: "Duplicate") { [weak self] _ in self?.duplicateSelected() })
         actions.append(UIAction(title: "Delete", attributes: .destructive) { [weak self] _ in self?.deleteSelected() })
         return UIMenu(children: actions)
