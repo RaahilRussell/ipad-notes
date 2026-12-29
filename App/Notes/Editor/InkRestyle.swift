@@ -91,10 +91,10 @@ extension UIView {
 
 /// The menus for color and thickness.
 enum StyleMenu {
-    static func colors(_ all: [RGBA], _ pick: @escaping (RGBA) -> Void) -> UIMenu {
+    static func colors(_ all: [RGBA], other: (() -> Void)? = nil, _ pick: @escaping (RGBA) -> Void) -> UIMenu {
         UIMenu(title: "Color", children: all.enumerated().map { n, c in
             UIAction(title: "Color \(n + 1)", image: UIImage(systemName: "circle.fill")?.withTintColor(c.ui, renderingMode: .alwaysOriginal)) { _ in pick(c) }
-        })
+        } + (other.map { f in [UIAction(title: "Other…", image: UIImage(systemName: "paintpalette")) { _ in f() }] } ?? []))
     }
     static func thickness(_ change: @escaping (Double) -> Void) -> UIMenu {
         UIMenu(title: "Thickness", children: [UIAction(title: "Thicker") { _ in change(1.5) }, UIAction(title: "Thinner") { _ in change(1 / 1.5) }])

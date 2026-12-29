@@ -151,6 +151,7 @@ struct EditorScreen: View {
             Button("Rename", systemImage: "pencil") { name = session.editor.title; asksName = true }.disabled(locked)
             BookmarkButton(session: session, locked: locked)
             PaperMenu(session: session, locked: locked)
+            Toggle("Move Up While Writing", isOn: Binding { app.followsWriting } set: { app.followsWriting = $0 })
             Toggle("Scroll Through Pages", isOn: Binding { app.scrollsPages } set: { app.scrollsPages = $0 })
             Menu("Answer Handwritten Math") {
                 Picker("Answer Handwritten Math", selection: Binding { app.tools.inkAnswerMode } set: { app.tools.inkAnswerMode = $0 }) {
@@ -298,6 +299,7 @@ struct PageArea: View {
                 PageView(app: app, session: session, pageID: p, page: session.editor.page(p), ink: session.editor.ink(p), state: state,
                          tools: app.tools, isReading: app.isReading, topRoom: topRoom, found: app.finder.found(on: p))
                     .opacity(session.editor.page(p) == nil ? 0 : 1)
+                PageHandle(app: app, page: p, topRoom: topRoom, isOnLeft: app.handleIsOnLeft)
                 if let state { PageProblem(session: session, page: p, state: state) }
             }
         }
@@ -716,12 +718,21 @@ struct ToolMenu: View {
     private var lassoTools: some View {
         row {
             Button {
-                guard let l = app.canvas.canvas?.lasso, l.isPicking else { return app.tell("Circle something first, then tap Erase Selected") }
+                guard let l = app.canvas.lasso else { return app.tell("Circle something first, then tap Erase Selected") }
                 l.deletePicked()
             } label: {
                 Group { if isUpright { Image(systemName: "trash") } else { Label("Erase Selected", systemImage: "trash") } }.font(.footnote.weight(.medium)).foregroundStyle(Theme.text)
                     .padding(.horizontal, 14).frame(height: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("Erase Selected")
+            if app.canvas.canColor {
+                line
+                ForEach(Array((app.tools.styles[.pen]?.colors ?? []).enumerated()), id: \.offset) { i, c in
+                    Button { app.canvas.lasso?.color(c) } label: {
+                        Circle().fill(Color(uiColor: c.ui(dark: isDark))).frame(width: 22, height: 22).overlay { Circle().stroke(Theme.small.opacity(0.4), lineWidth: 0.5) }.frame(width: 38, height: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel("Make Selected Color \(i + 1)")
+                }
+                IconButton(name: "Other Color for Selected", symbol: "paintpalette", tint: Theme.text) { app.canvas.lasso?.chooseColor() }
+            }
             line
             insertSpace
         }

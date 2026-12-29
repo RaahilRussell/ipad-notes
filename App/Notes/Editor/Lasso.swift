@@ -40,7 +40,7 @@ private struct Clip: Codable {
 
 /// Picks ink and objects with a loop, then moves, copies or deletes them as one step.
 /// PencilKit has a lasso too, but it cannot move what it picked unless the page is at exactly its own size.
-final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
+final class LassoLayer: UIView, UIEditMenuInteractionDelegate, UIColorPickerViewControllerDelegate {
     private struct Picked { var strokes: Set<Int>, items: Set<ItemID>, frame: CGRect }
     private struct Lifted { var from: CGPoint, by = CGAffineTransform.identity, before: PKDrawing, isResizing = false, isTurning = false }
     /// Space being added or taken out at `line`.
@@ -59,7 +59,9 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
     var spaceAdded: (() -> Void)?
     var tell: ((String) -> Void)?
 
-    private var picked: Picked?, lifted: Lifted?, space: Space?, loop: [CGPoint] = [], pastePlace: CGPoint?
+    private var picked: Picked? { didSet { if (picked == nil) != (oldValue == nil) { pickedChanged?() } } }
+    var pickedChanged: (() -> Void)?
+    private var lifted: Lifted?, space: Space?, loop: [CGPoint] = [], pastePlace: CGPoint?
     private let line = CAShapeLayer(), knob = CAShapeLayer(), floating = UIImageView()
     lazy var menu = UIEditMenuInteraction(delegate: self)
     var zoom: CGFloat = 1 { didSet { if zoom != oldValue { outline() } } }
@@ -302,9 +304,8 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
         guard let p = picked, let now = read?() else { return nil }
         let items = now.page.items.filter { p.items.contains($0.id) }
         let hasLines = !p.strokes.isEmpty || items.contains { if case .shape = $0 { true } else { false } }
-        let hasColor = hasLines || items.contains { if case .text = $0 { true } else { false } }
         var styles: [UIMenuElement] = []
-        if hasColor { styles.append(StyleMenu.colors(canvas?.items.colors?() ?? []) { [weak self] c in self?.restyle { $0.colored(c) } item: { $0.colored(c) } }) }
+        if canColor { styles.append(StyleMenu.colors(canvas?.items.colors?() ?? [], other: { [weak self] in self?.chooseColor() }) { [weak self] c in self?.color(c) }) }
         if hasLines { styles.append(StyleMenu.thickness { [weak self] k in self?.restyle { $0.thickened(k) } item: { $0.thickened(k) } }) }
         if !p.strokes.isEmpty {
             styles.append(UIMenu(title: "Convert", children: [
@@ -325,6 +326,33 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate {
         guard let c = canvas else { return .null }
         if let p = pastePlace { return CGRect(origin: convert(p, to: c), size: .zero) }
         return picked.map { convert($0.frame, to: c).insetBy(dx: -14, dy: -14) } ?? .null
+    }
+    /// Ink, shapes and typed text have a color. Pictures do not.
+    var canColor: Bool {
+        guard let p = picked, let now = read?() else { return false }
+        return !p.strokes.isEmpty || now.page.items.contains { i in p.items.contains(i.id) && { switch i { case .shape, .text: true; default: false } }() }
+    }
+    /// One step to undo. It stays picked, so another color can be tried.
+    func color(_ c: RGBA) { restyle { $0.colored(c) } item: { $0.colored(c) } }
+    func chooseColor() {
+        guard let p = picked, let c = canvas else { return }
+        menu.dismissMenu()
+        let v = UIColorPickerViewController()
+        v.supportsAlpha = false
+        v.delegate = self
+        v.modalPresentationStyle = .popover
+        v.popoverPresentationController?.sourceView = c
+        v.popoverPresentationController?.sourceRect = convert(p.frame, to: c)
+        var top = c.window?.rootViewController
+        while let next = top?.presentedViewController { top = next }
+        top?.present(v, animated: true)
+    }
+    func colorPickerViewController(_ v: UIColorPickerViewController, didSelect color: UIColor, continuously: Bool) {
+        // Not for every place a finger slides over.
+        guard !continuously, let p = picked, let now = read?() else { return }
+        // On dark paper, PencilKit turns colors around. What was chosen is what should be seen.
+        let c = RGBA(Color(uiColor: canvas?.traitCollection.userInterfaceStyle == .dark ? PKInkingTool.convertColor(color, from: .dark, to: .light) : color))
+        change(p, in: now.drawing) { $0.colored(c) } item: { $0.colored(c) }
     }
     /// Reads the chosen handwriting. It becomes a text box in the same place, or goes to the clipboard.
     func type(replacing: Bool) {

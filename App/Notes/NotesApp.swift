@@ -46,6 +46,12 @@ final class AppState {
         willSet { if newValue != scrollsPages { canvas.settle(); canvas.finishEditing() } }
         didSet { if !isTest { UserDefaults.standard.set(scrollsPages, forKey: "scrollsPages") } }
     }
+    /// The page moves up by itself after writing near the bottom.
+    var followsWriting = true {
+        didSet { if !isTest { UserDefaults.standard.set(followsWriting, forKey: "followsWriting") } }
+    }
+    /// The scroll handle goes to the other side of a palette on the right.
+    var handleIsOnLeft: Bool { !isReading && !tools.palette.isTucked && tools.palette.edge == .right }
     /// Writes obviously misspelled new words again. The others are only marked.
     var fixesSpelling = true {
         didSet { if !isTest { UserDefaults.standard.set(fixesSpelling, forKey: "fixesSpelling") } }
@@ -81,6 +87,7 @@ final class AppState {
         tools = UserDefaults.standard.data(forKey: "tools").flatMap { ToolState(saved: $0) } ?? ToolState()
         scrollsPages = UserDefaults.standard.object(forKey: "scrollsPages") as? Bool ?? true
         tidiesWriting = UserDefaults.standard.object(forKey: "tidiesWriting") as? Bool ?? true
+        followsWriting = UserDefaults.standard.object(forKey: "followsWriting") as? Bool ?? true
         fixesSpelling = UserDefaults.standard.object(forKey: "fixesSpelling") as? Bool ?? true
         checksSpelling = UserDefaults.standard.object(forKey: "checksSpelling") as? Bool ?? true
     }

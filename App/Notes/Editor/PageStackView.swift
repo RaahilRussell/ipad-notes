@@ -75,6 +75,7 @@ final class PageStackView: UIView, UIScrollViewDelegate, UIPencilInteractionDele
     private var zoom: CGFloat = 0, fit: CGFloat = 1
     private var sized = CGSize.zero, room: CGFloat = 0, jumped: Int?
     private var isPlacing = false, isLeft = false, beganAtEnd = false, waitsToApply = false
+    private let glide = Glide(), handle = ScrollHandle()
     private var reporting = false, follows = false, making = false, lastY: CGFloat = 0, isFast = false
 
     init(_ a: AppState, _ s: Session) {
@@ -94,6 +95,10 @@ final class PageStackView: UIView, UIScrollViewDelegate, UIPencilInteractionDele
         scroll.isWriting = { [weak self] in self?.isWriting == true }
         scroll.addSubview(content)
         addSubview(scroll)
+        handle.follow(scroll)
+        handle.began = { [weak self] in self?.glide.stop() }
+        handle.ended = { [weak self] in self?.rest() }
+        addSubview(handle)
         // Only here. One on each canvas would switch the tool several times.
         addInteraction(UIPencilInteraction(delegate: self))
         toolChosen(a.tools)
@@ -106,6 +111,7 @@ final class PageStackView: UIView, UIScrollViewDelegate, UIPencilInteractionDele
     override func layoutSubviews() {
         super.layoutSubviews()
         scroll.frame = bounds
+        handle.frame = bounds
         if sized != bounds.size { sync() }
     }
 
@@ -121,6 +127,8 @@ final class PageStackView: UIView, UIScrollViewDelegate, UIPencilInteractionDele
     func sync() {
         guard !isLeft, bounds.width > 60, bounds.height > 60 else { return }
         toolChosen(app.tools)
+        handle.room.top = topRoom
+        handle.isOnLeft = app.handleIsOnLeft
         if scroll.zoomScale != 1, !scroll.isZooming, !scroll.isZoomBouncing { applyZoom() }
         let new = PageStack(session.editor.order.map { .init($0, session.size(of: $0)) })
         if new != stack || sized != bounds.size || room != topRoom { arrange(new) }
@@ -145,6 +153,7 @@ final class PageStackView: UIView, UIScrollViewDelegate, UIPencilInteractionDele
         // Not under a pinch or a stroke: its touches count on the old places.
         guard scroll.zoomScale == 1, !slots.values.contains(where: { $0.coordinator?.isWriting == true && new.frame($0.id) != nil }) else { waitsToApply = true; return }
         waitsToApply = false
+        glide.stop()
         let first = zoom == 0, relative = first ? 1 : zoom / fit
         let oldTop = first ? 0 : (scroll.contentOffset.y + room) / zoom, oldBottom = first ? 0 : (scroll.contentOffset.y + sized.height) / zoom
         let onScreen = stack.visible(from: Double(oldTop), to: Double(oldBottom))
@@ -377,7 +386,16 @@ final class PageStackView: UIView, UIScrollViewDelegate, UIPencilInteractionDele
 
     // MARK: Moving
 
+    /// Writing ended near the bottom, so the page moves up, on into the next one.
+    func glide(past r: CGRect, on p: PageID) {
+        guard !isLeft, !isWriting, scroll.zoomScale == 1, !scroll.isTracking, !scroll.isDecelerating, !handle.isDragging, let f = stack.frame(p),
+              let by = Glide.distance(from: (f.y + r.maxY) * zoom - scroll.contentOffset.y, height: bounds.height) else { return }
+        glide.go(scroll, to: clamped(CGPoint(x: 0, y: scroll.contentOffset.y + by)).y) { [weak self] in self?.rest() }
+    }
+    /// Something has touched the page.
+    func holdStill() { if glide.isOn { glide.stop(); rest() } }
     func showTop() {
+        glide.stop()
         guard let f = stack.frame(session.current), zoom > 0 else { return }
         applyZoom()
         quietly { scroll.setContentOffset(clamped(CGPoint(x: -scroll.contentInset.left, y: f.y * zoom - room)), animated: false) }
@@ -451,10 +469,10 @@ final class PageStackView: UIView, UIScrollViewDelegate, UIPencilInteractionDele
         let y = s.contentOffset.y
         isFast = abs(y - lastY) > 60
         lastY = y
-        if s.isTracking || s.isDecelerating { follows = true }
+        if s.isTracking || s.isDecelerating || handle.isDragging { follows = true }
         place()
     }
-    func scrollViewWillBeginDragging(_ s: UIScrollView) { beganAtEnd = s.contentOffset.y >= lowest - 40 }
+    func scrollViewWillBeginDragging(_ s: UIScrollView) { glide.stop(); beganAtEnd = s.contentOffset.y >= lowest - 40 }
     func scrollViewDidEndDragging(_ s: UIScrollView, willDecelerate: Bool) {
         if s.zoomScale == 1, !s.isZooming, PageStack.asksForPage(pulled: Double(s.contentOffset.y - lowest), beganAtEnd: beganAtEnd) {
             // What was just written counts too.

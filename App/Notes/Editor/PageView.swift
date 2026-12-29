@@ -47,6 +47,7 @@ struct PageView: UIViewRepresentable {
         var drawn: (() -> Void)?
         private var ended = Date.distantPast
         /// The Pencil is down here, and it is not the start of a pinch.
+        private var strokesBefore = 0
         var isWriting: Bool { penDown && !fingers.areTogether }
         /// Ink of this page may still be on its way, so its canvas must stay.
         var isBusy: Bool { penDown || commitWaiting || changed || !erasedShapes.isEmpty || Date().timeIntervalSince(ended) < 0.5 }
@@ -81,6 +82,7 @@ struct PageView: UIViewRepresentable {
             c.lasso.addsSpace = { [weak self] in self?.view?.app.canvas.addsSpace == true }
             c.lasso.spaceAdded = { [weak self] in self?.view?.app.canvas.addsSpace = false }
             c.lasso.tell = { [weak self] in self?.view?.app.tell($0) }
+            c.lasso.pickedChanged = { [weak self] in self?.view?.app.canvas.pickedChanged() }
             c.items.colors = { [weak self] in self?.view?.app.tools.styles[.pen]?.colors ?? [] }
             c.lassoGesture.addTarget(self, action: #selector(looped))
             if stack == nil { c.addInteraction(UIPencilInteraction(delegate: self)) }
@@ -126,6 +128,7 @@ struct PageView: UIViewRepresentable {
                 if let pinch = c.pinchGestureRecognizer { t.require(toFail: pinch) }
                 all.append(t)
             }
+            fingers.landed = { [weak self, weak c] in self?.stack?.holdStill(); c?.glide.stop() }
             fingers.joined = { [weak self] in self?.dropPinchedStroke() }
             all.append(fingers)
             for g in all {
@@ -521,6 +524,7 @@ struct PageView: UIViewRepresentable {
             let t = tool ?? view?.tools
             penDown = true
             view?.app.canvas.closeMenus()
+            strokesBefore = canvas?.drawing.strokes.count ?? 0
             if changed { commit() }
             strokeTool = t
             view?.session.isDrawing = true
@@ -535,10 +539,21 @@ struct PageView: UIViewRepresentable {
             ended = Date()
             view?.session.isDrawing = false
             stack?.wrote()
+            glideSoon()
             // The finished stroke can arrive just after this call.
             commitSoon()
             // If another tool was chosen meanwhile, its turn comes once the stroke is handed over.
             DispatchQueue.main.async { [weak self] in self?.applyTool() }
+        }
+        /// After a pause, writing near the bottom of the screen moves up.
+        private func glideSoon() {
+            let tool = strokeTool ?? view?.tools, lifted = penLifted
+            guard let v = view, v.app.followsWriting, tool?.tool == .writing, tool?.kind != .highlighter else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Glide.pause) { [weak self] in
+                guard let self, let v = self.view, let c = self.canvas, let p = self.shown, !self.penDown, self.penLifted == lifted, v.app.followsWriting, v.app.tools.tool == .writing,
+                      !v.isReading, !c.items.isEditing, !c.lasso.isPicking, c.drawing.strokes.count > self.strokesBefore, let ink = c.drawing.strokes.last else { return }
+                if let s = self.stack { s.glide(past: ink.renderBounds, on: p) } else { c.glide(past: ink.renderBounds) }
+            }
         }
         private func commitSoon() {
             guard !commitWaiting else { return }

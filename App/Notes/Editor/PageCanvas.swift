@@ -168,7 +168,14 @@ final class PageCanvas: PKCanvasView {
     }
     func zoomEnded() { items.sharpen(zoom: zoomScale); math.sharpen(zoom: zoomScale) }
 
+    let glide = Glide()
+    /// The same as in a stack, for a page on its own.
+    func glide(past r: CGRect) {
+        guard !isInStack, !isTracking, !isDecelerating, !isZooming, let by = Glide.distance(from: r.maxY * zoomScale - contentOffset.y, height: bounds.height) else { return }
+        glide.go(self, to: min(contentOffset.y + by, max(-contentInset.top, contentSize.height + contentInset.bottom - bounds.height)))
+    }
     func setRelativeZoom(_ r: CGFloat) {
+        glide.stop()
         let z = min(max(r * fit, minimumZoomScale), maximumZoomScale)
         // Keep the middle of the screen where it is.
         let middle = CGPoint(x: (contentOffset.x + bounds.width / 2) / zoomScale, y: (contentOffset.y + bounds.height / 2) / zoomScale)
@@ -208,6 +215,8 @@ final class PageCanvas: PKCanvasView {
 
 /// Follows the fingers on the page and never claims them. The Pencil does not count as a finger.
 final class FingerWatch: UIGestureRecognizer {
+    /// Called when anything lands, the Pencil too.
+    var landed: (() -> Void)?
     /// Called when another finger lands.
     var joined: (() -> Void)?
     private var starts: [UITouch: CGPoint] = [:], firstAt = 0.0, pencils: Set<UITouch> = []
@@ -217,6 +226,7 @@ final class FingerWatch: UIGestureRecognizer {
     private(set) var haveMoved = false
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        landed?()
         for t in touches {
             if t.type == .pencil { pencils.insert(t); continue }
             if starts.isEmpty { firstAt = t.timestamp; haveMoved = false }
@@ -247,6 +257,11 @@ final class FingerWatch: UIGestureRecognizer {
     /// Set while scrolling through pages.
     @ObservationIgnored weak var stack: PageStackView?
     private var all: [PageCanvas] { stack?.canvases ?? [canvas].compactMap { $0 } }
+    /// Something with a color is circled, so the lasso's bar offers colors.
+    var canColor = false
+    func pickedChanged() { DispatchQueue.main.async { [self] in let now = all.contains { $0.lasso.canColor }; if canColor != now { canColor = now } } }
+    /// The lasso that holds something.
+    var lasso: LassoLayer? { all.first { $0.lasso.isPicking }?.lasso }
     var isEditing: Bool { all.contains { $0.items.isEditing } }
     func finishEditing() { all.forEach { $0.finishEditing() } }
     func settle() { all.forEach { $0.settle?() } }
