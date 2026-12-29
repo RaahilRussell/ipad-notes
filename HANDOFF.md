@@ -1,6 +1,21 @@
 # Handoff
 
-## Newest, 2026-12-29, 3:30 PM EST: branch `claude/cable-build-14`
+## Newest, 2026-12-29, evening: branch `claude/project-thread-srkgnt`
+
+Built on `claude/cable-build-14`. Two changes, each in its own commit so that either can be taken out. **Written in the cloud, where only the core can be compiled. See the bottom of this part for what has run.**
+
+**Videos play with the notes** (`App/Notes/Video`, `Sources/NotesCore/Video`). A link to a video, tapped in ChatGPT or in a PDF, opens above the notes, or beside them on its side if one chose that. The chat tucks away and comes back on closing. Other links behave as before.
+
+- **Claude and Gemini show in Safari's view, which does not tell the app what is tapped.** From there: hold the link, Copy, then Paste in the strip. Or, with the video open in there, Share > Play With My Notes. If the YouTube app is installed, Safari's view may open that instead.
+- YouTube plays in its own player (IFrame API), with the app's ID as referrer, as YouTube asks. Without it: error 153. If the player refuses a video, YouTube's website shows in the same place. Nothing may lie over the player, so its buttons are in the row below.
+- No package was added. YouTubePlayerKit (MIT) wraps the same player, and SplitView (MIT) a divider. Each would have replaced a few dozen lines.
+- A video does not open during a recording, because its sound can take the microphone.
+
+**The purple bars go away while writing** (`AppState.barsAreShown`, `BarsHandle`, `BarsHover`). They go after the first stroke with a pen and come back over the page, which never moves: tap the small handle at the top, or hold the Pencil or pointer near the top edge. Under a video the button is in the video's row. The row of tabs shows only with two or more notes open. Off under Options > Hide Toolbar While Writing. Most screen tests run with it off (`NOTES_TEST_BARS`).
+
+**The layout around the page changed**, so `testTwoFingerTapUndoes` and `testPinchAndTapsLeaveNoInk` must pass before this goes on the iPad, and `UITests/VideoTests` too, which does the same below a video and without the bars.
+
+## Earlier, 2026-12-29, 3:30 PM EST: branch `claude/cable-build-14`
 
 The code of `claude/project-thread-ma6lvf` (581b398), built and signed on the owner's Mac. No app code was changed. **Installed on the iPad by cable on 2026-12-29 at 3:32 PM EST**, over build 3. All 114 files of the app's library folder were identical before and after.
 

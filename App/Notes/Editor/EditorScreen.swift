@@ -17,7 +17,7 @@ struct EditorScreen: View {
 
     var body: some View {
         GeometryReader { g in
-            if app.tools.isCompact { compact(g.size.width) } else { full(g.size.width) }
+            if app.tools.isCompact { compact(g.size.width) } else if app.hidesBars { tucking(g.size.width) } else { full(g.size.width) }
         }
         .sheet(item: $shared) { ShareSheet(url: $0) }
         .sheet(isPresented: $showsSettings) { SettingsScreen() }
@@ -41,14 +41,25 @@ struct EditorScreen: View {
         .onDisappear { app.finder.end(session.id) }
     }
 
-    // MARK: Two layouts
+    // MARK: Three layouts
 
     private func full(_ width: CGFloat) -> some View {
         VStack(spacing: 0) {
-            TabStrip()
+            bars(width)
+            page(topRoom: app.isReading ? 20 : 72, width)      // the same for every tool, so the page never jumps
+        }
+        .background(Theme.strip.ignoresSafeArea(edges: .top))
+    }
+
+    /// The page has the whole screen. The bars lie over it, so that it stays where it is when they come and go.
+    private func tucking(_ width: CGFloat) -> some View { page(topRoom: app.isReading ? 56 : 72, width) }
+    /// The tabs show only when there is more than one note to choose from.
+    private func bars(_ width: CGFloat) -> some View {
+        let hasTabs = app.model.tabs.count > 1, bar = BarLayout(width: Double(width), hasHome: !hasTabs)
+        return VStack(spacing: 0) {
+            if hasTabs { TabStrip() }
             HStack(spacing: 0) {
-                let bar = BarLayout(width: Double(width))
-                group(bar.left)
+                group(bar.left, missing: missing(bar))
                 Spacer(minLength: 0)
                 group(bar.center, hidden: bar.hidden)
                 Spacer(minLength: 0)
@@ -57,9 +68,7 @@ struct EditorScreen: View {
             .padding(.horizontal, BarLayout.margin)
             .frame(height: 48)
             .background(Theme.bar)
-            page(topRoom: app.isReading ? 20 : 72, width)      // the same for every tool, so the page never jumps
         }
-        .background(Theme.strip.ignoresSafeArea(edges: .top))
     }
 
     private func compact(_ width: CGFloat) -> some View {
@@ -97,6 +106,7 @@ struct EditorScreen: View {
 
     @ViewBuilder private func button(_ b: BarLayout.Button, _ hidden: [Tool], _ missing: [BarLayout.Button], _ tint: Color) -> some View {
         switch b {
+        case .home: IconButton(name: "Library", symbol: "house", tint: tint) { goHome() }
         case .pages: IconButton(name: "Pages", symbol: "sidebar.left", selected: showsPages, tint: tint) { withAnimation(.easeOut(duration: 0.2)) { showsPages.toggle() } }
         case .search:
             IconButton(name: "Search", symbol: "magnifyingglass", tint: tint) { showsFind = true }
@@ -163,6 +173,7 @@ struct EditorScreen: View {
             Toggle("Check Handwritten Spelling", isOn: Binding { app.checksSpelling } set: { app.checksSpelling = $0 })
             Toggle("Fix Obvious Misspellings", isOn: Binding { app.fixesSpelling } set: { app.fixesSpelling = $0 }).disabled(!app.checksSpelling)
             Toggle("Angles in Degrees", isOn: Binding { app.tools.degrees } set: { app.tools.degrees = $0 })
+            Toggle("Hide Toolbar While Writing", isOn: Binding { app.hidesBars } set: { app.canvas.finishEditing(); app.hidesBars = $0 }).disabled(app.tools.isCompact)
             Toggle("Compact Mode", isOn: Binding { app.tools.isCompact } set: { app.tools.isCompact = $0 })
             Divider()
             TrashPageButton(session: session, locked: locked)
@@ -187,17 +198,34 @@ struct EditorScreen: View {
     // MARK: Page area
 
     /// What the floating bar of compact mode covers.
-    private var barRoom: CGFloat { !app.tools.isCompact ? 0 : app.model.tabs.count > 1 ? 116 : 72 }
+    private var cardRoom: CGFloat { !app.tools.isCompact ? 0 : app.model.tabs.count > 1 ? 116 : 72 }
+    /// What lies over the page at the top now.
+    private var barRoom: CGFloat { !app.barsMayHide ? cardRoom : !app.barsAreShown ? 0 : app.model.tabs.count > 1 ? 88 : 48 }
+    /// The video is between the page and the edge of the screen, so its own row has the button for the bars.
+    private func isUnderVideo(_ pageWidth: CGFloat, _ width: CGFloat) -> Bool { app.video.isOpen && pageWidth == width }
+    private func paletteTop(_ isUnderVideo: Bool) -> CGFloat { !app.barsMayHide ? max(barRoom, 8) : barRoom + (isUnderVideo ? 8 : BarsHandle.height) }
     /// The transcript lies beside the tools, not over them, where there is room.
     private func roomForTranscript(_ width: CGFloat) -> CGFloat { app.transcripts.isShown && app.player.isOpen(in: session) && width > 700 ? 340 : 0 }
     private func page(topRoom: CGFloat, _ width: CGFloat) -> some View {
-        AskBeside(session: session, top: barRoom) { pageAlone(topRoom: topRoom, besideTranscript: roomForTranscript(width)) }
+        AskBeside(session: session, top: cardRoom) { w in
+            let isUnder = isUnderVideo(w, width)
+            pageAlone(topRoom: topRoom, besideTranscript: roomForTranscript(w), paletteTop: paletteTop(isUnder))
+                .overlay(alignment: .top) {
+                    if app.barsMayHide {
+                        VStack(spacing: 0) {
+                            if app.barsAreShown { bars(w).background { Theme.strip.ignoresSafeArea(edges: .top) }.transition(.move(edge: .top).combined(with: .opacity)) }
+                            if !isUnder { BarsHandle() }
+                        }
+                        .background(alignment: .top) { BarsHover(app: app, session: session, isUnderVideo: isUnder) }
+                    }
+                }
+        }
     }
     /// No `onGeometryChange` on the page: with it, or with the tools in `ViewThatFits`, the screen tests could no longer put two fingers on the page.
-    private func pageAlone(topRoom: CGFloat, besideTranscript: CGFloat) -> some View {
+    private func pageAlone(topRoom: CGFloat, besideTranscript: CGFloat, paletteTop: CGFloat) -> some View {
         PageArea(session: session, topRoom: topRoom)
             .overlay {
-                if !app.isReading, !session.isReadOnly { Palette(session: session).padding(.top, max(barRoom, 8)).padding(.trailing, besideTranscript) }
+                if !app.isReading, !session.isReadOnly { Palette(session: session).padding(.top, paletteTop).padding(.trailing, besideTranscript) }
             }
             .overlay { if let tip = app.canvas.tip, !app.isReading, !session.isReadOnly { TipMenu(session: session, tip: tip) } }
             .overlay(alignment: .bottomLeading) { ZoomControl().padding(16) }
@@ -347,6 +375,64 @@ struct PageCount: View {
     private func turn(_ n: Int) {
         app.canvas.finishEditing()
         if let p = session.neighbor(n) { Task { await session.show(p) } }
+    }
+}
+
+/// Brings the bars and puts them away. Small, because it is always there. A tap, because swipes from the edge belong to the iPad.
+struct BarsHandle: View {
+    static let height: CGFloat = 24
+    @Environment(AppState.self) private var app
+    var body: some View {
+        let on = app.barsAreShown
+        Button { app.showBars(!on) } label: {
+            Capsule().fill(Theme.small.opacity(0.45)).frame(width: 44, height: 5).frame(width: 180, height: Self.height)
+                .contentShape(Rectangle().size(width: 180, height: Self.height + (on ? 0 : 20)).offset(y: on ? 0 : -20))
+        }.buttonStyle(.plain).accessibilityLabel(on ? "Hide Toolbar" : "Show Toolbar")
+    }
+}
+
+/// The Pencil or the pointer held near the top edge brings the bars. It only listens and never takes a touch.
+private struct BarsHover: UIViewRepresentable {
+    let app: AppState, session: Session, isUnderVideo: Bool
+    func makeUIView(context: Context) -> Listener { let v = Listener(); v.isUserInteractionEnabled = false; return v }
+    func updateUIView(_ v: Listener, context: Context) { (v.app, v.session, v.above) = (app, session, isUnderVideo ? 0 : 40) }
+    static func dismantleUIView(_ v: Listener, coordinator: ()) { v.stop() }
+
+    final class Listener: UIView, UIGestureRecognizerDelegate {
+        weak var app: AppState?, session: Session?
+        /// How far over its own edge it listens. Under a video, not at all.
+        var above: CGFloat = 40
+        private var hover: UIHoverGestureRecognizer?, waiting: Task<Void, Never>?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            stop()
+            guard let window else { return }
+            let h = UIHoverGestureRecognizer(target: self, action: #selector(moved))
+            h.cancelsTouchesInView = false
+            h.delegate = self
+            window.addGestureRecognizer(h)
+            hover = h
+        }
+        func stop() {
+            waiting?.cancel()
+            waiting = nil
+            if let h = hover { h.view?.removeGestureRecognizer(h) }
+            hover = nil
+        }
+        @objc private func moved(_ h: UIHoverGestureRecognizer) {
+            guard let app, app.barsMayHide, !app.barsAreShown else { return }
+            let p = h.location(in: self), isNear = [.began, .changed].contains(h.state) && p.x >= 0 && p.x <= bounds.width && p.y > -above && p.y < 16
+            guard isNear else { waiting?.cancel(); waiting = nil; return }
+            guard waiting == nil else { return }
+            // Not on the way past it, nor between two strokes on a line up there.
+            waiting = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(0.2))
+                guard !Task.isCancelled, let self else { return }
+                self.waiting = nil
+                if self.session?.isDrawing != true, Date().timeIntervalSince(app.penLifted) > 1 { app.showBars(true) }
+            }
+        }
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { true }
     }
 }
 

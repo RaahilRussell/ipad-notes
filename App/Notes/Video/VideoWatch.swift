@@ -23,6 +23,7 @@ final class VideoWatch {
     @ObservationIgnored private(set) var controller: UIViewController?
     /// The chat was open when the video came.
     @ObservationIgnored private var hadChat = false
+    @ObservationIgnored private var hadBars = true
     /// Goes up with each opening and closing. The last one counts.
     @ObservationIgnored private var run = 0
     private let isTest: Bool
@@ -49,13 +50,14 @@ final class VideoWatch {
         Task {
             await app.ask.strokeEnds()
             guard run == mine, app.model.session != nil else { return }
-            if !isOpen { hadChat = false }
+            if !isOpen { hadChat = false; hadBars = app.barsAreShown }
             if app.ask.isOpen { hadChat = true }
             (load, isPlaying, isOnItsSite) = (.loading, false, false)
             if controller == nil { controller = isTest ? UIViewController() : VideoController(self) }
             withAnimation(.easeOut(duration: 0.2)) {
                 now = v
                 app.ask.tuck(true)
+                app.showBars(false)      // the room is for the notes now
             }
             (controller as? VideoController)?.play(v)
         }
@@ -72,6 +74,7 @@ final class VideoWatch {
             withAnimation(.easeOut(duration: 0.2)) {
                 now = nil
                 if hadChat { app.ask.tuck(false) }
+                app.showBars(hadBars)
             }
             controller = nil
         }

@@ -156,8 +156,9 @@ private func note(_ s: String) -> Item { .sticky(StickyNote(frame: Rect(x: 0, y:
 @Suite struct ToolTests {
     @Test func barFitsEveryWidth() {
         for width in stride(from: 320.0, through: 1400, by: 1) {
-            for tools in [Tool.finished, Tool.allCases] {
-                let b = BarLayout(width: width, tools: tools)
+            for (tools, hasHome) in [(Tool.finished, false), (Tool.allCases, false), (Tool.finished, true), (Tool.allCases, true)] {
+                let b = BarLayout(width: width, tools: tools, hasHome: hasHome)
+                #expect(b.left.contains(.home) == hasHome)
                 #expect(b.neededWidth <= width, "\(width)")
                 for t in [Tool.lasso, .writing, .eraser] { #expect(b.center.contains(.tool(t)), "\(width)") }
                 let shown = b.center.compactMap { if case .tool(let t) = $0 { t } else { nil } }

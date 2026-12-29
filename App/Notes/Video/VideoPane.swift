@@ -76,6 +76,8 @@ private struct VideoBar: View {
                     .padding(.horizontal, 12).frame(height: 32).background(app.ask.isOpen ? Theme.tile : Theme.small.opacity(0.14), in: Capsule()).frame(height: Theme.button).contentShape(Rectangle())
             }
             .buttonStyle(.plain).accessibilityLabel(app.ask.isOpen ? "Back to Notes" : "Show \(app.ask.site.name)")
+            // The bars come down from here, because the edge of the screen belongs to the video.
+            if app.barsMayHide, !isBeside { IconButton(name: app.barsAreShown ? "Hide Toolbar" : "Show Toolbar", symbol: "menubar.rectangle", selected: app.barsAreShown, tint: Theme.text) { app.showBars(!app.barsAreShown) } }
             Spacer(minLength: 88)
             if mayBeBeside {
                 IconButton(name: isBeside ? "Video Above Notes" : "Video Beside Notes", symbol: isBeside ? "rectangle.split.1x2" : "rectangle.split.2x1", tint: Theme.text) { app.video.putBeside(!isBeside) }

@@ -144,14 +144,16 @@ public struct ToolState: Hashable, Codable, Sendable {
 
 /// Which buttons fit in the main bar.
 public struct BarLayout: Hashable, Sendable {
-    public enum Button: Hashable, Sendable { case pages, search, readOnly, tool(Tool), more, record, addPage, share, ask, options }
+    public enum Button: Hashable, Sendable { case home, pages, search, readOnly, tool(Tool), more, record, addPage, share, ask, options }
     public static let buttonWidth = 44.0, margin = 12.0, gap = 16.0
     public var left: [Button], center: [Button], right: [Button]
     /// Tools behind ⌄.
     public var hidden: [Tool]
 
-    public init(width: Double, tools: [Tool] = Tool.finished) {
-        var left: [Button] = [.pages, .search, .readOnly], right: [Button] = [.record, .addPage, .share, .ask, .options]
+    /// `hasHome` when there is no row of tabs, which has the way to the library otherwise.
+    public init(width: Double, tools: [Tool] = Tool.finished, hasHome: Bool = false) {
+        let home: [Button] = hasHome ? [.home] : []
+        var left: [Button] = home + [.pages, .search, .readOnly], right: [Button] = [.record, .addPage, .share, .ask, .options]
         let always: [Tool] = [.lasso, .writing, .eraser]
         func room() -> Int {
             // The tools stay centered, so the wider side counts twice.
@@ -160,8 +162,8 @@ public struct BarLayout: Hashable, Sendable {
         }
         if room() < tools.count { right.removeFirst() }
         // On a narrow screen, side buttons go before the three main tools do.
-        if room() < always.count + 1 { right = [.addPage, .options] ; left = [.pages, .readOnly] }
-        if room() < always.count + 1 { right = [.options]; left = [.pages] }
+        if room() < always.count + 1 { right = [.addPage, .options] ; left = home + [.pages, .readOnly] }
+        if room() < always.count + 1 { right = [.options]; left = hasHome ? home : [.pages] }
         let main = tools.filter(always.contains), rest = tools.filter { !always.contains($0) }
         let fits = room() >= tools.count
         let shown = fits ? rest : Array(rest.prefix(max(0, room() - main.count - 1)))

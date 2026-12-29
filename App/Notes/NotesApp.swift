@@ -52,6 +52,29 @@ final class AppState {
         willSet { if newValue != scrollsPages { canvas.settle(); canvas.finishEditing() } }
         didSet { if !isTest { UserDefaults.standard.set(scrollsPages, forKey: "scrollsPages") } }
     }
+    /// The bars at the top go away while writing, and come over the page when they are wanted. Off, they stay.
+    var hidesBars = true {
+        didSet { barsAreShown = true; if !isTest { UserDefaults.standard.set(hidesBars, forKey: "hidesBars") } }
+    }
+    var barsAreShown = true
+    /// Compact mode has cards of its own, which stay.
+    var barsMayHide: Bool { hidesBars && !tools.isCompact }
+    @ObservationIgnored private var penWasDown = false
+    @ObservationIgnored private(set) var penLifted = Date.distantPast
+    /// The bars go when the first stroke has ended, so that nothing moves under the Pencil. The page itself never moves.
+    /// With another tool, such as the lasso, one will want them again soon.
+    func pen(isDown: Bool) {
+        ask.pen(isDown: isDown)
+        if isDown { penWasDown = true; return }
+        guard penWasDown else { return }
+        penWasDown = false
+        penLifted = Date()
+        if tools.tool == .writing { showBars(false) }
+    }
+    func showBars(_ on: Bool) {
+        guard barsMayHide, on != barsAreShown, on || !UIAccessibility.isVoiceOverRunning else { return }
+        withAnimation(.easeOut(duration: 0.2)) { barsAreShown = on }
+    }
     /// The page moves up by itself after writing near the bottom.
     var followsWriting = true {
         didSet { if !isTest { UserDefaults.standard.set(followsWriting, forKey: "followsWriting") } }
@@ -93,10 +116,13 @@ final class AppState {
             // The simulator has no Pencil. Tests start from the same settings every time and do not keep them.
             tools = ToolState()
             tools.fingerDraws = ProcessInfo.processInfo.environment["NOTES_TEST_PENCIL"] != "1"
+            // Most tests look for buttons in the bars.
+            hidesBars = ProcessInfo.processInfo.environment["NOTES_TEST_BARS"] == "1"
             return
         }
         tools = UserDefaults.standard.data(forKey: "tools").flatMap { ToolState(saved: $0) } ?? ToolState()
         scrollsPages = UserDefaults.standard.object(forKey: "scrollsPages") as? Bool ?? true
+        hidesBars = UserDefaults.standard.object(forKey: "hidesBars") as? Bool ?? true
         tidiesWriting = UserDefaults.standard.object(forKey: "tidiesWriting") as? Bool ?? true
         followsWriting = UserDefaults.standard.object(forKey: "followsWriting") as? Bool ?? true
         fixesSpelling = UserDefaults.standard.object(forKey: "fixesSpelling") as? Bool ?? true

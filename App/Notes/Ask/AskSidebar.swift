@@ -8,7 +8,8 @@ struct AskBeside<Content: View>: View {
     let session: Session
     /// Room for the floating bar of compact mode.
     let top: CGFloat
-    @ViewBuilder let content: Content
+    /// Gets the width that is left for the page.
+    @ViewBuilder let content: (CGFloat) -> Content
     /// The whole window. The keyboard does not change it, so typing never turns the layout around.
     @State private var window = CGSize.zero
     /// Goes away by itself if the system ends the drag.
@@ -36,7 +37,7 @@ struct AskBeside<Content: View>: View {
                 let row = isBelow ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
                 row {
                     // The page changes size once. Only the sidebar slides.
-                    content.accessibilityHidden(isCovered)
+                    content(place?.isBeside == true ? g.size.width - (place?.width ?? 0) - VideoLayout.strip : isBelow ? g.size.width : g.size.width - now).accessibilityHidden(isCovered)
                     if now > 0 {
                         let part = isBelow ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
                         part {
