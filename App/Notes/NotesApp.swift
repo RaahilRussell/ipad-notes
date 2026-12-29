@@ -18,21 +18,24 @@ struct NotesApp: App {
                 .task { await app.start() }
                 .onOpenURL { u in Task { await app.openFromOutside(u) } }
         }
-        .onChange(of: phase) { _, new in if new != .active { app.saveBeforeLeaving() } else { Task { await app.dailyBackup() } } }
+        .onChange(of: phase) { _, new in if new != .active { app.saveBeforeLeaving() } else { Task { await app.cameBack() } } }
     }
 }
 
 /// The app's model, plus what belongs to this iPad: tools, PDFs and the backup folder.
 @MainActor @Observable
 final class AppState {
-    let model: Model
-    let pdfs: PDFStore
-    let pictures: PictureStore
-    let thumbnails = Thumbnails()
+    /// Where the notes are. When that changes, the model and everything that reads its files are made anew.
+    let place: NotesPlace
+    private(set) var model: Model
+    private(set) var pdfs: PDFStore
+    private(set) var pictures: PictureStore
+    private(set) var thumbnails = Thumbnails()
+    @ObservationIgnored private(set) lazy var folderPDFs = FolderPDFs(self)
     let backup = BackupFolder()
     let canvas = CanvasLink()
     let finder = Finder()
-    let pdfText: PDFTextReader
+    private(set) var pdfText: PDFTextReader
     var tools: ToolState { didSet { if tools != oldValue { store(tools); canvas.toolChosen(tools) } } }
     /// Read Only. Whatever is being typed or drawn is finished first.
     var isReading = false { willSet { if newValue, !isReading { canvas.settle(); canvas.finishEditing() } } }
@@ -54,14 +57,10 @@ final class AppState {
     init() {
         // Tests use a library of their own, so they never touch real notes.
         let test = ProcessInfo.processInfo.environment["NOTES_TEST_LIBRARY"]
-        let root = URL.applicationSupportDirectory.appendingPathComponent(test.map { "Tests/\($0)" } ?? "Library", isDirectory: true)
+        place = NotesPlace(support: .applicationSupportDirectory, test: test)
         // On this iPad's own storage, a folder that is not there means a first launch.
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        pdfs = PDFStore(root: root)
-        pictures = PictureStore(root: root)
-        let reader = PDFTextReader(root: root)
-        pdfText = reader
-        model = Model(disk: FolderDisk(root: root), codec: .pencilKit, pdfText: { reader.text(path: $0, page: $1) }, inkText: { HandwritingReader.text($0, $1) })
+        try? FileManager.default.createDirectory(at: place.home, withIntermediateDirectories: true)
+        (model, pdfs, pictures, pdfText) = Self.parts(place)
         isTest = test != nil
         if test != nil {
             // The simulator has no Pencil. Tests start from the same settings every time and do not keep them.
@@ -75,13 +74,33 @@ final class AppState {
         checksSpelling = UserDefaults.standard.object(forKey: "checksSpelling") as? Bool ?? true
     }
 
+    private static func parts(_ place: NotesPlace) -> (Model, PDFStore, PictureStore, PDFTextReader) {
+        let root = place.root, reader = PDFTextReader(root: root)
+        let model = Model(disk: place.disk, codec: .pencilKit, pdfText: { reader.text(path: $0, page: $1) }, inkText: { HandwritingReader.text($0, $1) })
+        return (model, PDFStore(root: root), PictureStore(root: root), reader)
+    }
+    /// Starts over with the notes where they are now.
+    func attach() {
+        (model, pdfs, pictures, pdfText) = Self.parts(place)
+        thumbnails = Thumbnails()
+        folderPDFs.start()
+    }
+
     private func store(_ t: ToolState) {
         if !isTest, let d = try? JSONEncoder().encode(t) { UserDefaults.standard.set(d, forKey: "tools") }
     }
 
     func start() async {
         guard !model.isReady else { return }
+        if place.isShared {
+            guard await place.open() else { return }
+            attach()
+        }
         await model.start()
+        await dailyBackup()
+    }
+    func cameBack() async {
+        if model.isReady || place.problem != nil { await checkFolder() }
         await dailyBackup()
     }
     /// At start, and whenever the app comes back, because it can stay open for days.
@@ -112,6 +131,7 @@ final class AppState {
         task = UIApplication.shared.beginBackgroundTask(withName: "Save notes") { end() }
         Task {
             await model.saveAll()
+            await folderPDFs.run(leaving: true)
             end()
         }
     }
@@ -259,8 +279,12 @@ struct RootView: View {
         @Bindable var model = app.model
         ZStack(alignment: .bottom) {
             Theme.background.ignoresSafeArea()
-            if let s = app.model.session {
-                EditorScreen(session: s).id(s.id)
+            if let p = app.place.progress {
+                MovingNotes(done: p.done, of: p.of)
+            } else if app.place.problem != nil {
+                FolderMissing()
+            } else if let s = app.model.session {
+                EditorScreen(session: s).id(ObjectIdentifier(s))
             } else if app.model.isReady {
                 LibraryScreen()
             } else if app.model.notice != nil {
