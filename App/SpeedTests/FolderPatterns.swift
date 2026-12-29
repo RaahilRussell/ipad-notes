@@ -240,6 +240,18 @@ import XCTest
     }
 
     /// Saving a page in the folder, next to saving the same in the app.
+    /// Going to the Home Screen asks for this twice in a row. Once that never came back, and iPadOS closed the app.
+    func testLeavingTheAppManyTimesAtOnce() async throws {
+        setenv("NOTES_TEST_LIBRARY", UUID().uuidString, 1)
+        let app = AppState()
+        await app.start()
+        for _ in 0..<50 {
+            var left = 0
+            for n in 0..<6 { Task { await app.folderPDFs.run(leaving: n % 3 != 2); left += 1 } }
+            for _ in 0..<400 where left < 6 { try await Task.sleep(for: .milliseconds(5)) }
+            XCTAssertEqual(left, 6)
+        }
+    }
     func testSavingStaysFast() async throws {
         var times: [String: [Double]] = [:]
         for place in ["app", "folder"] {

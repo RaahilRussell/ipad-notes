@@ -345,7 +345,7 @@ struct PaperMenu: View {
         if let page = session.editor.page(session.current), page.background == nil {
             Menu("Change Paper", systemImage: "doc.plaintext") {
                 Picker("Lines", selection: paper(\.style, page)) { ForEach(PaperStyle.allCases, id: \.self) { Text($0.rawValue.capitalized) } }
-                Picker("Color", selection: paper(\.color, page)) { ForEach(PaperColor.allCases, id: \.self) { Text($0.rawValue.capitalized) } }
+                Picker("Color", selection: Binding { page.paper.color } set: { session.setPaperColor($0, on: page.id) }) { ForEach(PaperColor.allCases, id: \.self) { Text($0.rawValue.capitalized) } }
             }.disabled(locked)
         }
     }

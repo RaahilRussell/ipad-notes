@@ -37,10 +37,10 @@ import UIKit
     /// `leaving`: the app goes away, so the note on screen is done too.
     func run(leaving: Bool = false) async {
         while let running { await running.value; if !leaving { return } }
-        let t = Task { await update(leaving) }
+        // Cleared inside the task. Waiting for a finished task does not pause, so the loop above would never let go of the main thread.
+        let t = Task { defer { running = nil }; await update(leaving) }
         running = t
         await t.value
-        if running == t { running = nil }
     }
 
     private func update(_ leaving: Bool) async {

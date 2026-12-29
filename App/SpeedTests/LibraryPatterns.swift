@@ -334,6 +334,30 @@ import XCTest
             for (p, paper) in zip(s.editor.order, all) { if case .ready(let c) = s.store.load(s.editor.ref(p)!) { XCTAssertEqual(c.page.paper, paper) } else { XCTFail("a page did not save") } }
         }
     }
+    /// White ink from light paper stays white when the paper is made dark, and is white again on light paper.
+    func testWhiteInkStaysWhiteWhenThePaperChanges() async throws {
+        let app = await makeApp()
+        let made = await app.model.create(title: "White", pages: [Page(paper: Paper(style: .blank, color: .cream))]), s = try XCTUnwrap(made), page = s.current
+        let red = UIColor(red: 0.8, green: 0.1, blue: 0.1, alpha: 1)
+        s.setDrawing(PKDrawing(strokes: [stroke(CGPoint(x: 100, y: 200), CGPoint(x: 700, y: 200), .black, width: 20), stroke(CGPoint(x: 100, y: 400), CGPoint(x: 700, y: 400), .white, width: 20), stroke(CGPoint(x: 100, y: 600), CGPoint(x: 700, y: 600), red, width: 20)]), on: page) { p in
+            p.items = [.shape(PageShape(kind: .line, start: Point(100, 800), end: Point(700, 800), width: 20, color: RGBA(1, 1, 1)))]
+        }
+        func look() async throws -> [Double] { let p = Pixels(try await pdf(app, s, [page]).page(at: 0)!); return [150.0, 300, 600].map { let c = p.at(300, Int($0)); return Double(c.r + c.g + c.b) } }
+        func colors() -> [RGBA] { s.drawing(page)!.strokes.map { RGBA(Color(uiColor: $0.ink.color)) } }
+        let before = colors()
+        s.setPaperColor(.dark, on: page)
+        var now = try await look()
+        XCTAssertGreaterThan(now[0], 450); XCTAssertGreaterThan(now[1], 700); XCTAssertGreaterThan(now[2], 700)
+        // From disk too, where colors may be rounded.
+        let data = s.drawing(page)!.dataRepresentation()
+        s.setDrawing(try PKDrawing(data: data), on: page)
+        s.setPaperColor(.white, on: page)
+        now = try await look()
+        XCTAssertLessThan(now[0], 150); XCTAssertGreaterThan(now[1], 700); XCTAssertGreaterThan(now[2], 700)
+        for (a, b) in zip(before, colors()) { XCTAssertEqual(a.red, b.red, accuracy: 0.01); XCTAssertEqual(a.green, b.green, accuracy: 0.01); XCTAssertEqual(a.blue, b.blue, accuracy: 0.01) }
+        app.undo(s); app.undo(s); app.undo(s)
+        XCTAssertEqual(colors(), before); XCTAssertEqual(s.editor.page(page)?.paper.color, .cream)
+    }
     /// "Ink keeps its chosen colour", on every paper colour.
     func testCase18_InkKeepsItsColorOnEveryPaper() async throws {
         continueAfterFailure = true
