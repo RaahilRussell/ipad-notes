@@ -3,7 +3,7 @@
 **What is proven:** the core passes its tests on Windows and Mac, and the app is tested in the iPad simulator.
 **What is not:** how writing feels with a real Apple Pencil (delay, pressure, resting your palm) and speed on your iPad. Only the list in part 2 can show that.
 
-There are two ways. Pick one and stay with it: each way makes a separate copy of the app, with its own notes.
+There are two ways. An app installed under another ID is a separate copy with its own notes.
 
 ## 1a. With SideStore
 The app refreshes itself on the iPad, so it does not need the Mac every week. These steps come from guides on the web, not from Apple, and may change.
@@ -21,11 +21,7 @@ The app refreshes itself on the iPad, so it does not need the Mac every week. Th
 
 **To update the app,** run `tools/make-ipa.sh` again and install the new file the same way, over the old one. Your notes stay.
 
-**If the app is already on the iPad by cable,** SideStore puts a second one beside it, with nothing in it. To move the notes:
-
-1. In the old app, **before** signing in to iloader or SideStore: Settings > Backup, choose a new folder, tap Back Up Now, and check the time of the newest backup. Signing in may stop the old app from opening. Its notes stay inside it, so never delete it.
-2. Install the new one. In its settings choose the same folder, tap the newest backup, and add what is missing.
-3. At once choose another, empty backup folder in the new app, and write only there. Moving a second time does not bring over changes to notes that are already there.
+**If the app is already on the iPad by cable** as `private.notes.ipad.<team ID>`, SideStore uses the same ID and installs over it. The notes should stay, but copy them to the Mac first. In SideStore keep the App ID it suggests. Never use Remove or Deactivate on Notes. If the app opens empty, write nothing in it and do not delete it: put the copy back from the Mac.
 
 ## 1b. With Xcode
 1. Open `App/Notes.xcodeproj`. Click **Notes** at the top left, then **Signing & Capabilities**, and choose your team. If Xcode says the bundle ID is taken, change `private.notes.ipad` to something of your own.
