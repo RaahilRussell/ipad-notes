@@ -145,14 +145,16 @@ struct AskSidebar: View {
                 // Claude and Gemini show in Safari's own view, which has a close button already.
                 if ask.site.sendsByItself || isCover { IconButton(name: "Close Ask AI", symbol: "xmark", tint: Theme.text) { ask.close() } }
             }
-            .padding(.leading, 14).padding(.trailing, 4).frame(minHeight: 48)
-            if !isWide { AskPresets().padding(.leading, 12).padding(.bottom, 6) }
-            AskStrip()
+            .padding(.leading, 14).padding(.trailing, 4).frame(minHeight: 48).modifier(NotWhileWriting())
+            if !isWide { AskPresets().padding(.leading, 12).padding(.bottom, 6).modifier(NotWhileWriting()) }
+            // Outside of that, because the Pencil may come here straight from the page.
+            AskQuestion(isWide: isWide).padding(.horizontal, 12).padding(.bottom, 8)
+            AskStrip().modifier(NotWhileWriting())
             AskSiteView(ask: ask, site: ask.site, reloads: ask.reloads, session: session)
                 .overlay { if ask.site.sendsByItself { waiting } }
+                .modifier(NotWhileWriting())
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .modifier(NotWhileWriting())
         .background { Theme.panel.ignoresSafeArea(edges: .bottom) }
         .animation(.easeOut(duration: 0.2), value: ask.phase)
         .animation(.easeOut(duration: 0.2), value: ask.hasCopy)
@@ -191,6 +193,42 @@ struct AskSidebar: View {
     }
 }
 
+/// Your own question, typed or written by hand, and how many pages go along.
+private struct AskQuestion: View {
+    @Environment(AppState.self) private var app
+    let isWide: Bool
+    var body: some View {
+        let now = app.ask
+        @Bindable var ask = now
+        let row = isWide ? AnyLayout(HStackLayout(alignment: .bottom, spacing: 10)) : AnyLayout(VStackLayout(spacing: 4))
+        row {
+            WritingBox(text: $ask.draft, hint: "Ask your own question", focus: ask.draftFocus, isBlocked: { [weak now] in now?.isWriting == true })
+            HStack(spacing: 8) {
+                Menu {
+                    Picker("Pages That Go Along", selection: $ask.pages) { ForEach(AskPages.choices, id: \.self) { Text(AskPages.name($0)).tag($0) } }.pickerStyle(.inline)
+                } label: {
+                    HStack(spacing: 5) { Image(systemName: "doc"); Text(AskPages.name(ask.pages)); Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(Theme.small) }
+                        .font(.footnote.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1).frame(minHeight: Theme.button).contentShape(Rectangle())
+                }
+                .fixedSize().accessibilityLabel("Pages That Go Along").accessibilityValue(AskPages.name(ask.pages))
+                if !isWide { Spacer(minLength: 0) }
+                Button(name(ask)) {
+                    // The keyboard goes, so that the answer can be seen.
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    ask.askDraft()
+                }
+                .mainButton().disabled(ask.isBusy || ask.draftIsEmpty && ask.pages == 0)
+            }
+            .modifier(NotWhileWriting())
+        }
+    }
+    /// Says what the tap does. Without a question nothing is sent.
+    private func name(_ ask: AskAI) -> String {
+        guard ask.draftIsEmpty, ask.pages > 0 else { return ask.oneTap ? "Ask" : "Copy" }
+        return (ask.oneTap ? "Add " : "Copy ") + (ask.pages > 1 ? "Pictures" : "Picture")
+    }
+}
+
 /// The buttons that ask. Holding one changes it.
 struct AskPresets: View {
     @Environment(AppState.self) private var app
@@ -201,11 +239,12 @@ struct AskPresets: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(ask.presets) { p in
-                    let b = Button { if let pick { pick(p) } else { ask.ask(p.words) } } label: {
+                    let b = Button { if let pick { pick(p) } else { ask.ask(p) } } label: {
                         Pill(name: p.name)
                     }.buttonStyle(.plain)
                     if pick != nil { b } else {
                         b.accessibilityHint("Asks about this page").contextMenu {
+                            Button("Change Before Asking", systemImage: "square.and.pencil") { ask.write(p) }
                             Button("Edit…", systemImage: "pencil") { ask.sheet = .preset(p, isNew: false) }
                             Button("Move Left", systemImage: "arrow.left") { ask.move(p, by: -1) }.disabled(p == ask.presets.first)
                             Button("Move Right", systemImage: "arrow.right") { ask.move(p, by: 1) }.disabled(p == ask.presets.last)
@@ -227,13 +266,13 @@ private struct AskStrip: View {
         let ask = app.ask
         if ask.phase != .none || ask.hasCopy {
             HStack(spacing: 10) {
-                if ask.hasCopy, [.none, .sent].contains(ask.phase) {
+                if ask.hasCopy, [.none, .sent, .attached].contains(ask.phase) {
                     Text(ask.copyIsLink ? "Copied a link. Paste a video to play it with your notes." : "Copied. Add it to your note?").frame(maxWidth: .infinity, alignment: .leading)
                     PasteButton(payloadType: String.self) { all in Task { @MainActor in ask.pasted(all.first) } }.buttonBorderShape(.capsule).tint(Theme.accent)
                     IconButton(name: "Dismiss", symbol: "xmark", tint: Theme.small) { ask.forgetCopy() }
                 } else {
-                    if let q = ask.question, ask.phase != .sent {
-                        Button { isLarge = true } label: { Image(uiImage: q.picture).resizable().scaledToFit().frame(height: 40).clipShape(RoundedRectangle(cornerRadius: 4)).overlay { RoundedRectangle(cornerRadius: 4).stroke(Theme.small.opacity(0.3), lineWidth: 1) } }
+                    if let q = ask.question, let first = q.pictures.last, ask.phase != .sent {
+                        Button { isLarge = true } label: { Image(uiImage: first).resizable().scaledToFit().frame(height: 40).clipShape(RoundedRectangle(cornerRadius: 4)).overlay { RoundedRectangle(cornerRadius: 4).stroke(Theme.small.opacity(0.3), lineWidth: 1) } }
                             .buttonStyle(.plain).accessibilityLabel("See what goes along")
                             .popover(isPresented: $isLarge) { AskPicture(question: q).frame(width: 420, height: 560) }
                     }
@@ -268,8 +307,8 @@ private struct AskPicture: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text(question.words).font(.callout).foregroundStyle(Theme.text)
-                Image(uiImage: question.picture).resizable().scaledToFit().border(Theme.small.opacity(0.3)).accessibilityLabel("A picture of the page")
+                if !question.words.isEmpty { Text(question.words).font(.callout).foregroundStyle(Theme.text) }
+                ForEach(Array(question.pictures.enumerated()), id: \.offset) { Image(uiImage: $0.element).resizable().scaledToFit().border(Theme.small.opacity(0.3)).accessibilityLabel("A picture of the page") }
             }.padding(16)
         }
     }
@@ -283,11 +322,11 @@ private struct AskAgree: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 0) {
-                Text("This picture and question go to ChatGPT, and nothing else from your notes. From now on, the buttons send at once.").font(.callout).foregroundStyle(Theme.small).padding(.horizontal, 16).padding(.top, 8)
+                Text("What you see here goes to ChatGPT, and nothing else from your notes. From now on, the buttons send at once.").font(.callout).foregroundStyle(Theme.small).padding(.horizontal, 16).padding(.top, 8)
                 AskPicture(question: question)
             }
             .background(Theme.background)
-            .navigationTitle("Send this page to ChatGPT?").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Send this to ChatGPT?").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Send") { app.ask.agreed() } }
@@ -306,7 +345,7 @@ private struct PresetScreen: View {
         NavigationStack {
             Form {
                 Section("Name") { TextField("Such as Explain simply", text: $preset.name) }
-                Section { TextField("What it asks about the page", text: $preset.words, axis: .vertical).lineLimit(4...12) } header: { Text("Question") } footer: { Text("A picture of the page goes along.") }
+                Section { WritingBox(text: $preset.words, hint: "What it asks about the page", height: 150).listRowInsets(EdgeInsets()) } header: { Text("Question") } footer: { Text("The pages you chose go along, at least the open one.") }
             }
             .navigationTitle(isNew ? "New Button" : "Edit Button").navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -320,20 +359,19 @@ private struct PresetScreen: View {
 /// Beside what was circled: a question, or one of the buttons.
 struct AskBox: View {
     @Environment(AppState.self) private var app
-    @FocusState private var isTyping: Bool
     @State private var words = ""
     let ask: (String) -> Void
     var body: some View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
-                TextField("Ask about this part", text: $words, axis: .vertical).lineLimit(1...4).focused($isTyping).padding(.horizontal, 12).padding(.vertical, 9).background(Theme.background, in: RoundedRectangle(cornerRadius: Theme.corner))
+                WritingBox(text: $words, hint: "Ask about this part", startsFocused: true)
                 Button("Ask") { ask(words) }.buttonStyle(.borderedProminent).disabled(app.ask.isBusy || words.allSatisfy(\.isWhitespace))
             }
             // What was typed goes along with a button.
             AskPresets { ask($0.words + " " + words) }
             if app.ask.isBusy { Text("The last question is still on its way").font(.footnote).foregroundStyle(Theme.small) }
         }
-        .padding(12).frame(width: 400).foregroundStyle(Theme.text).onAppear { isTyping = true }
+        .padding(12).frame(width: 400).foregroundStyle(Theme.text)
     }
 }
 

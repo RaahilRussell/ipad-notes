@@ -37,11 +37,32 @@ public struct AskPreset: Hashable, Codable, Sendable, Identifiable {
     public static func read(_ d: Data?) -> [AskPreset] { d.flatMap { try? JSONDecoder().decode([AskPreset].self, from: $0) } ?? usual }
 }
 
+/// Which pages go along with a question.
+public enum AskPages {
+    /// What can be chosen: none, the open page, or that one and those before it.
+    public static let choices = 0...5
+    public static func name(_ n: Int) -> String {
+        switch n {
+        case ..<1: "No page"
+        case 1: "This page"
+        default: "Last \(n) pages"
+        }
+    }
+    /// Counts back from the open page, in the order of the note. A new page with nothing on it yet does not count as one of several.
+    public static func pick(_ n: Int, of order: [PageID], from current: PageID, isBlank: Bool = false) -> [PageID] {
+        guard n > 0, let i = order.firstIndex(of: current) else { return [] }
+        let end = n > 1 && isBlank && i > 0 ? i - 1 : i
+        return Array(order[max(0, end - n + 1)...end])
+    }
+}
+
 public enum AskWords {
-    /// The whole question, on one line, because a new line would send it early on some websites.
-    public static func question(_ words: String, isCircled: Bool) -> String {
+    /// The whole question, on one line, because a new line would send it early on some websites. Empty if nothing was asked.
+    public static func question(_ words: String, isCircled: Bool, pages: Int = 1) -> String {
         let one = words.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        return isCircled ? one + " Focus on the part inside the orange box. The rest of the page is for context." : one
+        if one.isEmpty { return "" }
+        if isCircled { return one + " Focus on the part inside the orange box. The rest of the page is for context." }
+        return pages > 1 ? one + " The \(pages) pictures are pages of my notes, in order. The last one is where I am now." : one
     }
     /// Says where added words came from, also in PDFs.
     public static func label(_ site: AskSite, isSummary: Bool, date: Date, locale: Locale = .current, zone: TimeZone = .current) -> String {

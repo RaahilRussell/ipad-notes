@@ -76,9 +76,9 @@ struct AskSiteView: UIViewControllerRepresentable {
     }
 }
 
-/// ChatGPT's website. On a tap, it pastes one picture and one question and presses Send, once. It never reads a chat.
+/// ChatGPT's website. On a tap, it pastes the pictures and one question and presses Send, once. Without a question it only pastes. It never reads a chat.
 final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate {
-    enum Result: String { case sent, hasWords, joined, busy, signedOut, robot, notLoaded, inBox, noWords, late, unsure, failed, stopped }
+    enum Result: String { case sent, attached, hasWords, joined, busy, signedOut, robot, notLoaded, inBox, noWords, late, unsure, failed, stopped }
 
     private weak var app: AppState?
     private let site: AskSite, web: WKWebView
@@ -140,7 +140,7 @@ final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     // MARK: Sending
 
-    func send(_ base64: String, words: String) async -> Result {
+    func send(_ base64: [String], words: String) async -> Result {
         run += 1
         let mine = run
         if web.url == nil, !web.isLoading { reload() }      // it could not load before
@@ -149,7 +149,7 @@ final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate
         guard let host = web.url?.host(), web.estimatedProgress > 0.1 else { return .notLoaded }
         guard popup == nil, isOurs(host) else { return .signedOut }
         do {
-            let r = try await web.callAsyncJavaScript(Self.script, arguments: ["png": base64, "words": words, "run": mine], in: nil, contentWorld: world)
+            let r = try await web.callAsyncJavaScript(Self.script, arguments: ["pngs": base64, "words": words, "run": mine], in: nil, contentWorld: world)
             return (r as? String).flatMap(Result.init) ?? .unsure
         } catch { return .unsure }
     }
@@ -159,7 +159,7 @@ final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
     private func isOurs(_ host: String?) -> Bool { host == "chatgpt.com" || host == "www.chatgpt.com" }
 
-    /// Does what a person would: paste the picture, type the question, press Send. Whatever is not as expected stops it before Send.
+    /// Does what a person would: paste the pictures, type the question, press Send. Whatever is not as expected stops it before Send.
     private static let script = #"""
     window.notesRun = run;
     const off = () => window.notesRun !== run;
@@ -193,21 +193,27 @@ final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate
     if (inside() || removers() || left()) return 'hasWords';
 
     const before = pictures();
-    const attached = () => pictures() > before || removers() > 0;
+    const some = () => pictures() > before || removers() > 0;
+    // Every page, not just the first ones to arrive.
+    const attached = () => removers() ? removers() >= pngs.length : pictures() >= before + pngs.length;
+    if (pngs.length) {
     const files = new DataTransfer();
-    files.items.add(new File([Uint8Array.from(atob(png), c => c.charCodeAt(0))], 'page.png', { type: 'image/png' }));
+    pngs.forEach((png, i) => files.items.add(new File([Uint8Array.from(atob(png), c => c.charCodeAt(0))], pngs.length > 1 ? `page ${i + 1}.png` : 'page.png', { type: 'image/png' })));
     box().focus();
     const ignored = box().dispatchEvent(new ClipboardEvent('paste', { clipboardData: files, bubbles: true, cancelable: true }));
-    if (ignored && !await until(attached, 700)) {
+    if (ignored && !await until(some, 700)) {
         if (off()) return 'stopped';
-        const input = [...document.querySelectorAll('input[type="file"]')].find(i => !i.accept || i.accept.includes('image'));
+        const input = [...document.querySelectorAll('input[type="file"]')].find(i => (!i.accept || i.accept.includes('image')) && (i.multiple || pngs.length === 1));
         if (!input) return 'failed';
         input.files = files.files;
         input.dispatchEvent(new Event('change', { bubbles: true }));
     }
-    if (!await until(attached, 12000)) return off() ? 'stopped' : 'late';
+    if (!await until(attached, 12000 + 4000 * (pngs.length - 1))) return off() ? 'stopped' : 'late';
+    }
 
+    if (!box()) return 'inBox';
     if (inside()) return 'joined';
+    if (!said) { box().focus(); return 'attached'; }
     box().focus();
     document.execCommand('insertText', false, words);
     await wait(300);
@@ -217,11 +223,11 @@ final class ChatController: UIViewController, WKNavigationDelegate, WKUIDelegate
     const button = () => { const s = form()?.querySelector('[data-testid="send-button"], button[aria-label^="Send" i]'); return seen(s) && !s.disabled && s.getAttribute('aria-disabled') !== 'true' ? s : null; };
     const s = await until(() => robot() || inside() !== said || button(), 20000);
     if (off()) return 'stopped';
-    if (!inside()) return attached() ? 'noWords' : 'unsure';
+    if (!inside()) return some() ? 'noWords' : 'unsure';
     if (!s || robot() || inside() !== said || !attached() || !button()) return 'inBox';
     button().click();
     // Sent only if both have left the box, and stay away.
-    const gone = () => box() && !inside() && !attached();
+    const gone = () => box() && !inside() && !some();
     if (!await until(gone, 10000)) return 'unsure';
     await wait(1200);
     return gone() ? 'sent' : 'unsure';

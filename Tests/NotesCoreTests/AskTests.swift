@@ -76,6 +76,26 @@ struct AskTests {
     }
 }
 
+@Suite struct AskPagesTests {
+    private let order = (0..<4).map { _ in PageID() }
+    @Test func countsBackFromTheOpenPage() {
+        #expect(AskPages.pick(1, of: order, from: order[2]) == [order[2]])
+        #expect(AskPages.pick(2, of: order, from: order[2]) == [order[1], order[2]])
+        #expect(AskPages.pick(5, of: order, from: order[2]) == Array(order[0...2]), "Never more than there are, and never a later one")
+        #expect(AskPages.pick(0, of: order, from: order[2]).isEmpty && AskPages.pick(2, of: order, from: PageID()).isEmpty)
+    }
+    @Test func aNewEmptyPageDoesNotCount() {
+        #expect(AskPages.pick(2, of: order, from: order[3], isBlank: true) == [order[1], order[2]])
+        #expect(AskPages.pick(1, of: order, from: order[3], isBlank: true) == [order[3]], "This page means this page")
+        #expect(AskPages.pick(3, of: order, from: order[0], isBlank: true) == [order[0]])
+    }
+    @Test func theWordsSayHowManyPages() {
+        #expect(AskWords.question("why?", isCircled: false, pages: 3).contains("3 pictures"))
+        #expect(AskWords.question("why?", isCircled: false, pages: 0) == "why?")
+        #expect(AskWords.question(" \n", isCircled: false, pages: 2).isEmpty)
+    }
+}
+
 /// Found on December 29, 2026.
 @Suite struct AnswerMathTests {
     @Test func fractionsKeepTheirMeaning() {

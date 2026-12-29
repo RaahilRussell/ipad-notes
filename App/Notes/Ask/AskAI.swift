@@ -11,12 +11,13 @@ final class AskAI {
     /// Exactly what is sent or copied.
     struct Question: Identifiable {
         let id = UUID(), document: DocumentID, page: PageID, circled: CGRect?
-        /// As it was asked, and as it is sent.
-        let asked: String, words: String
-        let source: PagePicture, picture: UIImage, base64: String
+        /// As it is sent. Empty when only pictures go.
+        let words: String
+        /// In the order of the note. Empty when only words go.
+        let sources: [PagePicture], pictures: [UIImage], base64: [String]
     }
     enum Phase: Equatable {
-        case none, making, ready, sending, sent, copied
+        case none, making, ready, sending, sent, attached, copied
         /// It was not sent, and why. `mayRetry` is false when it may already be in the chat.
         case stopped(String, mayRetry: Bool)
     }
@@ -38,7 +39,7 @@ final class AskAI {
 
     private(set) var question: Question?
     /// What was asked, also while there is no picture yet, so that nothing typed gets lost.
-    private struct Wanted: Equatable { var document: DocumentID, page: PageID, circled: CGRect?, words: String }
+    private struct Wanted: Equatable { var document: DocumentID, page: PageID, circled: CGRect?, words: String, count = 1, isDraft = false }
     @ObservationIgnored private var wanted: Wanted?
     private(set) var phase = Phase.none { didSet { if phase != oldValue, let s = says { UIAccessibility.post(notification: .announcement, argument: s) } } }
     /// Where the last question was about, so that its answer can go beside it.
@@ -49,8 +50,14 @@ final class AskAI {
     @ObservationIgnored private var maybeSent: Wanted?
     /// The one that was chosen at the tap. A question never goes by itself to another.
     @ObservationIgnored private var asked = AskSite.chatGPT
-    /// A page with something missing that the person was told about.
-    @ObservationIgnored private var toldGap: PageID?
+    /// Pages with something missing that the person was told about.
+    @ObservationIgnored private var toldGap: [PageID]?
+    /// What is written in the question box. It stays until it was sent, also when the sidebar closes.
+    var draft = ""
+    /// Goes up to put the cursor into the question box.
+    private(set) var draftFocus = 0
+    /// How many pages go along, counted back from the open one.
+    var pages: Int { didSet { keep(pages, "askPages") } }
     /// It stopped only because of that.
     private(set) var isGap = false
     /// ChatGPT sends at once. Off, it works like the others: copy, paste and send by hand.
@@ -82,6 +89,7 @@ final class AskAI {
         presets = AskPreset.read(d?.data(forKey: "askPresets"))
         width = d?.object(forKey: "askWidth") as? Double ?? Self.usualWidth
         share = d?.object(forKey: "askShare") as? Double ?? Self.usualShare
+        pages = (d?.object(forKey: "askPages") as? Int).flatMap { AskPages.choices.contains($0) ? $0 : nil } ?? 1
         hasAgreed = d?.bool(forKey: "askAgreed") ?? false
         sendsAtOnce = d?.object(forKey: "askSendsAtOnce") as? Bool ?? true
     }
@@ -188,7 +196,7 @@ final class AskAI {
     private func siteChanged() {
         if phase == .making { return }      // it stops when it is ready
         if phase == .sending { stopSending() }
-        guard let w = wanted, phase != .sent else { return clear() }
+        guard let w = wanted, phase != .sent, phase != .attached else { return clear() }
         // A question that is ready stays ready, unless it may be there already.
         if oneTap, w == maybeSent { stop("It may have been sent before. Look at the chat first.", mayRetry: false) } else { phase = .ready }
     }
@@ -196,18 +204,31 @@ final class AskAI {
     // MARK: Asking
 
     var isBusy: Bool { phase == .making || phase == .sending }
-    /// Makes the picture of the page and sends or copies it with the question.
-    func ask(_ words: String, circled: CGRect? = nil, on p: PageID? = nil) {
+    /// Asks what is in the question box. With nothing in it, only the pictures go into the chat, and nothing is sent.
+    func askDraft() { ask(draft, count: pages, isDraft: true) }
+    var draftIsEmpty: Bool { draft.allSatisfy(\.isWhitespace) }
+    /// The words of a button, to change them before asking. What was already written stays.
+    func write(_ p: AskPreset) {
+        draft = draftIsEmpty ? p.words : p.words + " " + draft
+        draftFocus += 1
+    }
+    /// One of the buttons. It is about a page, so at least that one goes along.
+    func ask(_ p: AskPreset) { ask(p.words, count: max(pages, 1)) }
+    /// Makes pictures of the pages and sends or copies them with the question.
+    func ask(_ words: String, circled: CGRect? = nil, on p: PageID? = nil, count: Int = 1, isDraft: Bool = false) {
         // A palm beside the Pencil must not send anything.
-        guard let app, let s = app.model.session, !isBusy, !words.allSatisfy(\.isWhitespace) else { return }
+        guard let app, let s = app.model.session, !isBusy, isDraft && count > 0 || !words.allSatisfy(\.isWhitespace) else { return }
         // What was typed about a circled part must not get lost, so that waits for the end of a stroke.
         if circled == nil, s.isDrawing { return }
         if !s.isDrawing { app.canvas.finishEditing() }
         let page = p ?? s.current
         asked = site
         clear()
-        wanted = Wanted(document: s.id, page: page, circled: circled, words: words)
-        if toldGap != page { toldGap = nil }
+        wanted = Wanted(document: s.id, page: page, circled: circled, words: words, count: count, isDraft: isDraft)
+        let isBlank = s.editor.page(page).map { $0.items.isEmpty && $0.background == nil } == true && s.drawing(page)?.strokes.isEmpty != false
+        let all = AskPages.pick(count, of: s.editor.order, from: page, isBlank: isBlank)
+        if count > 0, all.isEmpty { return stop("This page is gone. Nothing was sent.") }
+        if toldGap != all { toldGap = nil }
         isGap = false
         hasCopy = false
         let mine = run
@@ -215,31 +236,41 @@ final class AskAI {
         open { [weak self] in
             Task {
                 guard let self, self.run == mine else { return }
-                let state = s.states[page]
-                let isLost = if case .unreadable = state { true } else { state == .damaged }
-                guard !isLost, let x = await app.picture(page, in: s) else { return self.run == mine ? self.stop("This page can't be read now. Nothing was sent.") : () }
-                guard self.run == mine else { return }
-                let hasGap = x.page.background != nil && x.pdf == nil || x.page.items.contains { if case .image(let p) = $0 { x.pictures[p.file] == nil } else { false } }
-                let made = await Task.detached(priority: .userInitiated) { () -> (UIImage, String)? in
-                    let i = x.asked(circled: circled, words: nil)
-                    return i.pngData().map { (i, $0.base64EncodedString()) }
-                }.value
-                guard self.run == mine else { return }
+                var sources: [PagePicture] = [], pictures: [UIImage] = [], base64: [String] = [], hasGap = false
+                for one in all {
+                    let state = s.states[one]
+                    let isLost = if case .unreadable = state { true } else { state == .damaged }
+                    guard !isLost, let x = await app.picture(one, in: s) else { return self.run == mine ? self.stop(all.count > 1 ? "One of these pages can't be read now. Nothing was sent." : "This page can't be read now. Nothing was sent.") : () }
+                    guard self.run == mine else { return }
+                    hasGap = hasGap || x.page.background != nil && x.pdf == nil || x.page.items.contains { if case .image(let p) = $0 { x.pictures[p.file] == nil } else { false } }
+                    let made = await Task.detached(priority: .userInitiated) { () -> (UIImage, String)? in
+                        let i = x.asked(circled: circled, words: nil)
+                        return i.pngData().map { (i, $0.base64EncodedString()) }
+                    }.value
+                    guard self.run == mine else { return }
+                    guard let made else { return self.stop("The page could not be made into a picture. Nothing was sent.") }
+                    sources.append(x); pictures.append(made.0); base64.append(made.1)
+                }
                 guard self.isOpen, app.model.session === s else { return self.clear() }
-                guard let made else { return self.stop("The page could not be made into a picture. Nothing was sent.") }
-                self.question = Question(document: s.id, page: page, circled: circled, asked: words, words: AskWords.question(words, isCircled: circled != nil), source: x, picture: made.0, base64: made.1)
+                self.question = Question(document: s.id, page: page, circled: circled, words: AskWords.question(words, isCircled: circled != nil, pages: all.count), sources: sources, pictures: pictures, base64: base64)
                 self.lastAsked = (page, circled)
-                if hasGap, self.toldGap != page {
-                    self.toldGap = page
+                if hasGap, self.toldGap != all {
+                    self.toldGap = all
                     self.isGap = true
-                    return self.stop("Part of this page can't be read. Nothing was sent.")
+                    return self.stop(all.count > 1 ? "Part of these pages can't be read. Nothing was sent." : "Part of this page can't be read. Nothing was sent.")
                 }
                 self.go()
             }
         }
     }
     /// The same question about the page as it is now.
-    func again() { if let w = wanted { ask(w.words, circled: w.circled, on: w.page) } }
+    /// What was changed in the question box since then counts, not the old words.
+    func again() {
+        guard let w = wanted else { return }
+        if w.isDraft { ask(draftIsEmpty ? w.words : draft, on: w.page, count: pages, isDraft: true) } else { ask(w.words, circled: w.circled, on: w.page, count: w.count) }
+    }
+    /// The question box is empty again once its question has gone. Not if something else was written meanwhile.
+    private func draftIsDone() { if let w = wanted, w.isDraft, draft == w.words { draft = "" } }
     /// Sends or copies what was just made.
     private func go() {
         guard let q = question, phase != .sending else { return }
@@ -263,15 +294,16 @@ final class AskAI {
             let r = await c.send(q.base64, words: q.words)
             guard run == mine else { return }
             switch r {
-            case .sent: phase = .sent; fade()
+            case .sent: draftIsDone(); phase = .sent; fade()
+            case .attached: phase = .attached; fade(after: 12)
             case .hasWords: stop("The message box isn't empty. Clear it there, then try again.")
             case .joined: maybeSent = wanted; stop("Not sent. The page joined what was in the message box. Look there first.", mayRetry: false)
             case .busy: stop("ChatGPT is still answering. Try again after that.")
             case .signedOut: stop("Sign in below, then try again.")
             case .robot: stop("ChatGPT wants a quick check below. Then try again.")
             case .notLoaded: stop("ChatGPT did not load. Nothing was sent.")
-            case .inBox: maybeSent = wanted; stop("Not sent yet. It's in the message box, so send it there.", mayRetry: false)
-            case .noWords: put([[UTType.utf8PlainText.identifier: q.words]]); stop("Not sent. Paste the question into the message box too, then send it.", mayRetry: false)
+            case .inBox: maybeSent = wanted; draftIsDone(); stop("Not sent yet. It's in the message box, so send it there.", mayRetry: false)
+            case .noWords: draftIsDone(); put([[UTType.utf8PlainText.identifier: q.words]]); stop("Not sent. Paste the question into the message box too, then send it.", mayRetry: false)
             case .late: copy(says: "Not sent, but copied. Empty the message box, then paste and send.")
             case .failed: copy(says: "Not sent, but copied. Paste it into the message box, then send it.")
             case .unsure: maybeSent = wanted; stop("It may have been sent. Look at the chat first.", mayRetry: false)
@@ -292,11 +324,14 @@ final class AskAI {
         let mine = run
         Task {
             defer { done?() }
-            let printed = await Task.detached(priority: .userInitiated) { q.source.asked(circled: q.circled, words: q.words).pngData() }.value
+            // The question is printed above the first page. Each page is a picture of its own, because one tall one would be made too small to read.
+            let printed = await Task.detached(priority: .userInitiated) {
+                q.sources.enumerated().compactMap { i, x in x.asked(circled: q.circled, words: i == 0 && !q.words.isEmpty ? q.words : nil).pngData() }
+            }.value
             guard run == mine, question?.id == q.id else { return }
-            guard let printed else { return stop("The page could not be copied.") }
-            put([[UTType.png.identifier: printed], [UTType.utf8PlainText.identifier: q.words]])
-            if let why { stop(why) } else if site != asked { phase = .ready; return } else { phase = .copied }
+            guard printed.count == q.sources.count else { return stop("The page could not be copied.") }
+            put(printed.map { [UTType.png.identifier: $0] } + (q.words.isEmpty ? [] : [[UTType.utf8PlainText.identifier: q.words]]))
+            if let why { stop(why) } else if site != asked { phase = .ready; return } else { draftIsDone(); phase = .copied }
             fade(after: Self.copyLasts)
         }
     }
@@ -335,8 +370,9 @@ final class AskAI {
         case .none: nil
         case .making: "Getting the page ready"
         case .ready:
-            if let q = question, let s = app?.model.session, q.page != s.current, let n = s.editor.order.firstIndex(of: q.page) { "Page \(n + 1) is ready for \(site.name)" } else { "Ready for \(site.name)" }
-        case .sending: "Sending to \(site.name)"
+            if let q = question, let s = app?.model.session, q.page != s.current, let n = s.editor.order.firstIndex(of: q.page), !q.pictures.isEmpty { "Page \(n + 1) is ready for \(site.name)" } else { "Ready for \(site.name)" }
+        case .sending: question?.words.isEmpty == true ? "Adding to \(site.name)'s message box" : "Sending to \(site.name)"
+        case .attached: "Added, not sent. Write your question in \(site.name)'s message box."
         case .sent: "Sent to \(site.name)"
         case .copied: "Copied. Paste it into the message box below."
         case .stopped(let why, _): why
@@ -375,7 +411,7 @@ final class AskAI {
     }
     /// The question comes along when the website is opened outside the app.
     func takeOutside(_ open: @escaping () -> Void) {
-        guard question != nil, !isBusy, phase != .sent else { return open() }
+        guard question != nil, !isBusy, phase != .sent, phase != .attached else { return open() }
         asked = site
         copy(then: open)
     }
