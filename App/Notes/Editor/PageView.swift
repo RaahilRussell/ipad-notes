@@ -67,6 +67,7 @@ struct PageView: UIViewRepresentable {
             c.flush = { [weak self] in self?.commit() }
             c.settle = { [weak self] in self?.settle() }
             c.catchUp = { [weak self] in self?.catchUp() }
+            c.replayChanged = { [weak self] in self?.showReplay() }
             c.toolChosen = { [weak self] in self?.applyTool($0) }
             c.lassoGesture.delegate = self
             c.lasso.read = { [weak self] in
@@ -272,6 +273,7 @@ struct PageView: UIViewRepresentable {
 
         private func clear(_ c: PageCanvas) {
             c.lasso.forget()
+            c.replay.hide()
             isSetting = true
             c.drawing = PKDrawing()
             isSetting = false
@@ -342,6 +344,7 @@ struct PageView: UIViewRepresentable {
                 canvas?.lasso.refresh(last, page)
                 readMath(page)
                 checkSpelling(page)
+                showReplay()
             }
             // Most changes are ink, and then the items and answers are the same as before.
             if solved?.page.items == page.items, solved?.page.id == page.id, solved?.degrees == v.tools.degrees {
@@ -352,6 +355,12 @@ struct PageView: UIViewRepresentable {
             canvas?.pictures.show(page.items)
             canvas?.items.degrees = v.tools.degrees
             canvas?.items.show(page, results: solved!.results, dark: dark)
+        }
+
+        /// While a recording is played, ink from later than the sound is faint. That lies over the ink and changes nothing in it.
+        private func showReplay() {
+            guard let c = canvas, let v = view, let p = shown, let page = v.session.editor.page(p), let r = v.app.player.replay(in: v.session) else { canvas?.replay.hide(); return }
+            c.replay.show(last, r, at: v.app.player.time, page: page, pdf: v.app.pdfs.page(page.background, in: v.session), dark: dark, load: c.pictures.load)
         }
 
         // MARK: Handwritten math
@@ -641,6 +650,9 @@ struct PageView: UIViewRepresentable {
             // The first tap outside only ends typing, also on another page.
             if canEdit, stack?.came(to: self) == true { return }
             let p = c.pagePoint(g), hit = c.items.item(at: p)
+            // With a recording open, a tap on ink plays from there, unless this touch writes.
+            if hit == nil, !c.items.isEditing, !penDown, CACurrentMediaTime() - penLifted > 0.6, !(canEdit && v.tools.draws && (c.drawingPolicy == .anyInput || !tapIsFinger)),
+               v.app.player.hear(at: p, on: last, in: v.session, reach: 14 / c.zoomScale) { return }
             guard canEdit else { if hit == nil { followLink(at: p) }; return }
             let mayAsk = !v.tools.leavesInk ? !(v.tools.tool == .lasso && c.lasso.contains(p)) : c.drawingPolicy == .pencilOnly && tapIsFinger && !penDown && CACurrentMediaTime() - penLifted > 0.6
             // With the pen, only a finger can ask about an answer, because the Pencil writes there.
