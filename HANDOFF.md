@@ -1,6 +1,21 @@
 # Handoff
 
-## Newest, 2026-12-29, 7 AM EST: branch `claude/project-thread-juy10f`
+## Newest, 2026-12-29, 3 PM EST: branch `claude/project-thread-ma6lvf`
+
+Continue here. It is build 13 (`claude/project-thread-juy10f`, abb4f45) with a round-trip simulator and fixes for four bugs it found. **There is no install file with these fixes yet, and nothing here has run on a real iPad.**
+
+**The simulator** ([tools/roundtrip](tools/roundtrip/README.md), run `tools/roundtrip.sh`) plays random note-taking sessions on the real saving code and compares every note after each trip. It needs no Mac. Run it after any change to saving, backups or the notes folder.
+
+**The bugs were all in `LibraryMerge`, which moves notes into and out of a shared notes folder.** They are in build 13 and in the version installed by cable, so do not use Choose Folder in those:
+
+1. A move that was cut off and run again: notes already copied lost their star and folder, and came out of the trash.
+2. A folder deleted in the shared folder came back after moving out.
+3. A note deleted for good in the shared folder, then put back from the trash in the app, disappeared at the next move in.
+4. With a single note, a move cut off while the note was being replaced could never be finished.
+
+**Back Up Now into a new, empty folder** is safe for writing in the cable version. One gap, fixed since build 13: sound of a recording that was cut off by a crash is left out until its note was opened once.
+
+## Earlier, 2026-12-29, 7 AM EST: branch `claude/project-thread-juy10f`
 
 Continue here. It holds everything from `claude/letters-in-math` (fcf45a4), the finished recording and transcripts, and the **Ask AI sidebar**. The spec is [docs/ask-ai-spec.md](docs/ask-ai-spec.md). The whole app was then audited, and it ran on a GitHub simulator. **Nothing here has run on a real iPad.** Do not install the file of build 10 or older: see the audit below.
 

@@ -116,6 +116,7 @@ public struct LibraryMerge: Sendable {
 
     /// `progress` hears how many notes are done, and of how many.
     public func run(base: Base, progress: @Sendable (Int, Int) -> Void = { _, _ in }) throws -> Outcome {
+        try putBackReplaced()
         for d in [from, to] where try d.readIfPresent(LibraryStore.main) != nil {
             if try FolderContents.isMissingItsNotes(d) { throw StoreError.unreadable("The notes are not in their folder just now") }
         }
@@ -124,6 +125,11 @@ public struct LibraryMerge: Sendable {
         try to.remove(Self.moving)
         var out = Outcome(base: base), added: Set<DocumentID> = [], copies: [(Manifest, DocumentID)] = [], current: [Manifest] = [], notes = base.notes
         out.already = target.library.entries.count
+        // A move that was cut off left notes there before the list knew of them. What is found without a list has no star, folder or trash.
+        let listed = try [LibraryStore.main, LibraryStore.spare].compactMap { try to.readIfPresent($0).flatMap { try? Coding.decode(Library.self, $0) } }.first.map { Set($0.entries.keys) } ?? []
+        // Whether nothing was changed on this side since the last move. If something was, a note that is here is here on purpose, unless it is in the trash.
+        let isOldList = try from.readIfPresent(LibraryStore.main).map { base.lists.contains(SHA256.text($0)) } ?? false
+        func mayGo(_ id: DocumentID) -> Bool { target.library.deleted[id] != nil && (isOldList || source.library.entries[id]?.trashed != nil) }
         let ids = source.library.entries.keys.sorted { $0.description < $1.description }
         for (i, id) in ids.enumerated() {
             progress(i, ids.count)
@@ -131,8 +137,9 @@ public struct LibraryMerge: Sendable {
             let t = try side(to, id), old = base.notes[id]
             // Where both had something else, what they last agreed on stays the same.
             notes[id] = old
-            switch step(s, t, old, wasDeleted: target.library.deleted[id] != nil && target.library.entries[id] == nil) {
+            switch step(s, t, old, wasDeleted: mayGo(id) && target.library.entries[id] == nil) {
             case .nothing: if s.mark == t?.mark {
+                if !listed.contains(id) { added.insert(id) }
                 try keepSound(id, from: from, in: DocumentStore(disk: to, id: id).folder)
                 notes[id] = .init(mark: s.mark, revision: s.manifest.revision) }
             case .add:
@@ -160,19 +167,27 @@ public struct LibraryMerge: Sendable {
         if let before, base.lists.contains(before) {
             l = source.library
             let only = Set(target.library.entries.keys).subtracting(l.entries.keys)
-            l.addMissing(from: target.library, documents: only)
+            // Folders that were removed on the other side stay away, unless a note that is only here is in one.
+            var rest = target.library, used: Set<FolderID> = []
+            for id in only {
+                var f = rest.entries[id]?.folder
+                while let g = f, used.insert(g).inserted { f = rest.folder(g)?.parent }
+            }
+            for f in rest.folders where !used.contains(f.id) && l.folder(f.id) == nil { rest.removeFolder(f.id, date: Date()) }
+            l.addMissing(from: rest, documents: only)
             for id in only where source.library.deleted[id] != nil {
                 // Deleted for good on the other side since. The trash is far enough.
                 if let t = try side(to, id), t.mark == base.notes[id]?.mark { l.trash(id, date: Date()) }
             }
             for id in source.library.entries.keys where target.library.entries[id] == nil && !added.contains(id) {
-                if target.library.deleted[id] != nil { l.forget(id) } else { l.drop(id) }
+                if mayGo(id) { l.forget(id) } else { l.drop(id) }
             }
             // Where the target's own version was kept, its title and dates are the right ones.
             for id in source.library.entries.keys where l.entries[id] != nil && !added.contains(id) {
                 if let m = try? DocumentStore(disk: to, id: id).open().manifest { l.update(m) }
             }
         } else {
+            for id in added { l.drop(id) }
             l.addMissing(from: source.library, documents: added)
         }
         for m in current { l.update(m) }
@@ -201,6 +216,17 @@ public struct LibraryMerge: Sendable {
         try to.move(folder, to: aside)
         try to.move(waiting, to: folder)
         if isOlder { try to.remove(aside) }
+    }
+    /// Cut off between moving a note aside and moving the newer one in: the older one goes back first.
+    /// Otherwise a library with one note would look as if its notes were missing, and could never be moved again.
+    private func putBackReplaced() throws {
+        guard let l = try to.readIfPresent(LibraryStore.main).flatMap({ try? Coding.decode(Library.self, $0) }) else { return }
+        let here = Set(try to.listIfPresent("Documents"))
+        for name in try to.listIfPresent(Self.replaced) {
+            guard let id = DocumentID(String(name.dropLast(9))), l.entries[id] != nil, !here.contains("\(id)") else { continue }
+            try to.move("\(Self.replaced)/\(name)", to: DocumentStore(disk: to, id: id).folder)
+            return try putBackReplaced()
+        }
     }
     /// Copies sound that is not in the note's list yet. It is taken in when the note is opened.
     private func keepSound(_ id: DocumentID, from disk: any Disk, in folder: String) throws {

@@ -121,6 +121,87 @@ private func saveList(_ d: any Disk, _ change: (inout Library) -> Void = { _ in 
     }
 
     /// The app was deleted and installed again. Its library is empty, or has one new note.
+    /// Stars, folders and the trash too, not only what is written.
+    @Test func aCutMoveKeepsStarsFoldersAndTheTrash() throws {
+        let app = try filled(), ids = try LibraryStore(disk: app).open().library.entries.values.sorted { $0.title < $1.title }.map(\.id)
+        try saveList(app) { $0.setFavorite(ids[0], true); $0.trash(ids[1], date: t0); $0.move(ids[2], to: $0.folders[0].id) }
+        let want = try LibraryStore(disk: app).open().library
+        var cuts = 0
+        for cut in 0..<400 {
+            let to = MemoryDisk()
+            to.cutAfter = cut
+            let done = (try? LibraryMerge(from: app, to: to).run(base: .init(folder: id))) != nil
+            to.cutAfter = nil
+            if done { break }
+            cuts += 1
+            _ = try LibraryMerge(from: app, to: to).run(base: .init(folder: id))
+            let l = try LibraryStore(disk: to).open().library
+            #expect(l.entries == want.entries && l.folders == want.folders, "cut \(cut)")
+        }
+        #expect(cuts > 15)
+    }
+
+    /// What was starred in the folder since is right, also if its list is damaged and the one before is used.
+    @Test func runningAgainKeepsTheFoldersOwnStars() throws {
+        let app = try filled(), folder = MemoryDisk(), some = try LibraryStore(disk: app).open().library.entries.keys.first!
+        _ = try LibraryMerge(from: app, to: folder).run(base: .init(folder: id))
+        try saveList(folder) { $0.setFavorite(some, true) }
+        try saveList(folder) { $0.add(Folder(name: "Extra", color: RGBA(hex: 2))) }
+        folder.files["library.json"] = Data("{".utf8)
+        _ = try LibraryMerge(from: app, to: folder).run(base: .init(folder: id))
+        #expect(try LibraryStore(disk: folder).open().library.entries[some]?.isFavorite == true)
+    }
+
+    /// With a single note, the moment when it is swapped for the newer one leaves the folder without any.
+    @Test func aCutWhileTheOnlyNoteIsReplacedCanBeRunAgain() throws {
+        let app = MemoryDisk(), start = MemoryDisk(), note = try write("Only", "one", on: app)
+        try saveList(app)
+        let base = try LibraryMerge(from: app, to: start).run(base: .init(folder: id)).base
+        try write("Only", "one, two", on: app, id: note)
+        try saveList(app)
+        var cuts = 0
+        for cut in 0..<400 {
+            let to = MemoryDisk(start.files)
+            to.cutAfter = cut
+            let done = (try? LibraryMerge(from: app, to: to).run(base: base)) != nil
+            to.cutAfter = nil
+            if done { break }
+            cuts += 1
+            _ = try LibraryMerge(from: app, to: to).run(base: base)
+            #expect(try notes(to) == ["Only": "one, two"], "cut \(cut)")
+        }
+        #expect(cuts > 5)
+    }
+
+    @Test func aFolderRemovedThereDoesNotComeBack() throws {
+        let app = try filled(), folder = MemoryDisk()
+        let base = try LibraryMerge(from: app, to: folder).run(base: .init(folder: id)).base
+        try saveList(folder) { $0.removeFolder($0.folders[0].id, date: t0) }
+        _ = try LibraryMerge(from: folder, to: app).run(base: base)
+        let l = try LibraryStore(disk: app).open().library
+        #expect(l.folders.isEmpty && l.entries.count == 3 && l.entries.values.filter { $0.trashed != nil }.count == 1)
+    }
+
+    /// Deleted for good in the folder, but put back from the trash in the app. That was the last word.
+    @Test func aNotePutBackIsNotTakenAway() throws {
+        let app = try filled(), folder = MemoryDisk(), some = try LibraryStore(disk: app).open().library.entries.keys.first!
+        var base = try LibraryMerge(from: app, to: folder).run(base: .init(folder: id)).base
+        let words = try ink(app, some)
+        try LibraryStore(disk: folder).delete(some)
+        try saveList(folder) { $0.forget(some) }
+        base = try LibraryMerge(from: folder, to: app).run(base: base).base
+        try saveList(app) { $0.putBack(some) }
+        base = try LibraryMerge(from: app, to: folder).run(base: base).base
+        for d in [folder, app] {
+            let e = try LibraryStore(disk: d).open().library.entries[some]
+            #expect(e != nil && e?.trashed == nil)
+            #expect(try ink(d, some) == words)
+        }
+        // And it is still there after going back once more.
+        _ = try LibraryMerge(from: folder, to: app).run(base: base)
+        #expect(try LibraryStore(disk: app).open().library.entries[some]?.trashed == nil)
+    }
+
     @Test func afterInstallingAgainTheFolderIsOpened() throws {
         let folder = try filled(), want = try notes(folder), files = folder.files
         #expect(try LibraryMerge(from: MemoryDisk(), to: folder).run(base: .init(folder: id)).already == 3)
