@@ -61,7 +61,8 @@ final class AppState {
         pictures = PictureStore(root: root)
         let reader = PDFTextReader(root: root)
         pdfText = reader
-        model = Model(disk: FolderDisk(root: root), codec: .pencilKit, pdfText: { reader.text(path: $0, page: $1) }, inkText: { HandwritingReader.text($0, $1) })
+        let scans = reader.scans
+        model = Model(disk: FolderDisk(root: root), codec: .pencilKit, pdfText: { reader.text(path: $0, page: $1) }, inkText: { HandwritingReader.text($0, $1) }, scanText: { await scans.text(path: $0, page: $1) })
         isTest = test != nil
         if test != nil {
             // The simulator has no Pencil. Tests start from the same settings every time and do not keep them.
