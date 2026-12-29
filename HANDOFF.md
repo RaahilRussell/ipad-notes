@@ -1,5 +1,27 @@
 # Handoff
 
+## State on 2026-12-29, 1:30 AM EST (read this first; everything below it is older)
+
+Work is on `claude/all-features`. It has notes in a Files folder, audio, PDF export with links, search in scans, typing, palette, double tap, tidying, handwriting to text, turning ink, page dragging. The copy on the iPad was installed by cable and is this code.
+
+**The owner's base need: one folder that every later version of the app uses.** Do this first.
+
+- `FolderTests` (the real picker) passes on the main 13-inch simulator, also on the newest code. In a fresh clone it failed with "no New Folder button": the test did not find its way in the picker. Not proven to be only the test.
+- Still to prove in a simulator: pick a folder, install an update over the app, it opens by itself; delete the app, install, pick the same folder, all notes are back; then the same with a different bundle id (as SideStore signs it).
+
+Then:
+
+1. `testDraggingAPageInThePagesPanel` fails: the page did not move. App or test, not known.
+2. Screen tests upright: 74 passed, 2 failed (above), stopped by an empty battery. `testP5_AnySequenceThenAHardKill` and the rest were cut off. Sideways not run. Speed not measured.
+3. `testRecordWritePauseAndPlay` expects 7.2 s and gets 8.15 s. The clock says 8.150 s too, so the recording is right. Its number was left alone.
+4. `testCase18_InkKeepsItsColorOnEveryPaper` fails for white ink put straight on dark paper. Changing the paper of a page is fixed and tested.
+5. `build/Notes.ipa` is made from this code, not tried in SideStore.
+
+Fixed tonight: leaving the app could freeze it until iPadOS closed it (`FolderPDFs.run`; crash report of 12:16 AM).
+Only install over the app on the iPad. Never uninstall it there. Copy its Library to the Mac first.
+
+## Older
+
 28 December 2026. Continue on the branch `claude/ready-for-ipad`. It holds everything, including the core work from `claude/project-thread-bhzxoy`. `main` has not been changed. There is no pull request.
 
 **The app is not ready for real notes yet.** It builds and the main parts work in the simulator, but most tests that tap the screens have not been run, speed has not been measured, and nothing has been tried on a real iPad or with a Pencil. Until then, use only test notes. Deleting the app deletes its notes.
