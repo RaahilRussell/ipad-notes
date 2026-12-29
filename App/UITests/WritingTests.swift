@@ -601,6 +601,17 @@ import XCTest
     }
 
     /// The palette follows a drag to any edge, tucks into a corner, and comes back where it was.
+    /// Page 1, held and dragged onto page 3, becomes page 3.
+    func testDraggingAPageInThePagesPanel() {
+        let p = Person()
+        p.newNote(); p.marks(1)
+        for n in 2...3 { p.menu("Add Page", "At the End"); p.marks(n) }
+        p.tap("Pages"); p.wait(0.8)
+        p.button("Page 1").press(forDuration: 1, thenDragTo: p.button("Page 3"), withVelocity: .slow, thenHoldForDuration: 0.8)
+        p.wait(1); p.tap("Pages")
+        XCTAssertEqual(p.everyPage(), [2, 3, 1])
+        p.tap("Undo"); XCTAssertEqual(p.everyPage(), [1, 2, 3])
+    }
     func testThePaletteMovesAndTucksAway() {
         let p = Person()
         p.newNote()
