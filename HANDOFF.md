@@ -1,5 +1,15 @@
 # Handoff
 
+## Mac check of the videos and hiding bars, 2026-12-29, 6:15 PM EST
+
+5060749 builds in Xcode without errors. On the 13-inch simulator (iPadOS 26.5): `testBesideOnItsSide`, `testTwoFingerTapUndoes`, `testZoomAndRotationKeepInkInPlace`, `testPinchAndTapsLeaveNoInk`, `testOneUndoOrderForEverything`, `testUpright`, `testOnItsSide` and both compact mode tests (class `LibraryScreenTests`, not `LibraryTests`) pass. 355 core tests pass, `theNewestLibraryIsSavedLast` 5 of 5 alone. `testRealVideoPlays` passed 5 of 6 times: YouTube accepts the app. Once the video had loaded but was not playing within 20 seconds. Nothing of this is on the iPad.
+
+`testBarsGoAwayWhileWriting` and `testOpensAboveAndEverythingComesBack` fail. The counts of 0 strokes were a slip in the tests (the message was given as the kind of ink) and are fixed. What is left is the app:
+
+1. **A quick small pinch undoes the last stroke. Also in build 14, on the iPad now, because this code has not changed.** Seen on the ordinary layout too: `pinch(1.6)` removes a stroke and does not zoom, `pinch(3)` zooms to about 134% and also removes a stroke, `pinch(8)` is right. Redo brings it back. In `PageView.manyTapped` only `fingers.haveMoved` stops it, and that needs 20 points for one finger. The tap also waits for the pinch of the canvas (`c.pinchGestureRecognizer`), which `PageCanvas` turns off; the one that zooms belongs to the scroll view. To try: compare the distance between the fingers, and do not undo if the zoom changed.
+2. **Ruled lines are missing in patches of the page after a video opens or closes,** still 5 seconds later. The ink is there. Not seen with only the chat open. Likely the tiles of `PaperView` are not drawn again after the page area changes size. Not proven.
+3. **After Show Toolbar, Ask AI and opening a video, the video's own button still says Hide Toolbar** and looks chosen, while the bars are away. So the first tap does not bring them. `VideoWatch` sets `barsAreShown` around there.
+
 ## Newest, 2026-12-29, evening: branch `claude/project-thread-srkgnt`
 
 Built on `claude/cable-build-14`. Two changes, each in its own commit so that either can be taken out. **Written in the cloud, where only the core can be compiled. See the bottom of this part for what has run.**
