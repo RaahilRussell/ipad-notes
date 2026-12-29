@@ -281,7 +281,7 @@ extension AppState {
     }
     func tryFolderAgain() async {
         let was = place.shared?.root
-        guard await place.open() else { return }
+        guard await place.open() else { model.notice = nil; return }
         await connected(from: was)
     }
     /// The person picked the folder again.

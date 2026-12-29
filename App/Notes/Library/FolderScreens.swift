@@ -42,7 +42,7 @@ struct FolderOffer: View {
                     Text("Then they stay if you ever delete the app. Had this app before? Pick your old notes folder.").font(.footnote).foregroundStyle(Theme.small)
                 }
                 Spacer(minLength: 0)
-                Button("Choose Folder…") { choosing = true }.font(.callout.bold()).frame(minHeight: 44)
+                Button("Choose Folder…") { choosing = true }.font(.callout.bold()).foregroundStyle(Theme.accent).frame(minHeight: 44)
                 IconButton(name: "Not Now", symbol: "xmark", tint: Theme.small) { withAnimation(.easeOut(duration: 0.2)) { app.place.closeOffer() } }
             }
             .padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 8).background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.menuCorner))
@@ -72,14 +72,14 @@ struct FolderMissing: View {
     var body: some View {
         VStack(spacing: 16) {
             Image(systemName: "folder.badge.questionmark").font(.system(size: 44)).foregroundStyle(Theme.accent).accessibilityHidden(true)
-            Text("Your notes folder can't be opened").font(.system(.title2, design: .serif).bold()).multilineTextAlignment(.center)
-            Text(app.place.problem ?? "").multilineTextAlignment(.center)
+            Text("Your notes folder can't be opened").font(.system(.title2, design: .serif).bold()).foregroundStyle(Theme.text).multilineTextAlignment(.center)
+            Text(app.place.problem ?? "").foregroundStyle(Theme.text).multilineTextAlignment(.center)
             Text("The app has not deleted or changed anything in it.").font(.footnote).foregroundStyle(Theme.small)
             Button("Choose Folder Again") { choosing = true }.buttonStyle(.borderedProminent)
             Button("Try Again") { run { await app.tryFolderAgain() } }.frame(minHeight: 44)
             Button("Open the Older Copy in the App…") { asking = true }.font(.callout).frame(minHeight: 44)
         }
-        .foregroundStyle(Theme.text).disabled(isBusy).padding(28).frame(maxWidth: 480).card().padding(20).frame(maxHeight: .infinity)
+        .disabled(isBusy).padding(28).frame(maxWidth: 480).card().padding(20).frame(maxHeight: .infinity)
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { r in if case .success(let u) = r { run { await app.chooseAgain(u) } } }
         .confirmationDialog("Open the older copy?", isPresented: $asking, titleVisibility: .visible) {
             Button("Open the Older Copy") { run { await app.openAppCopy() } }
