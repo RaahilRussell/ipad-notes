@@ -1,5 +1,12 @@
 # Handoff
 
+## Newest, 2026-12-29, 1:33 AM EST
+
+- Fixed: a brand new install said "Your notes folder can't be opened" (`NotesPlace.init`). Its new test `testANewInstallIsNotALostFolder` has not been built or run.
+- `tools/test-folder.sh` (build first, simulator only): picking a folder passes, and deleting the app, reinstalling and picking the folder again brings the note back with all 3 strokes. The update step opened the note by itself, then failed on a slip in the new test: `p.marks(1)` expects 1 stroke in all, but there are rightly 3. Draw one stroke and expect 3.
+- Next: a copy signed by SideStore opening the same folder (not proven), then make the install file again with `tools/make-ipa.sh`. An older `Notes.ipa` on the Mac lacks the new-install fix, so do not use it.
+- Never delete the app on the iPad: its notes are still inside it. Never change a test's expected result to make it pass. Keep the repository private.
+
 ## State on 2026-12-29, 1:30 AM EST (read this first; everything below it is older)
 
 Work is on `claude/all-features`. It has notes in a Files folder, audio, PDF export with links, search in scans, typing, palette, double tap, tidying, handwriting to text, turning ink, page dragging. The copy on the iPad was installed by cable and is this code.

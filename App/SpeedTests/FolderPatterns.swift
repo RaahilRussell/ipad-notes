@@ -240,6 +240,14 @@ import XCTest
     }
 
     /// Saving a page in the folder, next to saving the same in the app.
+    /// The first start after installing. Once it said that the notes folder was lost.
+    func testANewInstallIsNotALostFolder() throws {
+        let u = FileManager.default.temporaryDirectory.appendingPathComponent("New \(UUID().uuidString)/Application Support", isDirectory: true)
+        for test in [nil, "x"] as [String?] {
+            let p = NotesPlace(support: u.appendingPathComponent(test ?? "real"), test: test)
+            XCTAssertFalse(p.isShared); XCTAssertNil(p.problem)
+        }
+    }
     /// Going to the Home Screen asks for this twice in a row. Once that never came back, and iPadOS closed the app.
     func testLeavingTheAppManyTimesAtOnce() async throws {
         setenv("NOTES_TEST_LIBRARY", UUID().uuidString, 1)

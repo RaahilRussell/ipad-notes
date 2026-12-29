@@ -37,6 +37,8 @@ import SwiftUI
         self.support = FolderDisk(root: support)
         mayOffer = test == nil || ProcessInfo.processInfo.environment["NOTES_TEST_OFFER"] == "1"
         file = test.map { "Tests/\($0).place.json" } ?? "notes-place.json"
+        // On a new install this is not there yet, and must not look like a disk that is gone.
+        try? FileManager.default.createDirectory(at: home.deletingLastPathComponent(), withIntermediateDirectories: true)
         do {
             saved = try JSONDecoder().decode(Saved.self, from: self.support.read(file))
         } catch DiskError.missing {} catch { isLost = true }
