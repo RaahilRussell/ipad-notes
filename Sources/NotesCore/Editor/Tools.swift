@@ -172,6 +172,8 @@ public struct BarLayout: Hashable, Sendable {
         hidden = Array(rest.dropFirst(shown.count))
         center = (main + shown).map { .tool($0) } + (hidden.isEmpty ? [] : [.more])
     }
+    /// Buttons that do not fit. They go in the Options menu.
+    public var missing: [Button] { [.pages, .search, .readOnly, .record, .addPage, .share, .ask].filter { !left.contains($0) && !right.contains($0) } }
     public var neededWidth: Double {
         2 * (Double(max(left.count, right.count)) * Self.buttonWidth + Self.margin + Self.gap) + Double(center.count) * Self.buttonWidth
     }

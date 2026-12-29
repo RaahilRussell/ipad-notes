@@ -27,7 +27,6 @@ struct VideoTests {
             #expect(VideoLink(text: s)?.kind == .page(isWide: false), "\(s)")
         }
         #expect(VideoLink(text: "http://school.edu/lecture%201.MP4")?.address.absoluteString == "https://school.edu/lecture%201.MP4")
-        #expect(VideoLink(text: "https://youtu.be/aircAruvnKk")?.asPage.kind == .page(isWide: false))
     }
 
     private func layout(_ w: Double, _ h: Double, keyboard: Double = 0, beside: Bool = false, wide: Bool = true, chat: Bool = false, share: Double? = nil) -> VideoLayout {
@@ -47,6 +46,8 @@ struct VideoTests {
         // The keyboard takes from the video first.
         #expect(1376 - 72 - 400 - layout(1032, 1376, keyboard: 400).video - VideoLayout.bar >= 360)
         #expect(layout(1376, 1032, keyboard: 460).video == 200)
+        #expect(layout(1376, 1032, keyboard: 460, beside: true, chat: true).video == 200)
+        #expect(layout(1376, 1032, beside: true, chat: true).video == 387)
     }
     @Test func neverTooSmallOrLarge() {
         for w in stride(from: 320.0, through: 1400, by: 27) { for h in stride(from: 480.0, through: 1400, by: 31) { for share in [nil, 0, 0.3, 0.9, 5] { for beside in [false, true] { for wide in [false, true] { for chat in [false, true] {

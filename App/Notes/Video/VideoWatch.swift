@@ -79,7 +79,24 @@ final class VideoWatch {
             controller = nil
         }
     }
+    /// In the library there is no video, and the next note does not start with one.
+    func leave() {
+        guard isOpen else { return }
+        run += 1
+        quiet()
+        (now, controller) = (nil, nil)
+        if hadChat { app?.ask.tuck(false) }
+    }
+    /// Closed by hand, the chat does not come back after the video.
+    func chatClosed() { hadChat = false }
     func quiet() { (controller as? VideoController)?.quiet() }
+    /// While a note is recorded, nothing plays: the sound could take the microphone away.
+    func hold(_ on: Bool) {
+        guard let c = controller as? VideoController, c.isHeld != on else { return }
+        c.isHeld = on
+        if on { app?.tell("The video waits until the recording ends") }
+    }
+    fileprivate func gaveUp(on v: VideoLink) { if load == .loading, now == v { load = .failed } }
     func reload() {
         guard let now else { return }
         (load, isPlaying, isOnItsSite) = (.loading, false, false)
@@ -102,6 +119,9 @@ final class VideoController: UIViewController, WKNavigationDelegate, WKUIDelegat
     /// A website shows, and not the app's own page with YouTube's player in it.
     private var isSite = false
     private var hasDied = false
+    /// Cleared by anything that wants quiet, also while the player is still loading.
+    private var mayPlay = false, waiting: Task<Void, Never>?
+    var isHeld = false { didSet { if isHeld { quiet() }; web.setAllMediaPlaybackSuspended(isHeld) } }
 
     /// YouTube wants to know which app its player is in, by the app's ID as an address. Without it: error 153.
     /// https://developers.google.com/youtube/terms/required-minimum-functionality#set-the-referer
@@ -149,11 +169,14 @@ final class VideoController: UIViewController, WKNavigationDelegate, WKUIDelegat
             if let self, self.viewIfLoaded?.window == nil { self.quiet() }
         }
     }
-    func quiet() { web.pauseAllMediaPlayback() }
+    func quiet() { mayPlay = false; web.pauseAllMediaPlayback() }
 
     func play(_ v: VideoLink) {
         video = v
         hasDied = false
+        mayPlay = !isHeld
+        waiting?.cancel()
+        waiting = Task { [weak self] in try? await Task.sleep(for: .seconds(15)); if !Task.isCancelled { self?.watch?.gaveUp(on: v) } }
         guard case .youTube(let id) = v.kind else { return showSite(v.address) }
         isSite = false
         // `id` is eleven letters and digits, checked by VideoLink.
@@ -170,16 +193,18 @@ final class VideoController: UIViewController, WKNavigationDelegate, WKUIDelegat
     <style>html, body { margin: 0; height: 100%; background: #000; overflow: hidden } #p, iframe { width: 100%; height: 100%; border: 0; display: block }</style></head><body><div id="p"></div><script>
     const say = s => window.webkit.messageHandlers.notes.postMessage(String(s));
     function onYouTubeIframeAPIReady() {
-      new YT.Player('p', { width: '100%', height: '100%', videoId: 'VIDEO',
-        playerVars: { playsinline: 1, autoplay: 1, rel: 0, start: START, origin: 'ORIGIN', widget_referrer: 'ORIGIN' },
-        events: { onReady: e => { say('ready'); e.target.playVideo() }, onStateChange: e => say(e.data === 1 ? 'playing' : 'still'), onError: e => say('refused ' + e.data) } });
+      window.player = new YT.Player('p', { width: '100%', height: '100%', videoId: 'VIDEO',
+        playerVars: { playsinline: 1, rel: 0, start: START, origin: 'ORIGIN', widget_referrer: 'ORIGIN' },
+        events: { onReady: () => say('ready'), onStateChange: e => say(e.data === 1 ? 'playing' : 'still'), onError: e => say('refused ' + e.data) } });
     }
     </script><script src="https://www.youtube.com/iframe_api" onerror="say('offline')"></script></body></html>
     """
     private func heard(_ s: String) {
         guard !isSite, let watch else { return }
         switch s {
-        case "ready": watch.load = .shown
+        case "ready":
+            watch.load = .shown
+            if mayPlay, viewIfLoaded?.window != nil { web.evaluateJavaScript("player.playVideo()") }
         case "playing": watch.load = .shown; watch.isPlaying = true
         case "still": watch.isPlaying = false
         case "offline": watch.load = .failed

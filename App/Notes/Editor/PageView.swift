@@ -32,7 +32,7 @@ struct PageView: UIViewRepresentable {
         private var shown: PageID?, shownInk: InkID?, last = PKDrawing()
         private var solved: (page: Page, degrees: Bool, results: [ItemID: LineResult])?
         private var isSetting = false, changed = false, commitWaiting = false
-        private var penDown = false { didSet { canvas?.penIsDown = penDown; if penDown != oldValue { view?.app.pen(isDown: penDown) } } }
+        private var penDown = false { didSet { canvas?.penIsDown = penDown; if penDown != oldValue { view?.app.ask.pen(isDown: penDown) } } }
         private var tool: ToolState?, dark = false, isAppDark = false
         /// The tool of the stroke being drawn, even if another is chosen before it ends.
         private var toldMissing: Set<PageID> = [], asked: Asked?, reading: Task<Void, Never>?, spelled: Spelled?, spelling: Task<Void, Never>?
@@ -85,7 +85,7 @@ struct PageView: UIViewRepresentable {
             c.lasso.addsSpace = { [weak self] in self?.view?.app.canvas.addsSpace == true }
             c.lasso.spaceAdded = { [weak self] in self?.view?.app.canvas.addsSpace = false }
             c.lasso.tell = { [weak self] in self?.view?.app.tell($0) }
-            c.lasso.holds = { [weak self] in self?.view?.app.pen(isDown: $0) }
+            c.lasso.holds = { [weak self] in self?.view?.app.ask.pen(isDown: $0) }
             c.lasso.ask = { [weak self] in self?.ask(about: $0) }
             c.items.ask = { [weak self] in self?.ask(about: $0) }
             drop.target = { [weak self] in
@@ -562,6 +562,8 @@ struct PageView: UIViewRepresentable {
             canvas?.items.select(nil)
         }
         func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+            // Not for a stroke that was dropped because two fingers came down.
+            if penDown { view?.app.strokeEnded() }
             penDown = false
             penLifted = CACurrentMediaTime()
             ended = Date()
@@ -649,7 +651,7 @@ struct PageView: UIViewRepresentable {
             guard let s = view?.session else { return }
             s.isDrawing = false
             penDown = false
-            view?.app.pen(isDown: false)
+            view?.app.ask.pen(isDown: false)
             if s.editor.hasUnsaved { Task { _ = await s.finish() } }
         }
 

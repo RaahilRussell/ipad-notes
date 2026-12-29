@@ -9,12 +9,11 @@ struct AskBeside<Content: View>: View {
     /// Room for the floating bar of compact mode.
     let top: CGFloat
     /// Gets the width that is left for the page.
-    @ViewBuilder let content: (CGFloat) -> Content
+    @ViewBuilder let content: (_ width: CGFloat, _ isUnderVideo: Bool) -> Content
     /// The whole window. The keyboard does not change it, so typing never turns the layout around.
     @State private var window = CGSize.zero
-    /// Goes away by itself if the system ends the drag.
-    @GestureState private var pull: CGFloat?
-    @GestureState private var videoPull: CGFloat?
+    @State private var line = DragLine()
+    @State private var videoLine = DragLine()
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
@@ -27,7 +26,7 @@ struct AskBeside<Content: View>: View {
             let outer = place?.isBeside == true ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             outer {
                 if let place {
-                    VideoPane(session: session, place: place, mayBeBeside: VideoLayout.mayBeBeside(all.width, all.height), window: all, pull: $videoPull)
+                    VideoPane(session: session, place: place, mayBeBeside: VideoLayout.mayBeBeside(all.width, all.height), window: all, line: videoLine)
                         .frame(width: place.isBeside ? place.width + VideoLayout.strip : nil)
                         .padding(.top, top)
                         .zIndex(1)
@@ -37,7 +36,7 @@ struct AskBeside<Content: View>: View {
                 let row = isBelow ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
                 row {
                     // The page changes size once. Only the sidebar slides.
-                    content(place?.isBeside == true ? g.size.width - (place?.width ?? 0) - VideoLayout.strip : isBelow ? g.size.width : g.size.width - now).accessibilityHidden(isCovered)
+                    content(pageWidth(g.size.width, now, isBelow, place), place?.isBeside == false).accessibilityHidden(isCovered)
                     if now > 0 {
                         let part = isBelow ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
                         part {
@@ -51,11 +50,11 @@ struct AskBeside<Content: View>: View {
                 .overlay { if isCovered { AskSidebar(session: session, isWide: hasVideo && all.width >= 700, isCover: true).padding(.top, hasVideo ? 0 : top).transition(isCalm ? .opacity : .move(edge: .trailing)) } }
                 .overlay(alignment: isBelow ? .bottom : .trailing) {
                     // Only this line follows the finger. The page and the website change once, on letting go.
-                    if let pull { Rectangle().fill(Theme.accent).frame(width: isBelow ? nil : 3, height: isBelow ? 3 : nil).padding(isBelow ? .bottom : .trailing, pull).allowsHitTesting(false) }
+                    DragLineView(line: line, edge: isBelow ? .bottom : .trailing)
                 }
             }
             .overlay(alignment: place?.isBeside == true ? .leading : .top) {
-                if let videoPull, let place { Rectangle().fill(Theme.accent).frame(width: place.isBeside ? 3 : nil, height: place.isBeside ? nil : 3).padding(place.isBeside ? .leading : .top, videoPull + (place.isBeside ? 0 : top)).allowsHitTesting(false) }
+                DragLineView(line: videoLine, edge: place?.isBeside == true ? .leading : .top).padding(.top, place?.isBeside == true ? 0 : top)
             }
         }
         .background { Color.clear.onGeometryChange(for: CGSize.self) { $0.size } action: { window = $0 }.ignoresSafeArea() }
@@ -68,7 +67,12 @@ struct AskBeside<Content: View>: View {
         }
         .onAppear { ask.shows(session.id) }
         .onDisappear { if app.model.session == nil, ask.isBusy { ask.dismiss() } }
+        .onDisappear { if app.model.session == nil { app.video.leave() } }
         .onDisappear { if ask.sheet != nil { ask.sheet = nil } }
+    }
+    private func pageWidth(_ all: CGFloat, _ sidebar: CGFloat, _ isBelow: Bool, _ video: VideoLayout?) -> CGFloat {
+        if let video { return video.isBeside ? all - video.width - VideoLayout.strip : all }
+        return isBelow || sidebar == 0 ? all : all - sidebar - 20
     }
     private func size(_ room: CGSize, _ all: CGSize, _ isBelow: Bool) -> CGFloat {
         isBelow ? min(max(all.height * app.ask.share, 280), max(room.height - 200, 120)) : min(max(app.ask.width, 340), all.width / 2)
@@ -77,13 +81,11 @@ struct AskBeside<Content: View>: View {
         Theme.panel.frame(width: isBelow ? nil : 20, height: isBelow ? 20 : nil)
             .overlay { Capsule().fill(Theme.small.opacity(0.55)).frame(width: isBelow ? 36 : 5, height: isBelow ? 5 : 36) }
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
-                .updating($pull) { v, pull, _ in pull = limited(now - (isBelow ? v.translation.height : v.translation.width), isBelow, all) }
-                .onEnded { v in
-                    let n = now - (isBelow ? v.translation.height : v.translation.width)
-                    // Dragged to the edge, it closes.
-                    if n < 160 { app.ask.close() } else { resize(limited(n, isBelow, all), isBelow, all) }
-                })
+            .modifier(DragsLine(line: line, at: { limited(now - (isBelow ? $0.translation.height : $0.translation.width), isBelow, all) }, ended: { v in
+                let n = now - (isBelow ? v.translation.height : v.translation.width)
+                // Dragged to the edge, it closes.
+                if n < 160 { app.ask.close() } else { resize(limited(n, isBelow, all), isBelow, all) }
+            }))
             .modifier(NotWhileWriting())
             .accessibilityElement().accessibilityLabel("Sidebar Size").accessibilityValue("\(Int(100 * now / max(isBelow ? all.height : all.width, 1))) percent").accessibilityAdjustableAction { d in resize(limited(now + (d == .increment ? 40 : -40), isBelow, all), isBelow, all) }
     }
@@ -94,6 +96,29 @@ struct AskBeside<Content: View>: View {
         }
     }
     private func limited(_ n: CGFloat, _ isBelow: Bool, _ all: CGSize) -> CGFloat { isBelow ? min(max(n, 280), all.height * 0.6) : min(max(n, 340), all.width / 2) }
+}
+
+/// Where a bar is being dragged to. Only `DragLineView` reads it, so the page and the bars are not made again for every movement.
+@MainActor @Observable final class DragLine { var at: CGFloat? }
+
+struct DragLineView: View {
+    let line: DragLine, edge: Edge
+    var body: some View {
+        let isFlat = edge == .top || edge == .bottom
+        if let at = line.at { Rectangle().fill(Theme.accent).frame(width: isFlat ? nil : 3, height: isFlat ? 3 : nil).padding(Edge.Set(edge), at).allowsHitTesting(false) }
+    }
+}
+
+struct DragsLine: ViewModifier {
+    let line: DragLine
+    var isOn = true
+    let at: (DragGesture.Value) -> CGFloat, ended: (DragGesture.Value) -> Void
+    /// Goes away by itself if the system ends the drag.
+    @GestureState private var pull: CGFloat?
+    func body(content: Content) -> some View {
+        content.gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global).updating($pull) { v, pull, _ in pull = at(v) }.onEnded(ended), including: isOn ? .all : .subviews)
+            .onChange(of: pull) { _, new in line.at = new }
+    }
 }
 
 /// The hand rests here while the Pencil writes beside it. Its own small view, so that a stroke never draws the sidebar again.

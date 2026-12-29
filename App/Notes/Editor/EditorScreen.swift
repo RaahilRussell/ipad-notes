@@ -52,7 +52,7 @@ struct EditorScreen: View {
     }
 
     /// The page has the whole screen. The bars lie over it, so that it stays where it is when they come and go.
-    private func tucking(_ width: CGFloat) -> some View { page(topRoom: app.isReading ? 56 : 72, width) }
+    private func tucking(_ width: CGFloat) -> some View { page(topRoom: barsHeight + (app.isReading ? BarsHandle.height : 72), width) }
     /// The tabs show only when there is more than one note to choose from.
     private func bars(_ width: CGFloat) -> some View {
         let hasTabs = app.model.tabs.count > 1, bar = BarLayout(width: Double(width), hasHome: !hasTabs)
@@ -74,7 +74,7 @@ struct EditorScreen: View {
     private func compact(_ width: CGFloat) -> some View {
         // Three cards, so there is less room than in one bar.
         let bar = BarLayout(width: Double(width) - 130)
-        return page(topRoom: app.model.tabs.count > 1 ? 180 : 136, width)
+        return page(topRoom: cardRoom + 64, width)
             .overlay(alignment: .top) {
                 VStack(spacing: 6) {
                 HStack(spacing: 10) {
@@ -101,7 +101,7 @@ struct EditorScreen: View {
         HStack(spacing: 0) { ForEach(buttons, id: \.self) { b in if saysRecord, b == .record { RecordButton(session: session, inMenu: false, isWide: true, tint: tint) } else { button(b, hidden, missing, tint) } } }
     }
     /// Buttons that do not fit in a narrow window. They go in the Options menu.
-    private func missing(_ bar: BarLayout) -> [BarLayout.Button] { [.search, .readOnly, .record, .addPage, .share, .ask].filter { !bar.left.contains($0) && !bar.right.contains($0) } }
+    private func missing(_ bar: BarLayout) -> [BarLayout.Button] { bar.missing }
     private var locked: Bool { session.isReadOnly || app.isReading }
 
     @ViewBuilder private func button(_ b: BarLayout.Button, _ hidden: [Tool], _ missing: [BarLayout.Button], _ tint: Color) -> some View {
@@ -146,6 +146,7 @@ struct EditorScreen: View {
     }
     private func options(_ missing: [BarLayout.Button], _ tint: Color) -> some View {
         Menu {
+            if missing.contains(.pages) { Button("Pages", systemImage: "sidebar.left") { withAnimation(.easeOut(duration: 0.2)) { showsPages.toggle() } } }
             if missing.contains(.search) { Button("Search", systemImage: "magnifyingglass") { showsFind = true } }
             if missing.contains(.readOnly) { Toggle("Read Only", systemImage: "book", isOn: Binding { app.isReading } set: { app.isReading = $0 }) }
             if missing.contains(.record) { RecordButton(session: session, inMenu: true) }
@@ -200,29 +201,36 @@ struct EditorScreen: View {
     /// What the floating bar of compact mode covers.
     private var cardRoom: CGFloat { !app.tools.isCompact ? 0 : app.model.tabs.count > 1 ? 116 : 72 }
     /// What lies over the page at the top now.
-    private var barRoom: CGFloat { !app.barsMayHide ? cardRoom : !app.barsAreShown ? 0 : app.model.tabs.count > 1 ? 88 : 48 }
-    /// The video is between the page and the edge of the screen, so its own row has the button for the bars.
-    private func isUnderVideo(_ pageWidth: CGFloat, _ width: CGFloat) -> Bool { app.video.isOpen && pageWidth == width }
-    private func paletteTop(_ isUnderVideo: Bool) -> CGFloat { !app.barsMayHide ? max(barRoom, 8) : barRoom + (isUnderVideo ? 8 : BarsHandle.height) }
+    /// The cards of compact mode are above a video, so the page below it needs no room for them.
+    private func barRoom(_ isUnderVideo: Bool) -> CGFloat { !app.barsMayHide ? (isUnderVideo ? 0 : cardRoom) : app.barsAreShown ? barsHeight : 0 }
+    private var barsHeight: CGFloat { app.model.tabs.count > 1 ? 88 : 48 }
+    /// Only a palette along the top makes way for the bars. One at the side stays where the hand knows it.
+    private func paletteTop(_ isUnderVideo: Bool) -> CGFloat {
+        guard app.barsMayHide else { return max(barRoom(isUnderVideo), 8) }
+        let p = app.tools.palette, isOnTop = p.isTucked ? !p.isLow : p.edge == .top
+        return (isOnTop ? barRoom(isUnderVideo) : 0) + (isUnderVideo ? 8 : BarsHandle.height)
+    }
     /// The transcript lies beside the tools, not over them, where there is room.
     private func roomForTranscript(_ width: CGFloat) -> CGFloat { app.transcripts.isShown && app.player.isOpen(in: session) && width > 700 ? 340 : 0 }
     private func page(topRoom: CGFloat, _ width: CGFloat) -> some View {
-        AskBeside(session: session, top: cardRoom) { w in
-            let isUnder = isUnderVideo(w, width)
-            pageAlone(topRoom: topRoom, besideTranscript: roomForTranscript(w), paletteTop: paletteTop(isUnder))
+        AskBeside(session: session, top: cardRoom) { w, isUnder in
+            // Under a video every point counts, so nothing is kept free for bars that are away.
+            pageAlone(topRoom: isUnder ? (app.isReading ? 20 : 72) : topRoom, besideTranscript: roomForTranscript(w), paletteTop: paletteTop(isUnder), panelTop: barRoom(isUnder))
                 .overlay(alignment: .top) {
                     if app.barsMayHide {
-                        VStack(spacing: 0) {
-                            if app.barsAreShown { bars(w).background { Theme.strip.ignoresSafeArea(edges: .top) }.transition(.move(edge: .top).combined(with: .opacity)) }
-                            if !isUnder { BarsHandle() }
+                        ZStack(alignment: .top) {
+                            BarsHover(app: app, session: session, isUnderVideo: isUnder).allowsHitTesting(false)
+                            VStack(spacing: 0) {
+                                if app.barsAreShown { bars(w).background { Theme.strip.ignoresSafeArea(edges: .top) }.transition(.move(edge: .top).combined(with: .opacity)) }
+                                if !isUnder { BarsHandle() }
+                            }
                         }
-                        .background(alignment: .top) { BarsHover(app: app, session: session, isUnderVideo: isUnder) }
                     }
                 }
         }
     }
     /// No `onGeometryChange` on the page: with it, or with the tools in `ViewThatFits`, the screen tests could no longer put two fingers on the page.
-    private func pageAlone(topRoom: CGFloat, besideTranscript: CGFloat, paletteTop: CGFloat) -> some View {
+    private func pageAlone(topRoom: CGFloat, besideTranscript: CGFloat, paletteTop: CGFloat, panelTop: CGFloat) -> some View {
         PageArea(session: session, topRoom: topRoom)
             .overlay {
                 if !app.isReading, !session.isReadOnly { Palette(session: session).padding(.top, paletteTop).padding(.trailing, besideTranscript) }
@@ -232,10 +240,10 @@ struct EditorScreen: View {
             .overlay(alignment: .bottomTrailing) { PageCount(session: session).padding(16).padding(.trailing, besideTranscript) }
             .overlay(alignment: .bottom) { VStack(spacing: 8) { WayBack(session: session); SoundStrip(session: session); if app.finder.document == session.id { FindBar(session: session) } }.padding(.bottom, 72).padding(.trailing, besideTranscript).animation(.easeOut(duration: 0.2), value: app.recorder.isOn(in: session)) }
             .overlay(alignment: .leading) {
-                if showsPages { PagesPanel(session: session).transition(.move(edge: .leading)).padding(.top, barRoom) }
+                if showsPages { PagesPanel(session: session).transition(.move(edge: .leading)).padding(.top, panelTop) }
             }
             .overlay(alignment: .trailing) {
-                if app.transcripts.isShown, app.player.isOpen(in: session) { TranscriptPanel(session: session).transition(.move(edge: .trailing)).padding(.top, barRoom) }
+                if app.transcripts.isShown, app.player.isOpen(in: session) { TranscriptPanel(session: session).transition(.move(edge: .trailing)).padding(.top, panelTop) }
             }
             .clipped()
             .ignoresSafeArea(.container, edges: .bottom)      // the keyboard still makes room
@@ -385,8 +393,8 @@ struct BarsHandle: View {
     var body: some View {
         let on = app.barsAreShown
         Button { app.showBars(!on) } label: {
-            Capsule().fill(Theme.small.opacity(0.45)).frame(width: 44, height: 5).frame(width: 180, height: Self.height)
-                .contentShape(Rectangle().size(width: 180, height: Self.height + (on ? 0 : 20)).offset(y: on ? 0 : -20))
+            Capsule().fill(Theme.small.opacity(0.45)).frame(width: 44, height: 5).frame(width: 110, height: Self.height)
+                .contentShape(Rectangle().size(width: 110, height: Self.height + (on ? 0 : 20)).offset(y: on ? 0 : -20))
         }.buttonStyle(.plain).accessibilityLabel(on ? "Hide Toolbar" : "Show Toolbar")
     }
 }
@@ -421,7 +429,7 @@ private struct BarsHover: UIViewRepresentable {
         }
         @objc private func moved(_ h: UIHoverGestureRecognizer) {
             guard let app, app.barsMayHide, !app.barsAreShown else { return }
-            let p = h.location(in: self), isNear = [.began, .changed].contains(h.state) && p.x >= 0 && p.x <= bounds.width && p.y > -above && p.y < 16
+            let p = h.location(in: self), isNear = [.began, .changed].contains(h.state) && p.x >= 0 && p.x <= bounds.width && p.y > -above && p.y < 10
             guard isNear else { waiting?.cancel(); waiting = nil; return }
             guard waiting == nil else { return }
             // Not on the way past it, nor between two strokes on a line up there.
@@ -760,6 +768,7 @@ struct ToolMenu: View {
     private var upright: some View {
         VStack(spacing: 10) {
             UndoButtons(session: session, isUpright: true)
+            if app.barsMayHide, !app.barsAreShown { mainTools.transition(.opacity) }
             Group {
                 switch app.tools.tool {
                 case .writing: tall(writing)
@@ -774,6 +783,10 @@ struct ToolMenu: View {
         .frame(width: 48).padding(.vertical, 4)
         .onChange(of: app.tools.tool) { app.canvas.addsSpace = false; app.canvas.showsStyle = false }
     }
+    /// While the bars are away, the three tools one changes between are here.
+    private var mainTools: some View {
+        row { ForEach([Tool.lasso, .writing, .eraser], id: \.self) { t in IconButton(name: t.name, symbol: t.symbol, selected: app.tools.tool == t, tint: Theme.text) { app.tools.pick(t) } } }.card()
+    }
     private func tall(_ v: some View) -> some View {
         ViewThatFits(in: .vertical) { v; ScrollView(showsIndicators: false) { v } }.card()
     }
@@ -784,6 +797,7 @@ struct ToolMenu: View {
     private var flat: some View {
         HStack(spacing: 10) {
             UndoButtons(session: session)
+            if app.barsMayHide, !app.barsAreShown { mainTools.transition(.opacity) }
             if app.tools.tool == .writing {
                 let n = app.tools.style.colors.count
                 wide(writing, 387 + 38 * CGFloat(n) + (n < WritingStyle.mostColors ? Theme.button : 0))

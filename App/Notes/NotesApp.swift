@@ -59,18 +59,9 @@ final class AppState {
     var barsAreShown = true
     /// Compact mode has cards of its own, which stay.
     var barsMayHide: Bool { hidesBars && !tools.isCompact }
-    @ObservationIgnored private var penWasDown = false
     @ObservationIgnored private(set) var penLifted = Date.distantPast
     /// The bars go when the first stroke has ended, so that nothing moves under the Pencil. The page itself never moves.
-    /// With another tool, such as the lasso, one will want them again soon.
-    func pen(isDown: Bool) {
-        ask.pen(isDown: isDown)
-        if isDown { penWasDown = true; return }
-        guard penWasDown else { return }
-        penWasDown = false
-        penLifted = Date()
-        if tools.tool == .writing { showBars(false) }
-    }
+    func strokeEnded() { penLifted = Date(); showBars(false) }
     func showBars(_ on: Bool) {
         guard barsMayHide, on != barsAreShown, on || !UIAccessibility.isVoiceOverRunning else { return }
         withAnimation(.easeOut(duration: 0.2)) { barsAreShown = on }

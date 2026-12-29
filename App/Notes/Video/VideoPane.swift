@@ -7,8 +7,7 @@ struct VideoPane: View {
     @Environment(AppState.self) private var app
     let session: Session, place: VideoLayout
     let mayBeBeside: Bool, window: CGSize
-    /// Follows the finger, for the line in `AskBeside`.
-    let pull: GestureState<CGFloat?>
+    let line: DragLine
 
     var body: some View {
         HStack(spacing: 0) {
@@ -20,15 +19,16 @@ struct VideoPane: View {
                     .frame(height: VideoLayout.bar)
                     .overlay { if !place.isBeside { grip(isUpright: false) } }
                     .contentShape(Rectangle())
-                    .gesture(drag, including: place.isBeside ? .subviews : .all)
+                    .modifier(drag(isOn: !place.isBeside))
                 if place.isBeside {
                     if app.ask.isOpen { AskSidebar(session: session, isWide: true, isCover: true).transition(.opacity) } else { Color.clear }
                 }
             }
             if place.isBeside {
-                Color.clear.frame(width: VideoLayout.strip).overlay { grip(isUpright: true) }.contentShape(Rectangle()).gesture(drag)
+                Color.clear.frame(width: VideoLayout.strip).overlay { grip(isUpright: true) }.contentShape(Rectangle()).modifier(drag(isOn: true))
             }
         }
+        .onChange(of: app.recorder.isOn, initial: true) { _, on in app.video.hold(on) }
         .modifier(NotWhileWriting())
         .background { Theme.panel.ignoresSafeArea(edges: [.top, .bottom]) }
     }
@@ -41,10 +41,9 @@ struct VideoPane: View {
     }
     private var size: CGFloat { place.isBeside ? place.width : place.video }
     private func moved(_ v: DragGesture.Value) -> CGFloat { size + (place.isBeside ? v.translation.width : v.translation.height) }
-    private var drag: some Gesture {
-        DragGesture(minimumDistance: 4, coordinateSpace: .global)
-            .updating(pull) { v, pull, _ in pull = place.isBeside ? limited(moved(v)) : limited(moved(v)) + VideoLayout.bar }
-            .onEnded { v in if !place.isBeside, moved(v) < 90 { app.video.close() } else { resize(limited(moved(v))) } }
+    private func drag(isOn: Bool) -> DragsLine {
+        DragsLine(line: line, isOn: isOn, at: { limited(moved($0)) + (place.isBeside ? 0 : VideoLayout.bar) },
+                  ended: { v in if !place.isBeside, moved(v) < 90 { app.video.close() } else { resize(limited(moved(v))) } })
     }
     private func limited(_ n: CGFloat) -> CGFloat { place.isBeside ? min(max(n, 340), window.width - 420) : min(max(n, VideoLayout.least), window.height * 0.7) }
     private func resize(_ n: CGFloat) {
@@ -72,12 +71,13 @@ private struct VideoBar: View {
     var body: some View {
         HStack(spacing: 0) {
             Button { if app.ask.isOpen { withAnimation(.easeOut(duration: 0.2)) { app.ask.tuck(true) } } else { app.ask.toggle() } } label: {
-                Label(app.ask.site.name, systemImage: "sparkles").font(.footnote.weight(.semibold)).foregroundStyle(app.ask.isOpen ? Theme.tileIcon : Theme.text)
+                let isBack = app.ask.isOpen && !isBeside
+                Label(isBack ? "Notes" : app.ask.site.name, systemImage: isBack ? "pencil.tip" : "sparkles").font(.footnote.weight(.semibold)).foregroundStyle(app.ask.isOpen ? Theme.tileIcon : Theme.text)
                     .padding(.horizontal, 12).frame(height: 32).background(app.ask.isOpen ? Theme.tile : Theme.small.opacity(0.14), in: Capsule()).frame(height: Theme.button).contentShape(Rectangle())
             }
             .buttonStyle(.plain).accessibilityLabel(app.ask.isOpen ? "Back to Notes" : "Show \(app.ask.site.name)")
             // The bars come down from here, because the edge of the screen belongs to the video.
-            if app.barsMayHide, !isBeside { IconButton(name: app.barsAreShown ? "Hide Toolbar" : "Show Toolbar", symbol: "menubar.rectangle", selected: app.barsAreShown, tint: Theme.text) { app.showBars(!app.barsAreShown) } }
+            if app.barsMayHide, !isBeside, !app.ask.isOpen { IconButton(name: app.barsAreShown ? "Hide Toolbar" : "Show Toolbar", symbol: "menubar.rectangle", selected: app.barsAreShown, tint: Theme.text) { app.showBars(!app.barsAreShown) } }
             Spacer(minLength: 88)
             if mayBeBeside {
                 IconButton(name: isBeside ? "Video Above Notes" : "Video Beside Notes", symbol: isBeside ? "rectangle.split.1x2" : "rectangle.split.2x1", tint: Theme.text) { app.video.putBeside(!isBeside) }

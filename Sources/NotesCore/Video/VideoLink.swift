@@ -83,9 +83,6 @@ public struct VideoLink: Hashable, Sendable {
 
     /// Only the video shows, so its place has a video's shape.
     public var isWide: Bool { if case .page(let w) = kind { w } else { true } }
-    /// The website that answers when the player refuses a video.
-    public var asPage: VideoLink { VideoLink(kind: .page(isWide: false), address: address, start: start) }
-    private init(kind: Kind, address: URL, start: Int) { (self.kind, self.address, self.start) = (kind, address, start) }
 }
 
 /// Where the video goes: above the notes, or beside them when the iPad is on its side. All in points.
@@ -112,7 +109,8 @@ public struct VideoLayout: Hashable, Sendable {
             width = min(max((share ?? 0.5) * window.width, 340), max(340, room.width - Self.strip - 400)).rounded()
             let all = max(room.height - Self.bar, Self.least)
             // A website fills the column. The chat comes in below the video, so that no notes are covered.
-            video = (isWide ? min(max(width * 9 / 16, Self.least), all) : hasChat ? max(all * 0.45, Self.least) : all).rounded()
+            // With the keyboard up, the chat needs what there is more than the video does.
+            video = (isWide ? min(max(width * 9 / 16, Self.least), hasChat ? max(all - 320, Self.least) : all) : hasChat ? max(all * 0.45, Self.least) : all).rounded()
         } else {
             width = room.width
             let own = room.width * 9 / 16, most = max(Self.least, room.height - Self.bar - Self.notes)

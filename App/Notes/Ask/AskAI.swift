@@ -124,11 +124,14 @@ final class AskAI {
     /// Out of the way of a video, and back after it. Unlike closing, this keeps a question that is on its way.
     func tuck(_ away: Bool) {
         guard isOpen == away else { return }
+        // Out of sight, the website may be put to sleep in the middle of sending.
+        if away, phase == .sending { stopSending(); app?.tell("Stopped sending") }
         if away { isOpen = false; network?.cancel(); network = nil } else { show() }
     }
     func close() {
         if phase == .sending { stopSending(); app?.tell("Stopped sending") } else { clear() }
         letQuestionGo()
+        app?.video.chatClosed()
         Task {
             await strokeEnds()
             withAnimation(.easeOut(duration: 0.2)) { isOpen = false }
