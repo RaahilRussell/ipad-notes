@@ -141,6 +141,7 @@ struct EditorScreen: View {
                 }.pickerStyle(.inline)
                 Text("In Suggest mode, tap a faint answer to keep it and include it in PDFs.")
             }
+            Toggle("Tidy My Handwriting", isOn: Binding { app.tidiesWriting } set: { app.tidiesWriting = $0 })
             Toggle("Check Handwritten Spelling", isOn: Binding { app.checksSpelling } set: { app.checksSpelling = $0 })
             Toggle("Angles in Degrees", isOn: Binding { app.tools.degrees } set: { app.tools.degrees = $0 })
             Toggle("Compact Mode", isOn: Binding { app.tools.isCompact } set: { app.tools.isCompact = $0 })

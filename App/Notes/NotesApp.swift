@@ -45,6 +45,10 @@ final class AppState {
     var checksSpelling = true {
         didSet { if !isTest { UserDefaults.standard.set(checksSpelling, forKey: "checksSpelling") } }
     }
+    /// Makes handwriting a little neater after each pause.
+    var tidiesWriting = true {
+        didSet { if !isTest { UserDefaults.standard.set(tidiesWriting, forKey: "tidiesWriting") } }
+    }
     private let isTest: Bool
 
     init() {
@@ -67,6 +71,7 @@ final class AppState {
         }
         tools = UserDefaults.standard.data(forKey: "tools").flatMap { ToolState(saved: $0) } ?? ToolState()
         scrollsPages = UserDefaults.standard.bool(forKey: "scrollsPages")
+        tidiesWriting = UserDefaults.standard.object(forKey: "tidiesWriting") as? Bool ?? true
         checksSpelling = UserDefaults.standard.object(forKey: "checksSpelling") as? Bool ?? true
     }
 

@@ -403,6 +403,28 @@ struct PageView: UIViewRepresentable {
             }
         }
 
+        // MARK: Tidying
+
+        /// Strokes written here since the page was opened that have not been looked at yet. What was there before is never moved.
+        private var untidy: Set<Date> = []
+        private var tidying: Task<Void, Never>?
+        /// After a pause, new words are made a little neater. One undo step, and what was undone is not done again.
+        private func tidySoon() {
+            tidying?.cancel()
+            guard let v = view, v.app.tidiesWriting, let p = shown else { untidy = []; return }
+            tidying = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(0.9))
+                guard !Task.isCancelled, let self, self.shown == p, self.isQuiet, self.mayChange, let c = self.canvas, let page = v.session.editor.page(p), !c.lasso.isPicking, !c.items.isEditing else { return }
+                let ink = self.last, new = self.untidy, sums = c.math.lines.map(\.frame), size = page.size.cg, paper = page.paper
+                let work = Task.detached(priority: .userInitiated) { Tidying.tidy(ink, size: size, paper: paper, avoid: sums) { new.contains($0.path.creationDate) } }
+                let made = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+                // If the pen came down again, the next pause does it.
+                guard !Task.isCancelled, self.shown == p, self.last == ink, self.isQuiet, self.mayChange, c.lasso.isPicking == false else { return }
+                self.untidy.subtract(new)
+                if let made { self.write(made) { _ in } }
+            }
+        }
+
         // MARK: Spelling
 
         private var spellingWork: Task<[Misspelled], Never>?
@@ -543,6 +565,10 @@ struct PageView: UIViewRepresentable {
                 isNew = fixed != last
                 d = fixed.fresh
                 quietly { $0.drawing = d }
+            }
+            if isNew, fixed == nil, t.tool == .writing, t.kind != .highlighter, d.strokes.count > last.strokes.count {
+                for s in d.strokes.suffix(d.strokes.count - last.strokes.count) { untidy.insert(s.path.creationDate) }
+                tidySoon()
             }
             if !isNew { v.session.change { $0.edit(p) { $0.items.removeAll { gone.contains($0.id) } } } } else {
                 last = d

@@ -19,7 +19,7 @@ struct Misspelled: Hashable {
 enum Spelling {
     /// Loaded with the first word that is written.
     static let writer: PenWriter? = Bundle.main.url(forResource: "writer", withExtension: "bin").flatMap { try? Data(contentsOf: $0) }.flatMap { PenWriter($0) }
-    private struct Word { var text: String, others: [String], box: CGRect, strokes: [Int] = [] }
+    struct Word { var text: String, others: [String], box: CGRect, strokes: [Int] = [] }
 
     /// `avoid` is where there is math.
     static func find(_ d: PKDrawing, size: CGSize, ink id: InkID?, avoid: [CGRect], items: [CGRect] = []) async -> [Misspelled] {
@@ -55,7 +55,8 @@ enum Spelling {
         return out
     }
 
-    private static func read(_ d: PKDrawing, _ size: CGSize) -> [[Word]] {
+    /// The words of a page, row by row, each with its strokes. A word has none if it is not certain which are its own.
+    static func read(_ d: PKDrawing, _ size: CGSize) -> [[Word]] {
         guard let p = HandwritingReader.picture(d, size) else { return [] }
         let r = VNRecognizeTextRequest()
         r.recognitionLevel = .accurate
