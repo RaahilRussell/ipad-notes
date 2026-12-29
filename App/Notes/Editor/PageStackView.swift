@@ -111,7 +111,8 @@ final class PageStackView: UIView, UIScrollViewDelegate, UIPencilInteractionDele
     override func layoutSubviews() {
         super.layoutSubviews()
         scroll.frame = bounds
-        handle.frame = bounds
+        // Only a strip. It lay over the whole page, which may be why screen tests could not place two fingers there.
+        handle.frame = CGRect(x: app.handleIsOnLeft ? 0 : bounds.width - ScrollHandle.wide, y: 0, width: ScrollHandle.wide, height: bounds.height)
         if sized != bounds.size { sync() }
     }
 
@@ -128,7 +129,8 @@ final class PageStackView: UIView, UIScrollViewDelegate, UIPencilInteractionDele
         guard !isLeft, bounds.width > 60, bounds.height > 60 else { return }
         toolChosen(app.tools)
         handle.room.top = topRoom
-        handle.isOnLeft = app.handleIsOnLeft
+        handle.isOff = !app.showsHandle
+        if handle.isOnLeft != app.handleIsOnLeft { handle.isOnLeft = app.handleIsOnLeft; setNeedsLayout() }
         if scroll.zoomScale != 1, !scroll.isZooming, !scroll.isZoomBouncing { applyZoom() }
         let new = PageStack(session.editor.order.map { .init($0, session.size(of: $0)) })
         if new != stack || sized != bounds.size || room != topRoom { arrange(new) }

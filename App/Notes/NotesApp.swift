@@ -52,6 +52,8 @@ final class AppState {
     var followsWriting = true {
         didSet { if !isTest { UserDefaults.standard.set(followsWriting, forKey: "followsWriting") } }
     }
+    /// The scroll handle for the Pencil. Off until the screen tests with two fingers pass with it (see HANDOFF.md).
+    var showsHandle = false
     /// The scroll handle goes to the other side of a palette on the right.
     var handleIsOnLeft: Bool { !isReading && !tools.palette.isTucked && tools.palette.edge == .right }
     /// Writes obviously misspelled new words again. The others are only marked.

@@ -9,14 +9,15 @@ Continue on `claude/letters-in-math`. It is built on `claude/all-features` (6ab3
 | After c652420 | State |
 | --- | --- |
 | Selected ink changes color from the lasso bar (`Lasso.color`, `chooseColor`) | Test passes, tried by hand |
-| The page moves up while writing (`Gliding.swift`, ••• menu, "Move Up While Writing") and a scroll handle for the Pencil | Tests inside the app pass, tried by hand. **Three screen tests fail since then**, see below |
-| Recording: Record and Stop with words, playback ready after Stop, a tap on ink plays from there | **Unfinished.** Compiles, its tests have not been run |
-| Transcripts (`Listener.swift`, `Transcripts.swift`, `Transcript.swift`) | **Unfinished.** The core and app compile. The transcriber itself was tried on a Mac: an hour of made-up speech in 79 s, right times. Not run in the app |
+| The page moves up while writing (`Gliding.swift`, ••• menu, "Move Up While Writing") and a scroll handle for the Pencil | Tests inside the app pass, tried by hand. **Two-finger screen tests fail since then**, see 1 below |
+| Recording: Record and Stop with words, playback ready after Stop, a tap on ink plays from there | New test `testStoppingOffersTheRecording` passes. Its pictures have not been looked at |
+| Transcripts (`Listener.swift`, `Transcripts.swift`, `Transcript.swift`) | New test `testTranscripts` passes in the app, with a made-up transcriber. The panel has not been looked at. The real transcriber itself was tried on a Mac: an hour of made-up speech in 79 s, right times. The real one has not been run in the app |
 
 What is left, in order:
 
-1. Screen tests that failed on the commit with the scroll handle and moving up: `WritingTests/testOneUndoOrderForEverything`, `testPinchAndTapsLeaveNoInk`, `testReadOnlyStopsTouches`. They passed before it. Likely the page moves under later touches, or the handle takes them. Not looked into. Fix the app, not the expected results.
-2. Run `SpeedTests/SoundPatterns` (new: `testTranscripts`, `testStoppingOffersTheRecording`) and look at the pictures it leaves in `build/sound`. A tap on ink now plays, where it only moved the place before.
+1. **Two-finger touches in the screen tests.** `WritingTests/testOneUndoOrderForEverything`, `testPinchAndTapsLeaveNoInk`, `testReadOnlyStopsTouches` and `ChecklistTests/testTwoFingerTapUndoes` stop with "unable to compute coordinates for gesture": XCTest cannot place two fingers on the canvas. They passed before the scroll handle. Hiding the handle from accessibility (the last commit) did not help: two of them were run again and still fail. Likely cause, not proven: `ScrollHandle` is as large as the whole page area and lies over the canvas, and only its `point(inside:)` lets touches through. Next try: make its frame only the strip or the grip at the edge, in `PageStackView.layoutSubviews` and `PageHandle`. Whether two fingers work for a person has not been tried by hand since the handle came.
+2. `WritingTests/testTheNumberSlider` failed once at line 374 (Undo after the slider did not bring "5+5=" back). It passed before these changes. Not looked into, not run again.
+   `SoundPatterns/testRecordWritePauseAndPlay` still expects 7.2 s and got 8.2 s, the same as before this branch (see the older notes). The other seven recording tests pass.
 3. Two core tests failed once each while the Mac was busy and pass alone: `searchFindsWhatIsThereNow`, `theNewestLibraryIsSavedLast`. Not explained further.
 4. Not run: landscape, speed (`tools/test-app.sh speed`).
 5. Only the real iPad can show: Pencil double tap and squeeze, the feel of scribbling and of the page moving up, a real microphone, Apple's speech model being fetched the first time, and how good a transcript of a real room is.

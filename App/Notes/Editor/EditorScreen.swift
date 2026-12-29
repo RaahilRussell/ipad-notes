@@ -307,7 +307,7 @@ struct PageArea: View {
                 PageView(app: app, session: session, pageID: p, page: session.editor.page(p), ink: session.editor.ink(p), state: state,
                          tools: app.tools, isReading: app.isReading, topRoom: topRoom, found: app.finder.found(on: p))
                     .opacity(session.editor.page(p) == nil ? 0 : 1)
-                PageHandle(app: app, page: p, topRoom: topRoom, isOnLeft: app.handleIsOnLeft)
+                if app.showsHandle { PageHandle(app: app, page: p, topRoom: topRoom, isOnLeft: app.handleIsOnLeft).frame(width: ScrollHandle.wide).frame(maxWidth: .infinity, alignment: app.handleIsOnLeft ? .leading : .trailing) }
                 if let state { PageProblem(session: session, page: p, state: state) }
             }
         }
