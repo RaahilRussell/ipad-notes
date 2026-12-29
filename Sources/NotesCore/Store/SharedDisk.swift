@@ -34,8 +34,8 @@ public final class SharedDisk: Disk, @unchecked Sendable {
         let f = try ours(path), u = f.url(path)
         // Page files never change, so only the lists need to wait for another app to finish writing.
         if Self.changes(path), let d = try? coordinate(reading: u, { try Data(contentsOf: $0) }) { return d }
-        do { return try f.read(path) } catch DiskError.missing {
-            guard FileManager.default.fileExists(atPath: Self.waiting(u).path) else { throw DiskError.missing(path) }
+        do { return try f.read(path) } catch {
+            guard FileManager.default.fileExists(atPath: Self.waiting(u).path) else { throw error }
             // It is in iCloud. Asking for it starts the download.
             try? FileManager.default.startDownloadingUbiquitousItem(at: u)
             if let d = try? coordinate(reading: u, { try Data(contentsOf: $0) }) { return d }

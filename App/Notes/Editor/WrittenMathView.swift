@@ -41,11 +41,11 @@ struct WrittenLine: Equatable {
         return CGRect(x: x, y: place.baseline - f.ascender, width: w + 2, height: f.lineHeight)
     }
     /// Under the sum if there is something else, or the edge of the page, where the answer would go.
-    func placed(among boxes: [CGRect], on size: CGSize) -> WrittenLine {
+    func placed(on size: CGSize, isTaken: (CGRect) -> Bool) -> WrittenLine {
         // As high as the digits.
         func fits(_ l: WrittenLine) -> Bool {
             let f = l.answerFrame, h = l.place.height, r = CGRect(x: f.minX + 1, y: l.place.baseline - h * 0.85, width: f.width - 2, height: h * 0.7)
-            return CGRect(origin: .zero, size: size).contains(r) && !boxes.contains { $0.intersects(r) }
+            return CGRect(origin: .zero, size: size).contains(r) && !isTaken(r)
         }
         guard !text.isEmpty, !indices.isEmpty, !fits(self) else { return self }
         var m = self
@@ -170,8 +170,13 @@ actor PageMath {
             return WrittenLine(show: show, source: l.result.source ?? "", revision: revision, indices: complete ? Set(groups.keys) : [], frame: l.line.frame.cg, place: l.line.answer)
         }
         guard let size, out.contains(where: { !$0.text.isEmpty }) else { return (out, found.readerFailed) }
-        let boxes = d.strokes.map(\.renderBounds), items = typed.map(\.frame.cg)
-        return (out.map { l in l.placed(among: boxes.enumerated().filter { !l.indices.contains($0.offset) }.map(\.element) + items, on: size) }, found.readerFailed)
+        // A highlight may lie under an answer. Of a long curve, only the ink itself is in the way.
+        let ink = d.strokes.enumerated().filter { $0.element.kind != .highlighter }.map { (n: $0.offset, box: $0.element.renderBounds, stroke: $0.element) }, items = typed.map(\.frame.cg)
+        return (out.map { l in
+            l.placed(on: size) { r in
+                items.contains { $0.intersects(r) } || ink.contains { s in !l.indices.contains(s.n) && s.box.intersects(r) && s.stroke.visiblePoints(every: 3).contains { r.contains(CGPoint(x: $0.x, y: $0.y)) } }
+            }
+        }, found.readerFailed)
     }
     /// The strokes of a page that are not part of a line, to replace the line with typed math. Nil if none of the line was found.
     func without(_ indices: Set<Int>, _ d: PKDrawing) -> PKDrawing? {

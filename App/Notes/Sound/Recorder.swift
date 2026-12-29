@@ -129,7 +129,7 @@ import UIKit
         let isWritten = await w.finish()
         await joining?.value
         let isIn = await s.takeIn(r, isOver: isWritten)
-        if !isWritten { app?.model.notice = "The last seconds of the recording could not be saved. Your iPad may be full." }
+        if !isWritten { app?.model.notice = "Some of the recording could not be saved. Your iPad may be full." }
         else if !isIn { app?.model.notice = "The recording is on this iPad but not in the note yet. It is added when you open the note again." }
         else if s.recordings.contains(where: { $0.id == r }) { UIAccessibility.post(notification: .announcement, argument: "Recording saved") }
         s.onClose = nil

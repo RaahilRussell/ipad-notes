@@ -33,5 +33,9 @@ extension RGBA {
 }
 
 extension InkCodec where Drawing == PKDrawing {
-    static var pencilKit: InkCodec { InkCodec(decode: { try? PKDrawing(data: $0) }, encode: { $0.dataRepresentation() }) }
+    static var pencilKit: InkCodec { InkCodec(decode: { try? PKDrawing(data: $0) }, encode: { $0.dataRepresentation() }, holds: { new, old in
+        // A few strokes erased are not worth a version, or many small changes would push out the ones that matter.
+        let there = Set(new.strokes.map(\.path.creationDate))
+        return old.strokes.filter { !there.contains($0.path.creationDate) }.count <= max(3, old.strokes.count / 10)
+    }) }
 }

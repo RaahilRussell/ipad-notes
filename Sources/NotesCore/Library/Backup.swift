@@ -136,8 +136,10 @@ public struct BackupEngine: Sendable {
     /// Finished backups, oldest first. `all` also counts any that cannot be understood.
     func snapshots() throws -> (good: [Snapshot], all: [Int]) {
         let all = try target.listIfPresent("snapshots").filter { $0.hasSuffix(".json") }.compactMap { Int($0.dropLast(5)) }.sorted()
-        let good = try all.compactMap { n in
-            let data = try target.read(path(n))
+        let good = try all.compactMap { n -> Snapshot? in
+            // One that iCloud took off this iPad counts as one that cannot be understood, so nothing is removed.
+            let data: Data
+            do { data = try target.read(path(n)) } catch DiskError.unreadable { return nil }
             return try? Coding.decode(Snapshot.self, data)
         }
         return (good, all)
@@ -221,9 +223,12 @@ public struct BackupEngine: Sendable {
                 let folder = DocumentStore(disk: source, id: id).folder + "/", waiting = "Restoring/\(id)"
                 let files = s.files.filter { $0.key.hasPrefix(folder) }
                 try source.remove(waiting)
-                var bad: [String] = []
+                var bad: [String] = [], isAway = false
                 for (name, f) in files {
-                    guard let d = try contents(f) else { bad.append(name); continue }
+                    let found: Data?
+                    // It may be there later, such as after a download. Until then the note waits, and the others go on.
+                    do { found = try contents(f) } catch DiskError.unreadable { found = nil; isAway = true }
+                    guard let d = found else { bad.append(name); continue }
                     try source.writeChecked(d, to: "\(waiting)/\(name.dropFirst(folder.count))")
                 }
                 let part = DocumentStore.waiting(disk: source, id: id, in: "Restoring")
@@ -231,10 +236,13 @@ public struct BackupEngine: Sendable {
                     guard !bad.contains(folder + "manifest.json"), let m = try? part.open().manifest,
                           m.pages.contains(where: { if case .ready = part.load($0) { true } else { false } }) else { return false }
                     // An earlier backup that has the whole note is better, and a note that is here is never replaced.
-                    return try !snapshots().good.contains { o in try o != s && o.titles[id] != nil && o.files.allSatisfy { try !$0.key.hasPrefix(folder) || contents($0.value) != nil } }
+                    return try !snapshots().good.contains { o in try o != s && o.titles[id] != nil && o.files.allSatisfy {
+                        guard $0.key.hasPrefix(folder) else { return true }
+                        do { return try contents($0.value) != nil } catch DiskError.unreadable { return true }
+                    } }
                 }
                 if !bad.isEmpty { out.damaged += bad.sorted() }
-                guard try bad.isEmpty || isUseful() else {
+                guard try bad.isEmpty || !isAway && isUseful() else {
                     try source.remove(waiting)
                     continue
                 }

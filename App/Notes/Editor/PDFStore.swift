@@ -56,13 +56,17 @@ enum PDFRender {
     init(root: URL) {
         self.root = root
         // An open PDF keeps the pictures of every page it has shown.
-        warning = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.open = [:] } }
+        warning = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.letGo() } }
     }
     deinit { if let warning { NotificationCenter.default.removeObserver(warning) } }
 
+    /// Pages only hold their PDF weakly, so the ones of the note on screen stay.
+    private var folder = ""
+    private func letGo() { open = open.filter { $0.key.hasPrefix(folder + "/") } }
     func page(_ b: PDFBackground?, in s: Session) -> PDFPage? {
         guard let b, let f = s.editor.files.first(where: { $0.id == b.file }) else { return nil }
         let path = s.store.filePath(f)
+        folder = s.store.folder
         if open[path] == nil {
             if open.count > 3 { open.removeAll() }
             open[path] = PDFDocument(url: root.appendingPathComponent(path))

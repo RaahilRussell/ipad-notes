@@ -49,13 +49,19 @@ final class SoundWriter: @unchecked Sendable {
     func pause(next: Int) { queue.async { self.run = next; self.begins = true; self.saveBit() } }
     /// Everything is saved when this returns, or it is false.
     func finish() async -> Bool {
-        await withCheckedContinuation { c in
-            queue.async {
-                self.encode(nil)
-                self.saveBit()
-                c.resume(returning: self.unsaved.isEmpty && !self.aboutUnsaved)
+        for n in 0..<6 {
+            // A shared folder can be busy for a moment.
+            if n > 0 { try? await Task.sleep(for: .seconds(1)) }
+            let isSaved = await withCheckedContinuation { c in
+                queue.async {
+                    if n == 0 { self.encode(nil) }
+                    self.saveBit()
+                    c.resume(returning: self.unsaved.isEmpty && !self.aboutUnsaved)
+                }
             }
+            if isSaved { return true }
         }
+        return false
     }
 
     private func take(_ b: AVAudioPCMBuffer, _ date: Date) {

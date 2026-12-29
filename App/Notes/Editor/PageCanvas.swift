@@ -369,12 +369,12 @@ enum InkRules {
 
     /// Clean shapes that the last stroke scratches out.
     static func scribbled(_ d: PKDrawing, _ items: [Item]) -> Set<ItemID> {
-        guard let area = scribbleArea(d.strokes.last) else { return [] }
+        guard let area = scribbleArea(d.strokes.last), let path = d.strokes.last?.points(every: 4) else { return [] }
         return Set(items.filter { i in
             guard case .shape(let s) = i else { return false }
             let q = s.outline(every: 4)
             // Filling in a box or a circle leaves it.
-            if s.kind != .line, s.kind != .arrow, let b = Rect(around: q), Scribble.isFrame(b, of: area.grown(by: -4)) { return false }
+            if s.kind != .line, s.kind != .arrow, let b = Rect(around: q), Scribble.isShading(path, in: b) { return false }
             return Double(q.filter(area.contains).count) >= 0.6 * Double(max(q.count, 1))
         }.map(\.id))
     }

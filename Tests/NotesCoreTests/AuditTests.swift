@@ -153,4 +153,45 @@ private final class Trick: Disk, @unchecked Sendable {
         let out = try LibraryMerge(from: folder, to: app).run(base: r.base)
         #expect(out.updated == 1 && app.files.keys.contains { $0.contains("/recording/") }, "deleted")
     }
+
+    // MARK: Files that iCloud took off this iPad
+
+    private func cloud() throws -> FolderDisk {
+        let r = FileManager.default.temporaryDirectory.appendingPathComponent("audit-\(UUID())")
+        try FileManager.default.createDirectory(at: r, withIntermediateDirectories: true)
+        return FolderDisk(root: r)
+    }
+    private func takeOff(_ d: FolderDisk, _ path: String) throws {
+        let u = d.root.appendingPathComponent(path)
+        try FileManager.default.moveItem(at: u, to: u.deletingLastPathComponent().appendingPathComponent(".\(u.lastPathComponent).icloud"))
+    }
+    @Test func oneFileThatIsAwayDoesNotStopTheRestore() throws {
+        let d = MemoryDisk(), b = try cloud()
+        defer { try? FileManager.default.removeItem(at: b.root) }
+        var l = try LibraryStore(disk: d).open().library, ids: [DocumentID] = []
+        let f = Folder(name: "School", color: RGBA(hex: 1)); l.add(f)
+        for n in 0..<4 { let p = Page(), m = try put(d, "ink\(n)", fresh(p), p); ids.append(m.id); l.update(m); l.move(m.id, to: f.id) }
+        try LibraryStore(disk: d).save(l)
+        let e = BackupEngine(library: d, backup: b), s = try e.run(now: t0), away = ids.max { $0.description < $1.description }!
+        let h = s.files.first { $0.key.contains("\(away)") && $0.key.hasSuffix(".ink") }!.value.hash, path = "objects/\(h.prefix(2))/\(h)", bytes = try b.read(path)
+        try takeOff(b, path)
+        let out = MemoryDisk(), again = BackupEngine(library: out, backup: b), r = try again.restore(s)
+        #expect(r.added == Set(ids).subtracting([away]))
+        #expect(r.library.folders.count == 1 && !r.damaged.isEmpty)
+        // It comes in once it is there again.
+        try b.write(bytes, to: path)
+        #expect(try again.restore(s).added == [away])
+    }
+    @Test func anOldBackupThatIsAwayDoesNotStopTheNext() throws {
+        let d = MemoryDisk(), b = try cloud(), p = Page()
+        defer { try? FileManager.default.removeItem(at: b.root) }
+        _ = try put(d, "x", fresh(p), p)
+        let e = BackupEngine(library: d, backup: b)
+        _ = try e.run(now: t0)
+        try takeOff(b, "snapshots/\(Int(t0.timeIntervalSince1970)).json")
+        let s = try e.run(now: t0 + 86_400)
+        #expect(try e.check(s).isEmpty)
+        #expect(try b.list("snapshots").count == 2)
+        #expect(try e.list().count == 1)
+    }
 }

@@ -446,19 +446,21 @@ struct PageView: UIViewRepresentable {
         private var tidying: Task<Void, Never>?
         /// After a pause, new words are made a little neater. One undo step, and what was undone is not done again.
         /// Not after an undo, because a new step would take away Redo.
-        private func tidySoon() {
+        private func tidySoon(after s: Double = 0.9, holdsLast: Bool = true) {
             tidying?.cancel()
             guard let v = view, v.app.tidiesWriting, let p = shown else { untidy = []; return }
             tidying = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(0.9))
+                try? await Task.sleep(for: .seconds(s))
                 guard !Task.isCancelled, let self, self.shown == p, self.isQuiet, self.mayChange, !v.session.editor.canRedo, let c = self.canvas, let page = v.session.editor.page(p), !c.lasso.isBusy, !c.items.isEditing else { return }
                 let ink = self.last, new = self.untidy, sums = c.math.lines.map(\.frame), size = page.size.cg, paper = page.paper
-                let work = Task.detached(priority: .userInitiated) { Tidying.tidied(ink, size: size, paper: paper, avoid: sums, holdsLast: true) { new.contains($0.path.creationDate) } }
+                let work = Task.detached(priority: .userInitiated) { Tidying.tidied(ink, size: size, paper: paper, avoid: sums, holdsLast: holdsLast) { new.contains($0.path.creationDate) } }
                 let made = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
                 // If the pen came down again, the next pause does it.
                 guard !Task.isCancelled, self.shown == p, self.last == ink, self.isQuiet, self.mayChange, !v.session.editor.canRedo, !c.lasso.isBusy, !c.items.isEditing else { return }
                 self.untidy.subtract(new.subtracting(made.held))
                 if let d = made.drawing { self.write(d) { _ in } }
+                // The last word is finished if nothing more comes.
+                if holdsLast, !self.untidy.isEmpty { self.tidySoon(after: 3, holdsLast: false) }
             }
         }
 

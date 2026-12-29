@@ -168,7 +168,7 @@ final class AskAI {
     }
     private func letGo() {
         if !isOpen { clear() }
-        for s in AskSite.allCases where !isOpen || s != site { sites[s] = nil }
+        for s in AskSite.allCases where !isOpen || s != site { sites[s] = nil; if s.sendsByItself { load = .loading } }
     }
     private func siteChanged() {
         if phase == .making { return }      // it stops when it is ready
@@ -289,7 +289,7 @@ final class AskAI {
     /// Only on this iPad, and gone after ten minutes.
     private func put(_ items: [[String: Any]]) {
         // On the words, so that a website still finds the picture and the words as they are.
-        let items = items.map { i in i[UTType.utf8PlainText.identifier] == nil ? i : i.merging([Self.mark: Data([1])]) { a, _ in a } }
+        let items = items.map { i in i[UTType.utf8PlainText.identifier] == nil ? i : i.merging([Self.askedMark: Data([1])]) { a, _ in a } }
         UIPasteboard.general.setItems(items, options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(Self.copyLasts)])
         seenCopy = UIPasteboard.general.changeCount
         hasCopy = false
@@ -340,7 +340,8 @@ final class AskAI {
             if n != seenCopy {
                 seenCopy = n
                 // The number can go up although nothing new was copied.
-                if Self.isOwnCopy { continue }
+                if Self.isMarked(Self.askedMark) { continue }
+                if Self.isMarked(Self.mark) { hasCopy = false; if phase == .copied { clear() }; continue }
                 hasCopy = b.hasStrings
                 offered = 0
                 // Paste would now bring something else than the question.
@@ -352,7 +353,7 @@ final class AskAI {
     }
     /// From the menu, when the offer is gone.
     func offerCopy() {
-        guard UIPasteboard.general.hasStrings, !Self.isOwnCopy else { app?.tell("Copy an answer first"); return }
+        guard UIPasteboard.general.hasStrings, !Self.isMarked(Self.mark), !Self.isMarked(Self.askedMark) else { app?.tell("Copy an answer first"); return }
         if !isBusy { clear() }
         copiedFrom = site
         hasCopy = true
@@ -364,8 +365,8 @@ final class AskAI {
         copy(then: open)
     }
     /// Marks what the app copied. Looking for it does not look at what was copied, so the system asks nothing.
-    private static let mark = "private.notes.own"
-    private static var isOwnCopy: Bool { UIPasteboard.general.types(forItemSet: nil)?.contains { $0.contains(mark) } == true }
+    private static let askedMark = "private.notes.asked", mark = "private.notes.own"
+    private static func isMarked(_ mark: String) -> Bool { UIPasteboard.general.types(forItemSet: nil)?.contains { $0.contains(mark) } == true }
     /// Copies words that came from the note, so they are not offered to it again.
     static func copyOut(_ s: String) {
         UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: s, mark: Data([1])]])
@@ -385,7 +386,7 @@ final class AskAI {
         }
     }
     func forgetCopy() { hasCopy = false }
-    func added() { sheet = nil; hasCopy = false; if !isBusy { clear() } }
+    func added() { sheet = nil; seenCopy = UIPasteboard.general.changeCount; hasCopy = false; if !isBusy { clear() } }
 
     // MARK: Buttons
 

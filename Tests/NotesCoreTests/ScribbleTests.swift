@@ -110,4 +110,11 @@ import Testing
             }
         }
     }
+    @Test func aLargeLetterIsScratchedOut() {
+        for k in [30.0, 45, 60, 90] {
+            var scratch: [Point] = []
+            for i in 0..<9 { for j in 0..<8 { let t = Double(j) / 8, x = i % 2 == 0 ? t : 1 - t; scratch.append(Point(100 - k * 0.475 + k * 0.95 * x, 100 - k * 0.55 + k * 1.1 * (Double(i) + t) / 9)) } }
+            #expect(Scribble.erased(by: scratch, over: [.init(ring(Rect(x: 100 - k * 0.4, y: 100 - k * 0.5, width: k * 0.8, height: k)))]) == [0], "O of \(k)")
+        }
+    }
 }

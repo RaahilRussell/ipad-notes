@@ -20,7 +20,11 @@ enum Tidying {
             // A row with a sum in it is left alone, and so is what does not look like words.
             if row.contains(where: { w in w.text.contains(where: signs.contains) || avoid.contains { $0.intersects(w.box) } }) { continue }
             let words = row.filter { w in !w.strokes.isEmpty && w.text.filter(\.isLetter).count * 3 >= w.text.count * 2 }
-            guard words.contains(where: { $0.text.count > 1 }) else { continue }
+            guard words.contains(where: { $0.text.count > 1 }) else {
+                // The first letter of a word.
+                if let last, row.contains(where: { $0.strokes.contains(last) }) { held.formUnion(row.flatMap(\.strokes).filter { isNew(d.strokes[$0]) }.map { d.strokes[$0].path.creationDate }) }
+                continue
+            }
             let ink = words.map { $0.strokes.map { points(d.strokes[$0]) } }
             for (w, m) in zip(words, Tidy.moves(ink, rule: rule(paper, size))) where w.strokes.allSatisfy({ isNew(d.strokes[$0]) }) {
                 if let last, w.strokes.contains(last) { held.formUnion(w.strokes.map { d.strokes[$0].path.creationDate }); continue }

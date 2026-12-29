@@ -12,6 +12,11 @@ public enum Scribble {
 
     /// An outline as large as the strokes in it is being filled in.
     public static func isFrame(_ b: Rect, of box: Rect) -> Bool { max(b.width, b.height) > 40 && b.width > box.width * 0.8 && b.height > box.height * 0.8 }
+    /// Filling in stays inside the outline. Scratching out goes past its edges.
+    public static func isShading(_ path: [Point], in b: Rect) -> Bool {
+        guard let box = Rect(around: path), isFrame(b, of: box) else { return false }
+        return Double(path.filter(b.grown(by: 1).contains).count) >= 0.9 * Double(path.count)
+    }
 
     /// Which strokes the path scratches out, by their place in `under`. Empty if it is writing or shading.
     public static func erased(by path: [Point], over under: [Ink]) -> [Int] {
@@ -32,7 +37,7 @@ public enum Scribble {
             gone.append(n)
             guard !u.isHighlighter else { continue }
             // A ring or box as large as the strokes in it.
-            if first.distance(to: last) < 0.25 * max(b.width, b.height), isFrame(b, of: box) { if isPlain { frames += 1; continue }; return [] }
+            if first.distance(to: last) < 0.25 * max(b.width, b.height), isFrame(b, of: box), !isPlain || isShading(path, in: b) { if isPlain { frames += 1; continue }; return [] }
             // Earlier shading in the same ring.
             if isPlain { if !Geometry.isScribble(u.points) { others += 1 }; continue }
             hits += crossings(path, u.points, in: inner)

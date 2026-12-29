@@ -85,9 +85,10 @@ extension AppState {
     /// Makes a PDF of some pages. Says so if any page could not be included.
     func makePDF(_ s: Session, pages: [PageID]) async -> URL? {
         canvas.finishEditing()
-        var list: [PagePicture] = [], photos: [[FileID: URL]] = [], noPicture = 0
+        var list: [PagePicture] = [], photos: [[FileID: URL]] = [], noPicture = 0, held: [PDFDocument] = []      // a page holds its PDF only weakly
         for p in pages {
             guard var x = await picture(p, in: s) else { continue }
+            if let d = x.pdf?.document, held.last !== d { held.append(d) }
             if tools.answersInk, let d = x.drawing, let math {
                 let solved = x.page.solved(degrees: tools.degrees)
                 let typed = x.page.items.compactMap { i -> InkPage.Typed? in if case .math(let m) = i { InkPage.Typed(frame: Rect(ItemDrawing.frame(i, solved[i.id])), source: m.source) } else { nil } }
@@ -111,6 +112,7 @@ extension AppState {
         guard !list.isEmpty else { return nil }
         let name = s.editor.title.components(separatedBy: CharacterSet(charactersIn: "/\\:?%*|\"<>")).joined(separator: " ").shortened(to: 200)
         let all = list, files = photos
+        defer { withExtendedLifetime(held) {} }
         return await Task.detached { () -> URL? in
             let k = PDFTrail.unit, trail = PDFTrail(all), began = Date()
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

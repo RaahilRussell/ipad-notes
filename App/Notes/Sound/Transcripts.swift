@@ -40,7 +40,9 @@ import UIKit
     func tryAgain(_ r: Recording, in s: Session) {
         guard write != nil, !s.isReadOnly else { return }
         switch states[r.id] {
-        case .failed: partial.insert(r.id); add(r.id, s)
+        case .failed(let why):
+            if why == Self.isPart { partial.insert(r.id) }
+            add(r.id, s)
         case nil: add(r.id, s)
         default: break
         }
@@ -77,7 +79,7 @@ import UIKit
         guard isOpen(id, s) else { return drop(id, s) }
         guard sound.missing < r.pieces.count else { states[id] = .failed("The sound could not be read."); return }
         // It may only be on its way from iCloud. Kept now, the transcript would lack those minutes for good.
-        guard sound.missing == 0 || partial.contains(id) else { states[id] = .failed("Part of the sound can't be read now. Try Again writes down the rest."); return }
+        guard sound.missing == 0 || partial.contains(id) else { states[id] = .failed(Self.isPart); return }
         states[id] = .working(0)
         let asset = sound.item.asset
         let t = Task { try await write(asset) { [weak self] now in Task { @MainActor in self?.told(now, id, s) } } }
@@ -108,6 +110,7 @@ import UIKit
         states[id] = nil
         if let now = app?.model.sessions[s.id], now !== s { look(at: now) }
     }
+    private static let isPart = "Part of the sound can't be read now. Try Again writes down the rest."
     private static let noModel = "Apple's speech model could not be downloaded. Connect to the internet once and try again."
     private static func reason(_ e: Error) -> String {
         if #available(iOS 26, *), case Listener.Problem.language = e { return "This iPad can't write down speech in your language." }
