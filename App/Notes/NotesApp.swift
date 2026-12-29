@@ -39,6 +39,7 @@ final class AppState {
     let recorder: Recorder
     private(set) var player: Player
     let transcripts: Transcripts
+    let ask: AskAI
     var tools: ToolState { didSet { if tools != oldValue { store(tools); canvas.toolChosen(tools) } } }
     /// Read Only. Whatever is being typed or drawn is finished first.
     var isReading = false { willSet { if newValue, !isReading { canvas.settle(); canvas.finishEditing() } } }
@@ -79,7 +80,8 @@ final class AppState {
         recorder = Recorder(source: test == nil ? Microphone() : ToneSource())
         player = Player(root: place.root, isTest: test != nil)
         transcripts = Transcripts(isTest: test != nil)
-        defer { recorder.app = self; player.app = self; transcripts.app = self }
+        ask = AskAI(isTest: test != nil)
+        defer { recorder.app = self; player.app = self; transcripts.app = self; ask.app = self }
         if test != nil {
             // The simulator has no Pencil. Tests start from the same settings every time and do not keep them.
             tools = ToolState()

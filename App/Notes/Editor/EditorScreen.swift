@@ -92,7 +92,7 @@ struct EditorScreen: View {
         HStack(spacing: 0) { ForEach(buttons, id: \.self) { b in if saysRecord, b == .record { RecordButton(session: session, inMenu: false, isWide: true, tint: tint) } else { button(b, hidden, missing, tint) } } }
     }
     /// Buttons that do not fit in a narrow window. They go in the Options menu.
-    private func missing(_ bar: BarLayout) -> [BarLayout.Button] { [.search, .readOnly, .record, .addPage, .share].filter { !bar.left.contains($0) && !bar.right.contains($0) } }
+    private func missing(_ bar: BarLayout) -> [BarLayout.Button] { [.search, .readOnly, .record, .addPage, .share, .ask].filter { !bar.left.contains($0) && !bar.right.contains($0) } }
     private var locked: Bool { session.isReadOnly || app.isReading }
 
     @ViewBuilder private func button(_ b: BarLayout.Button, _ hidden: [Tool], _ missing: [BarLayout.Button], _ tint: Color) -> some View {
@@ -118,6 +118,7 @@ struct EditorScreen: View {
                 .accessibilityLabel("Add Page").accessibilityHint("Adds a page after this one. Hold for more.").disabled(locked)
         case .share:
             Menu { shareButtons } label: { menuIcon("square.and.arrow.up", tint) }.accessibilityLabel("Share")
+        case .ask: AskButton(tint: tint)
         case .options: options(missing, tint)
         }
     }
@@ -147,6 +148,7 @@ struct EditorScreen: View {
                 Menu("Add Page Elsewhere or PDF") { addPageButtons }.disabled(locked)
             }
             if missing.contains(.share) { Menu("Share", systemImage: "square.and.arrow.up") { shareButtons } }
+            if missing.contains(.ask) { Button("Ask AI", systemImage: "sparkles") { app.ask.toggle() } }
             if !missing.isEmpty { Divider() }
             Button("Rename", systemImage: "pencil") { name = session.editor.title; asksName = true }.disabled(locked)
             BookmarkButton(session: session, locked: locked)
@@ -189,6 +191,9 @@ struct EditorScreen: View {
     // MARK: Page area
 
     private func page(topRoom: CGFloat) -> some View {
+        AskBeside(session: session, top: app.tools.isCompact ? (app.model.tabs.count > 1 ? 116 : 72) : 0) { pageAlone(topRoom: topRoom) }
+    }
+    private func pageAlone(topRoom: CGFloat) -> some View {
         PageArea(session: session, topRoom: topRoom)
             .overlay {
                 if !app.isReading, !session.isReadOnly { Palette(session: session).padding(.top, app.tools.isCompact ? (app.model.tabs.count > 1 ? 116 : 72) : 8) }
@@ -342,6 +347,13 @@ struct PageCount: View {
         app.canvas.finishEditing()
         if let p = session.neighbor(n) { Task { await session.show(p) } }
     }
+}
+
+/// Reads the sidebar itself, so that opening it does not make the whole bar again.
+struct AskButton: View {
+    @Environment(AppState.self) private var app
+    let tint: Color
+    var body: some View { IconButton(name: "Ask AI", symbol: "sparkles", selected: app.ask.isOpen, tint: tint) { app.ask.toggle() } }
 }
 
 struct BookmarkButton: View {

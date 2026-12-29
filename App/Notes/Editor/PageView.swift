@@ -48,6 +48,7 @@ struct PageView: UIViewRepresentable {
         private var ended = Date.distantPast
         /// How many strokes there were when the pen came down. More of them means that something was written.
         private var strokesBefore = 0
+        private let drop = PageDrop()
         /// The Pencil is down here, and it is not the start of a pinch.
         var isWriting: Bool { penDown && !fingers.areTogether }
         /// Ink of this page may still be on its way, so its canvas must stay.
@@ -83,6 +84,14 @@ struct PageView: UIViewRepresentable {
             c.lasso.addsSpace = { [weak self] in self?.view?.app.canvas.addsSpace == true }
             c.lasso.spaceAdded = { [weak self] in self?.view?.app.canvas.addsSpace = false }
             c.lasso.tell = { [weak self] in self?.view?.app.tell($0) }
+            c.lasso.ask = { [weak self] in self?.ask(about: $0) }
+            c.items.ask = { [weak self] in self?.ask(about: $0) }
+            drop.target = { [weak self] in
+                guard let self, self.mayChange, !self.penDown, let v = self.view, let p = self.shown else { return nil }
+                return (v.app, v.session, p)
+            }
+            drop.refused = { [weak self] in self?.view?.app.tell("This page can't be changed now") }
+            c.addInteraction(UIDropInteraction(delegate: drop))
             c.lasso.pickedChanged = { [weak self] in self?.view?.app.canvas.pickedChanged() }
             c.items.colors = { [weak self] in self?.view?.app.tools.styles[.pen]?.colors ?? [] }
             c.lassoGesture.addTarget(self, action: #selector(looped))
@@ -138,6 +147,13 @@ struct PageView: UIViewRepresentable {
                 g.delegate = self
                 c.addGestureRecognizer(g)
             }
+        }
+
+        private func ask(about r: CGRect) {
+            guard let c = canvas, let v = view, let p = shown else { return }
+            let z = c.zoomScale, place = CGRect(x: r.minX * z, y: r.minY * z, width: r.width * z, height: r.height * z)
+            // Once the menu has gone.
+            DispatchQueue.main.async { v.app.askBox(about: r, on: p, in: c, at: place) }
         }
 
         // MARK: Showing

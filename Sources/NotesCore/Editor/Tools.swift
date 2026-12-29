@@ -144,14 +144,14 @@ public struct ToolState: Hashable, Codable, Sendable {
 
 /// Which buttons fit in the main bar.
 public struct BarLayout: Hashable, Sendable {
-    public enum Button: Hashable, Sendable { case pages, search, readOnly, tool(Tool), more, record, addPage, share, options }
+    public enum Button: Hashable, Sendable { case pages, search, readOnly, tool(Tool), more, record, addPage, share, ask, options }
     public static let buttonWidth = 44.0, margin = 12.0, gap = 16.0
     public var left: [Button], center: [Button], right: [Button]
     /// Tools behind ⌄.
     public var hidden: [Tool]
 
     public init(width: Double, tools: [Tool] = Tool.finished) {
-        var left: [Button] = [.pages, .search, .readOnly], right: [Button] = [.record, .addPage, .share, .options]
+        var left: [Button] = [.pages, .search, .readOnly], right: [Button] = [.record, .addPage, .share, .ask, .options]
         let always: [Tool] = [.lasso, .writing, .eraser]
         func room() -> Int {
             // The tools stay centered, so the wider side counts twice.

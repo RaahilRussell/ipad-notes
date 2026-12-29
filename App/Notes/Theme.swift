@@ -20,6 +20,7 @@ enum Theme {
 
     static let accentUI = pair(0xB4472A, 0xF0906F)
     static let dangerUI = pair(0xB3261E, 0xF2A59F)
+    static let panelUI = pair(0xFBF8F2, 0x24221F)
     static let backgroundUI = pair(0xF1ECE4, 0x1B1A18)
     static func answer(dark: Bool) -> UIColor { UIColor(hex: dark ? 0x8FBCEB : 0x1F5FA8) }
 

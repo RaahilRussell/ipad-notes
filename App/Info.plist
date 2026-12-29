@@ -19,6 +19,8 @@
 	</array>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Notes records sound only while you use the record button. Recordings stay with your note.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Only if you choose to take a photo for a chat in the Ask AI sidebar.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

@@ -18,7 +18,8 @@ import UIKit
     @ObservationIgnored private var running: Task<Void, Never>?
     @ObservationIgnored private var work: (id: RecordingID, task: Task<Transcript, Error>)?
     /// How often the app was left. The system can stop the work then, and that is not a failure.
-    @ObservationIgnored private var leaves = 0, isCutOff = false
+    @ObservationIgnored private var leaves = 0
+    @ObservationIgnored private var isCutOff = false
 
     init(isTest: Bool) { if !isTest, #available(iOS 26, *) { write = Self.system } }
 

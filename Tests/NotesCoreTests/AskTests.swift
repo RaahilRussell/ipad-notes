@@ -1,0 +1,69 @@
+import Foundation
+import Testing
+@testable import NotesCore
+
+struct AskTests {
+    private func measure(_ s: String, _ size: Double, _ bold: Bool, _ width: Double) -> Double {
+        s.components(separatedBy: "\n").reduce(0) { $0 + max(1, (Double($1.count) * size * 0.5 / width).rounded(.up)) * size * 1.2 }
+    }
+    private func words(_ pages: [Page]) -> String { pages.flatMap(\.items).compactMap { if case .text(let t) = $0 { t.text } else { nil } }.joined(separator: "\n") }
+
+    @Test func summaryLayout() {
+        let a = Answer("```markdown\n# Limits\n## Idea\n- A limit is **close**, not equal\n  - see $x^2$\n$$\n\\frac{dy}{dx} = 2x\n$$\nPlain words.\n```")
+        #expect(a.blocks == [.title("Limits"), .heading("Idea"), .bullet("A limit is close, not equal", level: 0), .bullet("see x²", level: 1), .math("dy/dx = 2x"), .text("Plain words.")])
+        #expect(a.hasTitle)
+    }
+    @Test func nothingIsDropped() {
+        #expect(Answer("It costs $5 and $10, or 2 * 3 * 4.").blocks == [.text("It costs $5 and $10, or 2 * 3 * 4.")])
+        #expect(Answer("```python\nfor i in x:\n    print(i)  # one\n```").blocks == [.code("for i in x:\n    print(i)  # one")])
+        // What cannot be put on a line stays as LaTeX.
+        let m = "\\begin{bmatrix} 1 & 2 \\\\ 3 & 4 \\end{bmatrix}"
+        #expect(Answer("$$\(m)$$").blocks == [.math(m)])
+        // An equation that never ends does not eat the rest.
+        #expect(Answer("$$x = 1\nnext line\n- point").blocks == [.text("x = 1"), .text("next line"), .bullet("point", level: 0)])
+        #expect(Answer(" \n\n").isEmpty)
+        #expect(Answer("**bold** and __more__ and `a*b` and 2**3").blocks == [.text("bold and more and a*b and 2**3")])
+    }
+    @Test func readableMath() {
+        let cases = ["E=mc^2": "E = mc²", "\\frac{a+b}{2}": "(a + b)/2", "\\sqrt{x}": "√x", "\\sqrt{x+1}": "√(x + 1)", "x_{12}^{-1}": "x₁₂⁻¹", "\\sin x": "sin x", "\\sin\\theta": "sin θ",
+                     "a-b": "a − b", "-b": "−b", "\\int_0^1 x\\,dx": "∫₀¹ x dx", "90^\\circ": "90°", "e^{i\\pi}": "e^(iπ)", "\\left(\\frac{1}{2}\\right)": "(1/2)", "v = 3\\ \\text{m/s}": "v = 3 m/s", "f'(x)": "f′(x)"]
+        for (l, s) in cases { #expect(PlainMath.text(l) == s, "\(l)") }
+        for l in ["\\foo", "{", "}", "x^", "a & b", "\\", "\\frac{1}", String(repeating: "{", count: 5000)] { #expect(PlainMath.text(l) == nil, "\(l.prefix(20))") }
+    }
+    @Test func pagesKeepEveryWordAndFit() {
+        let long = (1...400).map { "- point number \($0) with a few words behind it to fill the line up a bit more than once" }.joined(separator: "\n")
+        let one = (1...3000).map { "w\($0)" }.joined(separator: " ")
+        for size in [PageSize.letter, .a5, PageSize.a5.turned] {
+            let pages = Answer("# T\n\(long)\n## H\n\(one)").pages(size: size, paper: Paper(), label: "AI", measure: measure)
+            #expect(pages.count > 2)
+            for i in pages.flatMap(\.items) { #expect(i.frame.maxY <= size.height && i.frame.maxX <= size.width) }
+            for p in pages { #expect(!p.items.isEmpty) }
+            let all = Set(words(pages).split(whereSeparator: \.isWhitespace).map(String.init))
+            for n in [1, 200, 400] { #expect(all.contains("\(n)")) }
+            for n in 1...3000 { #expect(all.contains("w\(n)")) }
+        }
+    }
+    @Test func oneUndoRemovesAllPages() {
+        var e = DocumentEditor(Manifest(title: "n", date: Date()))
+        e.insert([Page()], at: 0)
+        let before = e.order
+        e.insert(Answer((1...400).map { "line \($0)" }.joined(separator: "\n")).pages(size: .a5, paper: Paper(), label: "AI", measure: measure), at: 1)
+        #expect(e.order.count > 2)
+        _ = e.undo()
+        #expect(e.order == before)
+    }
+    @Test func freeSpaceIsEmptyAndNear() {
+        // 20 by 20 squares of 10, with writing in the upper left quarter.
+        let taken = (0..<400).map { $0 / 20 < 10 && $0 % 20 < 10 }, s = FreeSpace(columns: 20, rows: 20, cell: 10, taken: taken)!
+        let r = s.place(width: 60, height: 50, near: Point(80, 40))!
+        #expect(r.x >= 110 && r.y <= 60)
+        #expect(s.place(width: 190, height: 95, near: Point(0, 0)) == nil)
+        #expect(FreeSpace(columns: 4, rows: 4, cell: 10, taken: Array(repeating: true, count: 16))!.place(width: 5, height: 5, near: Point(0, 0)) == nil)
+    }
+    @Test func questionIsOneLine() {
+        #expect(AskWords.question(" why\n this? ", isCircled: false) == "why this?")
+        #expect(AskWords.question("why?", isCircled: true).contains("orange box"))
+        #expect(AskPreset.read(nil).count == 5 && AskPreset.read(Data("[]".utf8)).isEmpty && AskPreset.read(Data("x".utf8)).count == 5)
+        #expect(AskWords.label(.chatGPT, isSummary: true, date: Date(timeIntervalSince1970: 1_798_540_000), locale: Locale(identifier: "en_GB"), zone: .gmt) == "AI summary, ChatGPT, 29 Dec")
+    }
+}

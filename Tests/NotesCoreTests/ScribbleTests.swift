@@ -50,7 +50,9 @@ import Testing
                 if !gone.isEmpty { bad.append("\(name) stroke \(k) took \(gone)") }
             }
         }
+        #if canImport(CoreML)      // the real handwriting is read by a test that needs a Mac
         check(try RealInkTests.strokes("five-plus-five"), "real")
+        #endif
         for seed in 0..<(isFull ? 400 : 60) {
             var hand = Hand(seed: UInt64(seed + 100), shapes: seed % 2 == 0 ? HandShapes.a : HandShapes.b)
             for (i, t) in ["mummy mum", "x+y=8", "(3+4)×2=", "www wm mw", "8%×5!=", "aluminum"].enumerated() { hand.write([.text(t)], x: 60, baseline: 150 + Double(i) * hand.size * 2) }

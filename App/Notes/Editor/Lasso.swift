@@ -58,6 +58,8 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate, UIColorPickerView
     var addsSpace: (() -> Bool)?
     var spaceAdded: (() -> Void)?
     var tell: ((String) -> Void)?
+    /// Asks about a part of the page.
+    var ask: ((CGRect) -> Void)?
 
     private var picked: Picked? { didSet { if (picked == nil) != (oldValue == nil) { pickedChanged?() } } }
     var pickedChanged: (() -> Void)?
@@ -306,6 +308,7 @@ final class LassoLayer: UIView, UIEditMenuInteractionDelegate, UIColorPickerView
         let hasLines = !p.strokes.isEmpty || items.contains { if case .shape = $0 { true } else { false } }
         var styles: [UIMenuElement] = []
         if canColor { styles.append(StyleMenu.colors(canvas?.items.colors?() ?? [], other: { [weak self] in self?.chooseColor() }) { [weak self] c in self?.color(c) }) }
+        if ask != nil { styles.append(UIAction(title: "Ask AI") { [weak self] _ in self?.ask?(p.frame) }) }
         if hasLines { styles.append(StyleMenu.thickness { [weak self] k in self?.restyle { $0.thickened(k) } item: { $0.thickened(k) } }) }
         if !p.strokes.isEmpty {
             styles.append(UIMenu(title: "Convert", children: [

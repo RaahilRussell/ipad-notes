@@ -120,6 +120,8 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
     /// Changes the page. The group makes a run of changes one undo step.
     var change: ((_ group: String?, _ body: (inout Page) -> Void) -> Void)?
     var endGroup: (() -> Void)?
+    /// Asks about a part of the page.
+    var ask: ((CGRect) -> Void)?
     /// Colors to offer for what is chosen.
     var colors: (() -> [RGBA])?
     /// How new text looks, and what to call when older text is opened.
@@ -415,6 +417,7 @@ final class ItemsView: UIView, UITextViewDelegate, UIEditMenuInteractionDelegate
         if let v = graphs[i.id] { actions += v.actions }
         let isShape = if case .shape = i { true } else { false }, isText = if case .text = i { true } else { false }
         if isShape || isText { actions.append(StyleMenu.colors(colors?() ?? []) { [weak self] c in self?.restyle(i.id) { $0.colored(c) } }) }
+        if ask != nil { actions.append(UIAction(title: "Ask AI") { [weak self] _ in if let self { self.ask?(self.frame(of: i)) } }) }
         if isShape { actions.append(StyleMenu.thickness { [weak self] k in self?.restyle(i.id) { $0.thickened(k) } }) }
         if case .answer(let q, _)? = results[i.id] { actions.append(UIAction(title: "Copy Answer") { _ in UIPasteboard.general.string = q.text() }) }
         actions.append(UIAction(title: "Duplicate") { [weak self] _ in self?.duplicateSelected() })

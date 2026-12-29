@@ -116,14 +116,14 @@ struct PictureMenu: View {
 }
 
 extension AppState {
-    /// Puts a picture in the middle of what is on screen, chosen, so it can be moved at once.
-    func addPicture(_ data: Data?, to s: Session) async {
-        let page = s.current
+    /// Puts a picture in the middle of what is on screen, or where it was dropped, chosen, so it can be moved at once.
+    func addPicture(_ data: Data?, to s: Session, on p: PageID? = nil, at place: CGPoint? = nil) async {
+        let page = p ?? s.current
         guard let data, let ready = await Task.detached(operation: { PictureFile.prepare(data) }).value else { model.notice = "That picture could not be read."; return }
         guard let size = s.editor.page(page)?.size, s.states[page]?.canEdit == true, !s.isReadOnly else { return }
         guard let file = await s.addFile(ready.data, type: ready.type, name: "Picture") else { model.notice = "That picture could not be saved."; return }
         let k = min(size.width * 0.6 / ready.size.width, size.height * 0.5 / ready.size.height, 1)
-        let w = Double(ready.size.width) * k, h = Double(ready.size.height) * k, middle = canvas.canvas?.middle ?? CGPoint(x: size.width / 2, y: size.height / 3)
+        let w = Double(ready.size.width) * k, h = Double(ready.size.height) * k, middle = place ?? canvas.canvas?.middle ?? CGPoint(x: size.width / 2, y: size.height / 3)
         let p = Picture(frame: Rect(x: min(max(Double(middle.x) - w / 2, 0), size.width - w), y: min(max(Double(middle.y) - h / 2, 0), size.height - h), width: w, height: h), file: file.id)
         s.change { $0.edit(page) { $0.items.append(.image(p)) } }
         if s.current == page { canvas.canvas?.items.select(p.id) }
