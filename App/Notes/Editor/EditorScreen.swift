@@ -235,10 +235,10 @@ struct EditorScreen: View {
             .overlay {
                 if !app.isReading, !session.isReadOnly { Palette(session: session).padding(.top, paletteTop).padding(.trailing, besideTranscript) }
             }
-            .overlay { if let tip = app.canvas.tip, !app.isReading, !session.isReadOnly { TipPalette(session: session, tip: tip, isLeftHanded: app.canvas.isLeftHanded) } }
             .overlay(alignment: .bottomLeading) { ZoomControl().padding(16) }
             .overlay(alignment: .bottomTrailing) { PageCount(session: session).padding(16).padding(.trailing, besideTranscript) }
             .overlay(alignment: .bottom) { VStack(spacing: 8) { WayBack(session: session); SoundStrip(session: session); if app.finder.document == session.id { FindBar(session: session) } }.padding(.bottom, 72).padding(.trailing, besideTranscript).animation(.easeOut(duration: 0.2), value: app.recorder.isOn(in: session)) }
+            .overlay { if let tip = app.canvas.tip, !app.isReading, !session.isReadOnly { TipPalette(session: session, tip: tip, isLeftHanded: app.canvas.isLeftHanded) } }
             .overlay(alignment: .leading) {
                 if showsPages { PagesPanel(session: session).transition(.move(edge: .leading)).padding(.top, panelTop) }
             }
