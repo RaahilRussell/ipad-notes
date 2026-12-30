@@ -135,7 +135,7 @@ enum InkShapes {
 
     /// Draws ink into a PDF. Strokes that cannot be shapes are pictures, in their place among the others.
     /// With `isPlain` there are never any. The system can crash while such a picture is copied, as it did twice on 2026-12-29, so nothing that runs by itself may need one.
-    static func draw(_ d: PKDrawing, in page: CGRect, dark: Bool, isPlain: Bool = false, _ ctx: CGContext) {
+    static func draw(_ d: PKDrawing, in page: CGRect, dark: Bool, isPlain: Bool = false, wider: CGFloat = 0, _ ctx: CGContext) {
         var grainy: [PKStroke] = []
         func finish() {
             guard !grainy.isEmpty else { return }
@@ -162,7 +162,12 @@ enum InkShapes {
             if s.ink.inkType == .marker, !dark { ctx.setBlendMode(.multiply) }
             ctx.setFillColor(color.withAlphaComponent(full * alpha).cgColor)
             ctx.addPath(path)
-            ctx.fillPath()
+            if wider > 0 {
+                ctx.setStrokeColor(color.withAlphaComponent(full * alpha).cgColor)
+                ctx.setLineWidth(wider)
+                ctx.setLineJoin(.round)
+                ctx.drawPath(using: .fillStroke)
+            } else { ctx.fillPath() }
             ctx.restoreGState()
         }
         finish()
