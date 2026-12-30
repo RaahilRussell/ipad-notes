@@ -162,11 +162,14 @@ enum HandwritingReader {
             let f = UIGraphicsImageRendererFormat()
             f.scale = 1
             f.opaque = true
-            let size = CGSize(width: area.width * scale, height: area.height * scale), ink = d.image(from: area, scale: scale)
+            let size = CGSize(width: area.width * scale, height: area.height * scale)
             picture = UIGraphicsImageRenderer(size: size, format: f).image { c in
                 UIColor.white.setFill()
                 c.fill(CGRect(origin: .zero, size: size))
-                ink.draw(in: CGRect(origin: .zero, size: size))
+                c.cgContext.scaleBy(x: scale, y: scale)
+                c.cgContext.translateBy(x: -area.minX, y: -area.minY)
+                // Not PencilKit's own picture, see `InkShapes.draw`.
+                InkShapes.draw(d, in: area, dark: false, isPlain: true, c.cgContext)
             }
         }
         return picture?.cgImage.map { ($0, area) }

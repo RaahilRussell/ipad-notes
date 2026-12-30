@@ -48,7 +48,7 @@ enum InkShapes {
         if let l = points.last?.location, let end = s.path.last?.location, hypot(l.x - end.x, l.y - end.y) > 0.01 { points.append(s.path.interpolatedPoint(at: CGFloat(s.path.count - 1))) }
         // PencilKit cuts the sides off a nib that is much flatter than it is wide.
         guard !points.isEmpty, points.allSatisfy({ $0.size.width > 0 && $0.size.height > 0 }), type == .marker || points.allSatisfy({ $0.size.height >= $0.size.width - 1 }) else { return nil }
-        var path = outline(points.map(\.location), points.map(nib))
+        let path = outline(points.map(\.location), points.map(nib))
         var alpha: CGFloat = 1
         if type == .marker {
             // It lays down a little at each step, so a slow or wide line is more solid. One line gets one shade.
@@ -60,10 +60,21 @@ enum InkShapes {
             }
             alpha = 1 - exp(-sum / CGFloat(points.count))
         }
+        return (placed(path, s), alpha)
+    }
+    /// Any stroke as one smooth line, also a pencil's, without its grain. For reading and for small pictures.
+    static func plain(_ s: PKStroke) -> (path: CGPath, alpha: CGFloat)? {
+        let points = Array(s.path.interpolatedPoints(by: .distance(1)))
+        guard !points.isEmpty else { return nil }
+        let nibs = points.map { let r = max(min($0.size.width, $0.size.height) * 0.45, 0.6); return Nib(long: r, thin: r, angle: 0) }
+        return (placed(outline(points.map(\.location), nibs), s), 0.8)
+    }
+    private static func placed(_ whole: CGPath, _ s: PKStroke) -> CGPath {
+        var path = whole
         // What was erased must not be left in the file, so it is cut away and not only hidden.
         if let m = s.mask { path = path.intersection(m.usesEvenOddFillRule ? m.cgPath.normalized(using: .evenOdd) : m.cgPath) }
         var t = s.transform
-        return (path.copy(using: &t) ?? path, alpha)
+        return path.copy(using: &t) ?? path
     }
 
     /// Everything a nib touches on its way. All parts turn the same way round, so that where they lie on one another nothing is cut out.
@@ -123,7 +134,8 @@ enum InkShapes {
     }
 
     /// Draws ink into a PDF. Strokes that cannot be shapes are pictures, in their place among the others.
-    static func draw(_ d: PKDrawing, in page: CGRect, dark: Bool, _ ctx: CGContext) {
+    /// With `isPlain` there are never any. The system can crash while such a picture is copied, as it did twice on 2026-12-29, so nothing that runs by itself may need one.
+    static func draw(_ d: PKDrawing, in page: CGRect, dark: Bool, isPlain: Bool = false, _ ctx: CGContext) {
         var grainy: [PKStroke] = []
         func finish() {
             guard !grainy.isEmpty else { return }
@@ -142,7 +154,7 @@ enum InkShapes {
         ctx.clip(to: page)
         for s in d.strokes {
             guard s.renderBounds.intersects(page) else { continue }
-            guard let (path, alpha) = shape(s) else { grainy.append(s); continue }
+            guard let (path, alpha) = shape(s) ?? (isPlain ? plain(s) : nil) else { if !isPlain { grainy.append(s) }; continue }
             finish()
             let c = s.ink.color, full = c.cgColor.alpha, color = dark ? PKInkingTool.convertColor(c, from: .light, to: .dark) : c
             ctx.saveGState()

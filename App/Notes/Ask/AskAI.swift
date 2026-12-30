@@ -480,7 +480,7 @@ extension PagePicture {
             x.translateBy(x: 0, y: top)
             x.scaleBy(x: k, y: k)
             x.clip(to: CGRect(origin: .zero, size: page))
-            light.draw(in: x, inkScale: k)
+            light.draw(in: x, isPlain: true)
             guard let r = circled else { return }
             let b = UIBezierPath(roundedRect: r.insetBy(dx: -10, dy: -10).intersection(CGRect(origin: .zero, size: page).insetBy(dx: 2, dy: 2)), cornerRadius: 6)
             b.lineWidth = 4

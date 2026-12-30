@@ -122,7 +122,7 @@ extension PagePicture {
         c.scaleBy(x: k, y: -k)
         c.setFillColor(gray: 1, alpha: 1)
         c.fill(CGRect(origin: .zero, size: page.size.cg))
-        plain.draw(in: c, inkScale: 1)
+        plain.draw(in: c, isPlain: true)
         c.setFillColor(gray: 0, alpha: 1)
         more.forEach { c.fill($0) }
         guard let d = c.data?.assumingMemoryBound(to: UInt8.self) else { return nil }

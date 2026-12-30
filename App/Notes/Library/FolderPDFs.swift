@@ -112,7 +112,7 @@ import UIKit
                         x.written = allWritten[r.id] ?? []
                         c.beginPage(withBounds: CGRect(x: 0, y: 0, width: page.size.width * k, height: page.size.height * k), pageInfo: [:])
                         c.cgContext.scaleBy(x: k, y: k)
-                        x.draw(in: c.cgContext, inkScale: 3)
+                        x.draw(in: c.cgContext, isPlain: true)
                         count += 1
                     }
                 }

@@ -9,25 +9,15 @@ struct PagePicture: @unchecked Sendable {
     var page: Page, drawing: PKDrawing?, pdf: PDFPage?, dark = false
     var pictures: [FileID: UIImage] = [:]
 
-    /// Without a scale, ink is drawn as shapes that stay sharp. That is for PDFs.
-    func draw(in ctx: CGContext, inkScale: CGFloat? = nil) {
+    /// Ink is drawn as shapes that stay sharp. Plain is for everything that runs by itself: a pencil has no grain there, see `InkShapes.draw`.
+    func draw(in ctx: CGContext, isPlain: Bool = false) {
         let area = CGRect(origin: .zero, size: page.size.cg)
         PaperDrawing.draw(page.paper, size: page.size, dark: dark, isPDF: page.background != nil, in: ctx)
         if let pdf { PDFRender.draw(pdf, in: area, ctx) }
         UIGraphicsPushContext(ctx)
         for case .image(let p) in page.items { pictures[p.file]?.draw(in: p.frame.cg) }
         UIGraphicsPopContext()
-        if let drawing, inkScale == nil {
-            InkShapes.draw(drawing, in: area, dark: dark, ctx)
-        } else if let drawing, let inkScale {
-            UITraitCollection(userInterfaceStyle: dark ? .dark : .light).performAsCurrent {
-                // The system cannot make a picture with a side over 8192 dots.
-                let image = drawing.image(from: area, scale: min(inkScale, 8000 / max(area.width, area.height)))
-                UIGraphicsPushContext(ctx)
-                image.draw(in: area)
-                UIGraphicsPopContext()
-            }
-        }
+        if let drawing { InkShapes.draw(drawing, in: area, dark: dark, isPlain: isPlain, ctx) }
         let results = page.solved(degrees: degrees)
         for i in page.items { if let g = graphs[i.id] { g.draw(in: i.frame.cg, ctx) } else { ItemDrawing.draw(i, results[i.id], dark: dark, in: ctx) } }
         for l in written { l.draw(dark: dark, in: ctx) }
@@ -43,7 +33,7 @@ struct PagePicture: @unchecked Sendable {
         f.scale = 2
         return UIGraphicsImageRenderer(size: CGSize(width: width, height: s.height * k), format: f).image { c in
             c.cgContext.scaleBy(x: k, y: k)
-            draw(in: c.cgContext, inkScale: max(1, k * 2))
+            draw(in: c.cgContext, isPlain: true)
         }
     }
 }
