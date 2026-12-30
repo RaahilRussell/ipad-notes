@@ -206,11 +206,31 @@ final class AppState {
         lastPencil = time
         return true
     }
-    /// A double tap goes between the eraser and the last pen, whatever tool was chosen. Only Off in the iPad's settings stops it.
-    func pencilTapped(_ action: UIPencilPreferredAction, at time: TimeInterval) {
-        guard isNewGesture(time), action != .ignore else { return }
+    /// A double tap goes between the eraser and the last pen, whatever tool was chosen. If the iPad's settings say that it shows the colors or tools, it does what a squeeze does.
+    func pencilTapped(_ action: UIPencilPreferredAction, at time: TimeInterval, tip: CGPoint? = nil) {
+        guard isNewGesture(time), action != .ignore, action != .runSystemShortcut else { return }
+        if [.showColorPalette, .showInkAttributes, .showContextualPalette].contains(action) { return toggleTip(tip) }
         canvas.closeMenus()
         tools.pick(tools.tool == .eraser ? .writing : .eraser)
+    }
+    func pencil(_ tap: UIPencilInteraction.Tap, in view: UIView?) {
+        pencilTapped(UIPencilInteraction.preferredTapAction, at: tap.timestamp, tip: place(tap.hoverPose, in: view))
+    }
+    func pencil(_ squeeze: UIPencilInteraction.Squeeze, in view: UIView?) {
+        guard squeeze.phase == .ended else { return }
+        pencilSqueezed(UIPencilInteraction.preferredSqueezeAction, at: squeeze.timestamp, tip: place(squeeze.hoverPose, in: view))
+    }
+    private func place(_ pose: UIPencilHoverPose?, in view: UIView?) -> CGPoint? {
+        guard let pose, let view else { return nil }
+        // Points from the tip to the other end, so to the hand. Nearly upright says nothing.
+        let lean = pose.azimuthUnitVector.dx
+        if abs(lean) > 0.2 { canvas.isLeftHanded = lean < 0 }
+        return view.convert(pose.location, to: nil)
+    }
+    private func toggleTip(_ tip: CGPoint?) {
+        guard canvas.tip == nil else { canvas.tip = nil; return }
+        canvas.showsStyle = false
+        canvas.tip = tip ?? canvas.lastPen ?? canvas.middle
     }
     /// A squeeze brings the tools to the tip of the Pencil, and puts them away again.
     func pencilSqueezed(_ action: UIPencilPreferredAction, at time: TimeInterval, tip: CGPoint?) {
@@ -220,7 +240,7 @@ final class AppState {
         case .switchPrevious: tools.pickPrevious()
         case .switchEraser: tools.pick(tools.tool == .eraser ? .writing : .eraser)
         default:
-            if canvas.tip != nil { canvas.tip = nil } else if let tip { canvas.showsStyle = false; canvas.tip = tip } else { tools.palette.isTucked.toggle() }
+            toggleTip(tip)
         }
     }
     @ObservationIgnored private var lastPencil: TimeInterval = -1

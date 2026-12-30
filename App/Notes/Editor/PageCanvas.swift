@@ -296,6 +296,11 @@ final class FingerWatch: UIGestureRecognizer {
     /// What pops out of the chosen pen or eraser, and the tools at the tip of the Pencil, in the window.
     var showsStyle = false
     var tip: CGPoint?
+    /// Which way the Pencil leaned last, so that the tools open away from the hand.
+    @ObservationIgnored var isLeftHanded = false
+    /// Where the last stroke ended, in the window. A Pencil held too high does not say where it is.
+    @ObservationIgnored var lastPen: CGPoint?
+    var middle: CGPoint? { (stack ?? canvas?.superview ?? canvas).map { $0.convert(CGPoint(x: $0.bounds.midX, y: $0.bounds.midY), to: nil) } }
     func closeMenus() { if showsStyle { showsStyle = false }; if tip != nil { tip = nil } }
     func step(_ by: CGFloat) {
         let z = (zoom * 100 + by * 100).rounded() / 100
