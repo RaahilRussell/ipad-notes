@@ -1,5 +1,16 @@
 # Handoff
 
+## Crash fix, 2026-12-30: branch `claude/crash-fix`, on top of `claude/build-17`. Not on the iPad yet
+
+Build 14 crashed twice on the iPad on 2026-12-29 (7:48 and 8:43 PM EST). Both times, while tidying in the background, the system copied the picture `PKDrawing.image(from:scale:)` had made and wrote to address 0. Why it had no memory to write to is not known, and it could not be made to happen in the simulator (320 pictures, 8 at a time). Builds 16 and 17 have the same code.
+
+- Everything that runs by itself now draws ink with `InkShapes` and never asks PencilKit for a picture: tidying, spelling, search, handwriting to text, page thumbnails, Ask AI pictures, free space, PDFs in the notes folder. A pencil has no grain in those; exported PDFs keep it.
+- Still PencilKit's picture, only after a tap: a pencil in an exported PDF, moving ink with the lasso, playing back sound over a highlighter.
+- `InkPicturePatterns/testNothingInTheBackgroundAsksPencilKitForAPicture` counts the calls. It fails on build 17 and passes here.
+- **Reading:** 744 made-up words, misread: 154 from PencilKit's picture, 169 from the shapes, 148 with lines 0.3 wider (used now).
+- **Two tests that passed on build 17 fail, each on what single words are read as:** `PDFExportPatterns/testHandwritingInThePDFCanBeSearched` ("garden" is read "yarden") and `SpellingPatterns/testMisspelledWordsAreFoundAndWrittenAgain` (3 good words marked, 2 allowed; 11 of 15 mistakes found, as in build 17). Which words are misread changes with the smallest change of the drawing. Their expectations were left alone.
+- **Strokes before a crash:** a save starts 0.4 s after a stroke and at the latest 1 s after the first change, and waits up to 2 s more for a stroke that is being drawn. Tidying starts after 0.9 s, so what set it off is normally saved. Only strokes made while it was still reading, about the last 1 to 3 seconds, could be lost. Read from the code, not tested.
+
 ## Build 17 is on the iPad, 2026-12-30: branch `claude/build-17`
 
 **Continue here.** Build 16 plus the ruled lines fix (a26a3e3). Installed over Wi-Fi, 141 files of notes identical before and after. 361 core tests, the four `VideoTests`, both `PictureTests` ways and `testZoomAndRotationKeepInkInPlace` pass. Page turning times are within the noise of build 16. The ruled lines gap described under build 16 is fixed; the keyboard button question there is still open.
