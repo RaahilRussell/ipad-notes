@@ -14,7 +14,14 @@ import XCTest
         XCTAssertTrue(paste.waitForExistence(timeout: 10), "What was copied is offered")
         paste.tap()
         XCTAssertTrue(app.buttons["Close Video"].firstMatch.waitForExistence(timeout: 6), "The video opened")
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.8))
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+    }
+    /// From the moment the page moved, not only once everything has settled. A gap lasts a moment, so there are many looks and each counts.
+    private func expectLinesAllAlong(_ name: String, _ from: Double, _ to: Double, line: UInt = #line) {
+        picture(name + "-at-once")
+        let end = Date(timeIntervalSinceNow: 2)
+        repeat { expectLines(from, to, line: line) } while Date() < end
+        picture(name)
     }
     /// The ruled lines go all the way across: at the left, in the middle and at the right there are equally many.
     private func expectLines(_ from: Double, _ to: Double, line: UInt = #line) {
@@ -44,7 +51,7 @@ import XCTest
         let p = Person()
         XCUIDevice.shared.orientation = .portrait
         start(p)
-        picture("1-above"); expectLines(0.68, 0.92)
+        expectLinesAllAlong("1-above", 0.68, 0.92)
         XCTAssertFalse(p.button("Close Ask AI").exists, "The chat made room")
         XCTAssertEqual(p.zoom, "100%")
         // Writing, two fingers and pinching work below it.
@@ -62,7 +69,7 @@ import XCTest
         XCTAssertTrue(p.button("Close Ask AI").exists)
         p.tap("Back to Notes"); p.wait(0.6)
         XCTAssertFalse(p.button("Close Ask AI").exists)
-        p.tap("Close Video"); p.wait(1); picture("3-closed"); expectLines(0.2, 0.5)
+        p.tap("Close Video"); p.wait(0.3); expectLinesAllAlong("3-closed", 0.2, 0.5)
         XCTAssertFalse(p.button("Close Video").exists)
         XCTAssertTrue(p.button("Close Ask AI").exists, "The chat came back")
         p.expect(strokes: 1)
