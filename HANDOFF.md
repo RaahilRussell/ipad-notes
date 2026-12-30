@@ -1,5 +1,14 @@
 # Handoff
 
+## Question box in Ask AI, 2026-12-29, night (written in the cloud, app code never compiled)
+
+Asked for because the keyboard did not come up in ChatGPT's own box on the iPad. Likely an iPadOS fault after the Pencil has touched a website's text field (developer.apple.com/forums/thread/848865), not proven, and an app cannot fix it there. So the app has its own box, `WritingBox`, with a button that turns handwriting off for it and starts it again with the full keyboard. The same box is in the circled question and in the button editor.
+
+- `AskAI.draft`, `pages`, `askDraft()`, `AskPages` (core, tested). Several pages go as several pictures, because one tall one is made too small to read.
+- The script for ChatGPT takes any number of pictures, or none, and stops before Send if there is no question. It ran right on imitation pages, not on the real website with several pictures.
+- `UITests/AskTests` needs a simulator with no hardware keyboard connected. Run `PictureTests` too.
+- Only a real iPad can show: whether the keyboard button works after the Pencil, handwriting in the box, the palm, and pasting several pictures into Claude and Gemini.
+
 ## Mac check of the videos and hiding bars, 2026-12-29, 6:15 PM EST
 
 5060749 builds in Xcode without errors. On the 13-inch simulator (iPadOS 26.5): `testBesideOnItsSide`, `testTwoFingerTapUndoes`, `testZoomAndRotationKeepInkInPlace`, `testPinchAndTapsLeaveNoInk`, `testOneUndoOrderForEverything`, `testUpright`, `testOnItsSide` and both compact mode tests (class `LibraryScreenTests`, not `LibraryTests`) pass. 355 core tests pass, `theNewestLibraryIsSavedLast` 5 of 5 alone. `testRealVideoPlays` passed 5 of 6 times: YouTube accepts the app. Once the video had loaded but was not playing within 20 seconds. Nothing of this is on the iPad.

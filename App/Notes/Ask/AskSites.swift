@@ -10,7 +10,7 @@ struct AskSiteView: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> Host { Host() }
     func updateUIViewController(_ h: Host, context: Context) {
         // The hand rests on the sidebar while the Pencil writes beside it.
-        h.isWriting = { [weak ask] in ask?.isWriting == true }
+        h.isWriting = { [weak ask] in ask?.isWriting == true || ask?.isInBox == true }
         h.show(ask.controller(for: site))
     }
     static func dismantleUIViewController(_ h: Host, coordinator: ()) { h.show(nil) }

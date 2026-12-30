@@ -52,8 +52,8 @@ final class AskAI {
     @ObservationIgnored private var asked = AskSite.chatGPT
     /// Pages with something missing that the person was told about.
     @ObservationIgnored private var toldGap: [PageID]?
-    /// What is written in the question box. It stays until it was sent, also when the sidebar closes.
-    var draft = ""
+    /// What is written in the question box. It stays until it was surely sent, also when the app ends. A copy may never be pasted.
+    var draft: String { didSet { if draft != oldValue { keep(draft, "askDraft") } } }
     /// Goes up to put the cursor into the question box.
     private(set) var draftFocus = 0
     /// How many pages go along, counted back from the open one.
@@ -90,6 +90,7 @@ final class AskAI {
         width = d?.object(forKey: "askWidth") as? Double ?? Self.usualWidth
         share = d?.object(forKey: "askShare") as? Double ?? Self.usualShare
         pages = (d?.object(forKey: "askPages") as? Int).flatMap { AskPages.choices.contains($0) ? $0 : nil } ?? 1
+        draft = d?.string(forKey: "askDraft") ?? ""
         hasAgreed = d?.bool(forKey: "askAgreed") ?? false
         sendsAtOnce = d?.object(forKey: "askSendsAtOnce") as? Bool ?? true
     }
@@ -100,6 +101,8 @@ final class AskAI {
     /// The hand rests beside the Pencil, also between two strokes. What it touches then was not meant.
     /// Decided when a touch begins: a hand that landed while writing does nothing, however late it lifts.
     private(set) var isWriting = false
+    /// The Pencil writes in a box for words. The hand rests on the buttons below it, and the last word may still be on its way.
+    var isInBox = false
     @ObservationIgnored private var resting: Task<Void, Never>?
     func pen(isDown: Bool) {
         resting?.cancel()
@@ -225,11 +228,11 @@ final class AskAI {
         asked = site
         clear()
         wanted = Wanted(document: s.id, page: page, circled: circled, words: words, count: count, isDraft: isDraft)
+        isGap = false
         let isBlank = s.editor.page(page).map { $0.items.isEmpty && $0.background == nil } == true && s.drawing(page)?.strokes.isEmpty != false
         let all = AskPages.pick(count, of: s.editor.order, from: page, isBlank: isBlank)
         if count > 0, all.isEmpty { return stop("This page is gone. Nothing was sent.") }
         if toldGap != all { toldGap = nil }
-        isGap = false
         hasCopy = false
         let mine = run
         phase = .making
@@ -267,7 +270,7 @@ final class AskAI {
     /// What was changed in the question box since then counts, not the old words.
     func again() {
         guard let w = wanted else { return }
-        if w.isDraft { ask(draftIsEmpty ? w.words : draft, on: w.page, count: pages, isDraft: true) } else { ask(w.words, circled: w.circled, on: w.page, count: w.count) }
+        if w.isDraft { if draftIsEmpty, pages == 0 { clear() } else { ask(draft, on: w.page, count: pages, isDraft: true) } } else { ask(w.words, circled: w.circled, on: w.page, count: w.count) }
     }
     /// The question box is empty again once its question has gone. Not if something else was written meanwhile.
     private func draftIsDone() { if let w = wanted, w.isDraft, draft == w.words { draft = "" } }
@@ -302,8 +305,8 @@ final class AskAI {
             case .signedOut: stop("Sign in below, then try again.")
             case .robot: stop("ChatGPT wants a quick check below. Then try again.")
             case .notLoaded: stop("ChatGPT did not load. Nothing was sent.")
-            case .inBox: maybeSent = wanted; draftIsDone(); stop("Not sent yet. It's in the message box, so send it there.", mayRetry: false)
-            case .noWords: draftIsDone(); put([[UTType.utf8PlainText.identifier: q.words]]); stop("Not sent. Paste the question into the message box too, then send it.", mayRetry: false)
+            case .inBox: maybeSent = wanted; stop("Not sent yet. Check the message box, then send it there.", mayRetry: false)
+            case .noWords: put([[UTType.utf8PlainText.identifier: q.words]]); stop("Not sent. Paste the question into the message box too, then send it.", mayRetry: false)
             case .late: copy(says: "Not sent, but copied. Empty the message box, then paste and send.")
             case .failed: copy(says: "Not sent, but copied. Paste it into the message box, then send it.")
             case .unsure: maybeSent = wanted; stop("It may have been sent. Look at the chat first.", mayRetry: false)
@@ -331,7 +334,7 @@ final class AskAI {
             guard run == mine, question?.id == q.id else { return }
             guard printed.count == q.sources.count else { return stop("The page could not be copied.") }
             put(printed.map { [UTType.png.identifier: $0] } + (q.words.isEmpty ? [] : [[UTType.utf8PlainText.identifier: q.words]]))
-            if let why { stop(why) } else if site != asked { phase = .ready; return } else { draftIsDone(); phase = .copied }
+            if let why { stop(why) } else if site != asked { phase = .ready; return } else { phase = .copied }
             fade(after: Self.copyLasts)
         }
     }
@@ -339,7 +342,8 @@ final class AskAI {
     /// Only on this iPad, and gone after ten minutes.
     private func put(_ items: [[String: Any]]) {
         // On the words, so that a website still finds the picture and the words as they are.
-        let items = items.map { i in i[UTType.utf8PlainText.identifier] == nil ? i : i.merging([Self.askedMark: Data([1])]) { a, _ in a } }
+        let hasWords = items.contains { $0[UTType.utf8PlainText.identifier] != nil }
+        let items = items.map { i in hasWords && i[UTType.utf8PlainText.identifier] == nil ? i : i.merging([Self.askedMark: Data([1])]) { a, _ in a } }
         UIPasteboard.general.setItems(items, options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(Self.copyLasts)])
         seenCopy = UIPasteboard.general.changeCount
         hasCopy = false
@@ -370,7 +374,7 @@ final class AskAI {
         case .none: nil
         case .making: "Getting the page ready"
         case .ready:
-            if let q = question, let s = app?.model.session, q.page != s.current, let n = s.editor.order.firstIndex(of: q.page), !q.pictures.isEmpty { "Page \(n + 1) is ready for \(site.name)" } else { "Ready for \(site.name)" }
+            if let q = question, let s = app?.model.session, q.page != s.current, let n = s.editor.order.firstIndex(of: q.page), q.sources.map(\.page.id) == [q.page] { "Page \(n + 1) is ready for \(site.name)" } else { "Ready for \(site.name)" }
         case .sending: question?.words.isEmpty == true ? "Adding to \(site.name)'s message box" : "Sending to \(site.name)"
         case .attached: "Added, not sent. Write your question in \(site.name)'s message box."
         case .sent: "Sent to \(site.name)"

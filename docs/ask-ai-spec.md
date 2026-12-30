@@ -25,6 +25,7 @@ It is built, and it runs on an iPad simulator, where all three websites load. **
 
 - **Closed:** only the Ask AI button is new. No website loads until you open it for the first time. After that it is kept, so your chat is still there when you open it again, until the iPad runs short of memory.
 - **Open:** from top to bottom, the name of the AI, the buttons, a strip that says what is going on, and the website. The strip is there only when it has something to say. Tap the name to choose another AI, add a copied answer, make a button, or start the website again.
+- **Your own question:** a box under the buttons, for typing or the Pencil. The keyboard button in its corner brings the full keyboard after the Pencil. Beside Ask, choose what goes along: no page, this page, or the last 2 to 5, counted back from the open page. The choice also holds for the buttons and is remembered. With nothing written, the button is Add Picture: the picture goes into the chat and is not sent. Hold a button such as Hint, then Change Before Asking, to edit its words first. What you wrote stays until it was sent.
 - **Size:** 400 points beside the page, or 45% of the height below it. Drag the bar to resize, or to the edge to close. The size is remembered. Closing while a question is being sent stops it.
 - **Small windows:** under 700 points wide, the sidebar covers the page. Close brings the page back.
 - **Claude and Gemini** show Safari's own bar as well. Its Close closes the sidebar, so the app shows no second one. The website is still there when you open it again.

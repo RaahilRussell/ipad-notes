@@ -75,7 +75,7 @@ struct AskBeside<Content: View>: View {
         return isBelow || sidebar == 0 ? all : all - sidebar - 20
     }
     private func size(_ room: CGSize, _ all: CGSize, _ isBelow: Bool) -> CGFloat {
-        isBelow ? min(max(all.height * app.ask.share, 280), max(room.height - 200, 120)) : min(max(app.ask.width, 340), all.width / 2)
+        isBelow ? min(max(all.height * app.ask.share, 330), max(room.height - 200, 150)) : min(max(app.ask.width, 340), all.width / 2)
     }
     private func bar(_ isBelow: Bool, _ now: CGFloat, _ room: CGSize, _ all: CGSize) -> some View {
         Theme.panel.frame(width: isBelow ? nil : 20, height: isBelow ? 20 : nil)
@@ -95,7 +95,7 @@ struct AskBeside<Content: View>: View {
             if isBelow { app.ask.share = n / all.height } else { app.ask.width = n }
         }
     }
-    private func limited(_ n: CGFloat, _ isBelow: Bool, _ all: CGSize) -> CGFloat { isBelow ? min(max(n, 280), all.height * 0.6) : min(max(n, 340), all.width / 2) }
+    private func limited(_ n: CGFloat, _ isBelow: Bool, _ all: CGSize) -> CGFloat { isBelow ? min(max(n, 330), all.height * 0.6) : min(max(n, 340), all.width / 2) }
 }
 
 /// Where a bar is being dragged to. Only `DragLineView` reads it, so the page and the bars are not made again for every movement.
@@ -124,7 +124,7 @@ struct DragsLine: ViewModifier {
 /// The hand rests here while the Pencil writes beside it. Its own small view, so that a stroke never draws the sidebar again.
 struct NotWhileWriting: ViewModifier {
     @Environment(AppState.self) private var app
-    func body(content: Content) -> some View { content.allowsHitTesting(!app.ask.isWriting) }
+    func body(content: Content) -> some View { content.allowsHitTesting(!app.ask.isWriting && !app.ask.isInBox) }
 }
 
 struct AskSidebar: View {
@@ -217,7 +217,7 @@ private struct AskQuestion: View {
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                     ask.askDraft()
                 }
-                .mainButton().disabled(ask.isBusy || ask.draftIsEmpty && ask.pages == 0)
+                .mainButton().disabled(ask.isBusy || ask.isInBox || ask.draftIsEmpty && ask.pages == 0)
             }
             .modifier(NotWhileWriting())
         }
@@ -350,7 +350,7 @@ private struct PresetScreen: View {
             .navigationTitle(isNew ? "New Button" : "Edit Button").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { app.ask.save(preset) }.disabled(!isDone) }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { app.ask.save(preset) }.disabled(!isDone || app.ask.isInBox) }
             }
         }
     }
@@ -365,10 +365,10 @@ struct AskBox: View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
                 WritingBox(text: $words, hint: "Ask about this part", startsFocused: true)
-                Button("Ask") { ask(words) }.buttonStyle(.borderedProminent).disabled(app.ask.isBusy || words.allSatisfy(\.isWhitespace))
+                Button("Ask") { ask(words) }.buttonStyle(.borderedProminent).disabled(app.ask.isBusy || app.ask.isInBox || words.allSatisfy(\.isWhitespace))
             }
             // What was typed goes along with a button.
-            AskPresets { ask($0.words + " " + words) }
+            AskPresets { ask($0.words + " " + words) }.modifier(NotWhileWriting())
             if app.ask.isBusy { Text("The last question is still on its way").font(.footnote).foregroundStyle(Theme.small) }
         }
         .padding(12).frame(width: 400).foregroundStyle(Theme.text)
