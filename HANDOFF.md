@@ -1,8 +1,12 @@
 # Handoff
 
+## Build 17 is on the iPad, 2026-12-30: branch `claude/build-17`
+
+**Continue here.** Build 16 plus the ruled lines fix (a26a3e3). Installed over Wi-Fi, 141 files of notes identical before and after. 361 core tests, the four `VideoTests`, both `PictureTests` ways and `testZoomAndRotationKeepInkInPlace` pass. Page turning times are within the noise of build 16. The ruled lines gap described under build 16 is fixed; the keyboard button question there is still open.
+
 ## Build 16 is on the iPad, 2026-12-30, 5:55 AM EST: branch `claude/build-16`
 
-**Continue here.** Videos above notes, hiding bars, the pinch fix, the question box and the curved Pencil menu together. Installed over the old app (`private.notes.ipad.28N3GP9MWX`), 141 files of notes identical before and after. Signing ends 2027-01-05, 3:29 PM EST. `devicectl` also reaches the iPad over Wi-Fi.
+Videos above notes, hiding bars, the pinch fix, the question box and the curved Pencil menu together. Installed over the old app (`private.notes.ipad.28N3GP9MWX`), 141 files of notes identical before and after. Signing ends 2027-01-05, 3:29 PM EST. `devicectl` also reaches the iPad over Wi-Fi.
 
 - Pass on the 13-inch simulator, iPadOS 26: both `VideoTests` for opening and bars, `PictureTests` both ways, all of `LassoPatterns`, `testTwoFingerTapUndoes`, `testPinchAndTapsLeaveNoInk`, `testSmallPinchIsNotUndo`. 358 core tests passed before the Pencil menu came in; after it only the `TipArc` and `Ask` ones were run. The video and picture tests were run before the menu came in.
 - **`AskTests/testKeyboardAndPages` fails** at "The button brings it too". After Hide Keyboard the box keeps the cursor and the simulator keeps only the small bar, as with a hardware keyboard. Waiting 0.3 s between giving up and taking the cursor did not help there, nor did changing `inputView`. The rest of the test passes without that step. Whether the button works on the iPad after the Pencil is not known yet.
