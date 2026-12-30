@@ -1,6 +1,15 @@
 # Handoff
 
-## Question box in Ask AI, 2026-12-29, night (written in the cloud, app code never compiled)
+## Build 16 is on the iPad, 2026-12-30, 5:55 AM EST: branch `claude/build-16`
+
+**Continue here.** Videos above notes, hiding bars, the pinch fix, the question box and the curved Pencil menu together. Installed over the old app (`private.notes.ipad.28N3GP9MWX`), 141 files of notes identical before and after. Signing ends 2027-01-05, 3:29 PM EST. `devicectl` also reaches the iPad over Wi-Fi.
+
+- Pass on the 13-inch simulator, iPadOS 26: both `VideoTests` for opening and bars, `PictureTests` both ways, all of `LassoPatterns`, `testTwoFingerTapUndoes`, `testPinchAndTapsLeaveNoInk`, `testSmallPinchIsNotUndo`. 358 core tests passed before the Pencil menu came in; after it only the `TipArc` and `Ask` ones were run. The video and picture tests were run before the menu came in.
+- **`AskTests/testKeyboardAndPages` fails** at "The button brings it too". After Hide Keyboard the box keeps the cursor and the simulator keeps only the small bar, as with a hardware keyboard. Waiting 0.3 s between giving up and taking the cursor did not help there, nor did changing `inputView`. The rest of the test passes without that step. Whether the button works on the iPad after the Pencil is not known yet.
+- **Ruled lines:** right after a video opens, a patch without lines still shows for a moment (picture `video-1-above`), then they are drawn. The test passes because it looks a little later.
+- Not seen yet: build 16 opening on the iPad, a real squeeze or double tap.
+
+## Question box in Ask AI, 2026-12-29, night (written in the cloud; built and tested on the Mac, see above)
 
 Asked for because the keyboard did not come up in ChatGPT's own box on the iPad. Likely an iPadOS fault after the Pencil has touched a website's text field (developer.apple.com/forums/thread/848865), not proven, and an app cannot fix it there. So the app has its own box, `WritingBox`, with a button that turns handwriting off for it and starts it again with the full keyboard. The same box is in the circled question and in the button editor.
 
@@ -11,7 +20,7 @@ Asked for because the keyboard did not come up in ChatGPT's own box on the iPad.
 
 ## Curved tools at the Pencil tip, 2026-12-30: branch `claude/project-thread-799pcz`
 
-Built on `claude/project-thread-srkgnt` (bc53975), apart from the question box. **Written in the cloud: the app part has not been compiled yet.** The geometry (`TipArc`) has core tests that pass.
+Built on `claude/project-thread-srkgnt` (bc53975), apart from the question box. Written in the cloud, built and tested on the Mac, see above. The geometry (`TipArc`) has core tests that pass.
 
 - A squeeze opens a curved row beside the tip, like Apple's: More, color, lasso, highlighter, pen, eraser, redo, undo (`TipPalette`). It opens away from the hand, by the way the Pencil leans, and moves in at the edges of the page. A tool or color puts it away; undo and redo leave it open; writing, scrolling, a finger tap beside it or another squeeze close it. The chosen pen again, or More, shows the earlier card with every pen, thickness and color (`TipMenu`).
 - **A double tap now follows the iPad's setting** (Settings > Apple Pencil). Show Color Palette opens the same row. The switching choices still go between eraser and pen, and Off does nothing. `testPencilGestures` expected the eraser for the palette choices too; that was changed because the owner asked for Apple's behavior.
