@@ -114,7 +114,9 @@ final class PaperView: UIView {
         // Under everything, so that a PDF that is still being drawn is plain paper and not a hole.
         layer.backgroundColor = (look.isPDF ? UIColor.white : PaperDrawing.background(look.paper.color, dark: look.dark)).cgColor
         quietly { lines.isHidden = look.isPDF; whole.isHidden = look.isPDF }
-        if look.isPDF { lines.contents = nil } else { lines.setNeedsDisplay() }
+        // Tiles of another paper must not stay over the new one.
+        lines.contents = nil
+        if !look.isPDF { lines.setNeedsDisplay() }
         setNeedsLayout()
     }
     /// Pages mostly have the same paper, so they share its picture.

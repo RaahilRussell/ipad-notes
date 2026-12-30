@@ -16,28 +16,34 @@ import XCTest
         XCTAssertTrue(app.buttons["Close Video"].firstMatch.waitForExistence(timeout: 6), "The video opened")
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
     }
-    /// From the moment the page moved, not only once everything has settled. A gap lasts a moment, so there are many looks and each counts.
+    /// While things settle, not only afterwards. A gap lasts a moment, so there are many looks and each counts.
     private func expectLinesAllAlong(_ name: String, _ from: Double, _ to: Double, line: UInt = #line) {
         picture(name + "-at-once")
         let end = Date(timeIntervalSinceNow: 2)
-        repeat { expectLines(from, to, line: line) } while Date() < end
+        var counts: [Int] = []
+        repeat { counts.append(expectLines(from, to, line: line)) } while Date() < end
+        // A row of tiles right at the edge is missing in every place alike, but comes later.
+        XCTAssertLessThanOrEqual((counts.max() ?? 0) - (counts.min() ?? 0), 1, "Lines came later: \(counts)", line: line)
         picture(name)
     }
-    /// The ruled lines go all the way across: at the left, in the middle and at the right there are equally many.
-    private func expectLines(_ from: Double, _ to: Double, line: UInt = #line) {
-        guard let i = XCUIScreen.main.screenshot().image.cgImage else { return XCTFail("No picture", line: line) }
+    /// The ruled lines go all the way across: in each place there are equally many, one after another without a gap. Returns how many.
+    @discardableResult private func expectLines(_ from: Double, _ to: Double, line: UInt = #line) -> Int {
+        guard let i = XCUIScreen.main.screenshot().image.cgImage else { XCTFail("No picture", line: line); return 0 }
         let w = i.width, h = i.height
         var grey = [UInt8](repeating: 0, count: w * h)
-        guard let c = CGContext(data: &grey, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return XCTFail("No picture", line: line) }
+        guard let c = CGContext(data: &grey, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { XCTFail("No picture", line: line); return 0 }
         c.draw(i, in: CGRect(x: 0, y: 0, width: w, height: h))
-        let counts = [0.08, 0.7, 0.9].map { x -> Int in
-            var n = 0, isIn = false
+        let counts = [0.08, 0.2, 0.7, 0.8, 0.9].map { x -> Int in
+            var found: [Int] = [], isIn = false
             let column = Int(x * Double(w)), rows = Int(from * Double(h))..<Int(to * Double(h)), paper = rows.map { grey[$0 * w + column] }.max() ?? 255
-            for y in rows { let dark = Int(paper) - Int(grey[y * w + column]) > 12; if dark, !isIn { n += 1 }; isIn = dark }
-            return n
+            for y in rows { let dark = Int(paper) - Int(grey[y * w + column]) > 12; if dark, !isIn { found.append(y) }; isIn = dark }
+            let steps = zip(found.dropFirst(), found).map { $0 - $1 }.sorted()
+            if let widest = steps.last { XCTAssertLessThan(Double(widest), 1.5 * Double(steps[steps.count / 2]), "Lines are missing between others at \(x)", line: line) }
+            return found.count
         }
         XCTAssertGreaterThan(counts[0], 3, "Lines on the page: \(counts)", line: line)
         XCTAssertEqual(Set(counts).count, 1, "Lines are missing in places: \(counts)", line: line)
+        return counts[0]
     }
     private func start(_ p: Person) {
         p.newNote()
@@ -69,7 +75,7 @@ import XCTest
         XCTAssertTrue(p.button("Close Ask AI").exists)
         p.tap("Back to Notes"); p.wait(0.6)
         XCTAssertFalse(p.button("Close Ask AI").exists)
-        p.tap("Close Video"); p.wait(0.3); expectLinesAllAlong("3-closed", 0.2, 0.5)
+        p.button("Close Video").tap(); p.wait(0.25); expectLinesAllAlong("3-closed", 0.2, 0.5)
         XCTAssertFalse(p.button("Close Video").exists)
         XCTAssertTrue(p.button("Close Ask AI").exists, "The chat came back")
         p.expect(strokes: 1)
