@@ -87,8 +87,13 @@ private struct WritingField: UIViewRepresentable {
             wantsKeyboard = true
             isSwapping = true
             v.resignFirstResponder()
-            DispatchQueue.main.async { [self] in
+            // At once, the system sees no change and leaves a hidden keyboard hidden.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [self] in
+                // A keyboard of its own for a moment, so that the system's one comes back whole and not as its small bar.
+                v.inputView = UIView()
                 wantsKeyboard = v.becomeFirstResponder()
+                v.inputView = nil
+                v.reloadInputViews()
                 isSwapping = false
             }
         }
