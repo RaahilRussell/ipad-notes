@@ -1,5 +1,16 @@
 # Handoff
 
+## Curved tools at the Pencil tip, 2026-12-30: branch `claude/project-thread-799pcz`
+
+Built on `claude/project-thread-srkgnt` (bc53975), apart from the question box. **Written in the cloud: the app part has not been compiled yet.** The geometry (`TipArc`) has core tests that pass.
+
+- A squeeze opens a curved row beside the tip, like Apple's: More, color, lasso, highlighter, pen, eraser, redo, undo (`TipPalette`). It opens away from the hand, by the way the Pencil leans, and moves in at the edges of the page. A tool or color puts it away; undo and redo leave it open; writing, scrolling, a finger tap beside it or another squeeze close it. The chosen pen again, or More, shows the earlier card with every pen, thickness and color (`TipMenu`).
+- **A double tap now follows the iPad's setting** (Settings > Apple Pencil). Show Color Palette opens the same row. The switching choices still go between eraser and pen, and Off does nothing. `testPencilGestures` expected the eraser for the palette choices too; that was changed because the owner asked for Apple's behavior.
+- If the Pencil is too high to say where it is, the row opens where the last stroke ended.
+- Apple's own palette comes only with PKToolPicker, which would replace the app's pens, eraser and lasso. So this one is drawn by the app.
+
+**To run on the Mac:** build, `tools/test-app.sh inside -only-testing:SpeedTests/LassoPatterns` (its pictures "tip menu" show the row), and the screen tests `testTwoFingerTapUndoes` and `testPinchAndTapsLeaveNoInk`, because an overlay on the page changed. Only the real iPad can show the squeeze, the double tap and which side it opens on.
+
 ## Mac check of the videos and hiding bars, 2026-12-29, 6:15 PM EST
 
 5060749 builds in Xcode without errors. On the 13-inch simulator (iPadOS 26.5): `testBesideOnItsSide`, `testTwoFingerTapUndoes`, `testZoomAndRotationKeepInkInPlace`, `testPinchAndTapsLeaveNoInk`, `testOneUndoOrderForEverything`, `testUpright`, `testOnItsSide` and both compact mode tests (class `LibraryScreenTests`, not `LibraryTests`) pass. 355 core tests pass, `theNewestLibraryIsSavedLast` 5 of 5 alone. `testRealVideoPlays` passed 5 of 6 times: YouTube accepts the app. Once the video had loaded but was not playing within 20 seconds. Nothing of this is on the iPad.

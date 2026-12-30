@@ -112,14 +112,14 @@ import XCTest
         app.undo(s); await same(before, "one undo")
     }
 
-    /// A double tap goes between eraser and pen from any tool, with the same color and thickness. A squeeze brings the tools to the tip.
+    /// A double tap goes between eraser and pen from any tool, with the same color and thickness. A squeeze brings the tools to the tip, and so does a double tap if the iPad is set to show the palette.
     func testPencilGestures() async throws {
         app.tools.kind = .highlighter; app.tools.style.pickColor(2); app.tools.style.pickWidth(2)
         let style = app.tools.style
         var t = 100.0
         let window = try XCTUnwrap(window)
         func tap(_ a: UIPencilPreferredAction) { t += 1; app.pencilTapped(a, at: t) }
-        for a in [UIPencilPreferredAction.switchEraser, .switchPrevious, .showColorPalette, .showInkAttributes, .showContextualPalette] {
+        for a in [UIPencilPreferredAction.switchEraser, .switchPrevious] {
             for start in [Tool.lasso, .text, .writing] {
                 app.tools.pick(start)
                 tap(a); XCTAssertEqual(app.tools.tool, .eraser)
@@ -128,12 +128,24 @@ import XCTest
         }
         app.pencilTapped(.switchEraser, at: t); XCTAssertEqual(app.tools.tool, .writing, "the same tap heard twice counts once")
         tap(.ignore); XCTAssertEqual(app.tools.tool, .writing)
+        for a in [UIPencilPreferredAction.showColorPalette, .showInkAttributes, .showContextualPalette] {
+            tap(a); XCTAssertNotNil(app.canvas.tip, "it opens without a place too"); XCTAssertEqual(app.tools.tool, .writing)
+            tap(a); XCTAssertNil(app.canvas.tip)
+        }
         app.pencilSqueezed(.showContextualPalette, at: 500, tip: CGPoint(x: 500, y: 700))
         XCTAssertNotNil(app.canvas.tip)
         await pause(600)
         let shot = XCTAttachment(image: UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) })
         shot.name = "tip menu"; shot.lifetime = .keepAlways; add(shot)
         app.pencilSqueezed(.showContextualPalette, at: 501, tip: CGPoint(x: 500, y: 700)); XCTAssertNil(app.canvas.tip)
+        // For the left hand, and low at the side, where the arc has to move in.
+        for (name, left, at) in [("tip menu, left hand", true, CGPoint(x: 400, y: 600)), ("tip menu in the corner", false, CGPoint(x: window.bounds.maxX - 30, y: window.bounds.maxY - 30))] {
+            app.canvas.isLeftHanded = left; app.canvas.tip = at
+            await pause(600)
+            let shot = XCTAttachment(image: UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) })
+            shot.name = name; shot.lifetime = .keepAlways; add(shot)
+            app.canvas.tip = nil
+        }
         app.canvas.showsStyle = true
         await pause(600)
         let pop = XCTAttachment(image: UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) })

@@ -235,7 +235,7 @@ struct EditorScreen: View {
             .overlay {
                 if !app.isReading, !session.isReadOnly { Palette(session: session).padding(.top, paletteTop).padding(.trailing, besideTranscript) }
             }
-            .overlay { if let tip = app.canvas.tip, !app.isReading, !session.isReadOnly { TipMenu(session: session, tip: tip) } }
+            .overlay { if let tip = app.canvas.tip, !app.isReading, !session.isReadOnly { TipPalette(session: session, tip: tip, isLeftHanded: app.canvas.isLeftHanded) } }
             .overlay(alignment: .bottomLeading) { ZoomControl().padding(16) }
             .overlay(alignment: .bottomTrailing) { PageCount(session: session).padding(16).padding(.trailing, besideTranscript) }
             .overlay(alignment: .bottom) { VStack(spacing: 8) { WayBack(session: session); SoundStrip(session: session); if app.finder.document == session.id { FindBar(session: session) } }.padding(.bottom, 72).padding(.trailing, besideTranscript).animation(.easeOut(duration: 0.2), value: app.recorder.isOn(in: session)) }
@@ -720,7 +720,7 @@ struct StyleCard: View {
     }
 }
 
-/// The tools beside the tip of the Pencil, after a squeeze.
+/// Every pen with its colors and thickness, beside the tip of the Pencil. It comes from More in `TipPalette`.
 struct TipMenu: View {
     @Environment(AppState.self) private var app
     let session: Session, tip: CGPoint

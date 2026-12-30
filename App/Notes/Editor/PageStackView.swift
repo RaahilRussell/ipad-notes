@@ -476,7 +476,7 @@ final class PageStackView: UIView, UIScrollViewDelegate, UIPencilInteractionDele
         if s.isTracking || s.isDecelerating || handle.isDragging { follows = true }
         place()
     }
-    func scrollViewWillBeginDragging(_ s: UIScrollView) { glide.stop(); beganAtEnd = s.contentOffset.y >= lowest - 40 }
+    func scrollViewWillBeginDragging(_ s: UIScrollView) { if app.canvas.tip != nil { app.canvas.tip = nil }; glide.stop(); beganAtEnd = s.contentOffset.y >= lowest - 40 }
     func scrollViewDidEndDragging(_ s: UIScrollView, willDecelerate: Bool) {
         if s.zoomScale == 1, !s.isZooming, PageStack.asksForPage(pulled: Double(s.contentOffset.y - lowest), beganAtEnd: beganAtEnd) {
             // What was just written counts too.
@@ -491,9 +491,9 @@ final class PageStackView: UIView, UIScrollViewDelegate, UIPencilInteractionDele
     // MARK: Pencil
 
     func pencilInteraction(_ i: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
-        app.pencilTapped(UIPencilInteraction.preferredTapAction, at: tap.timestamp)
+        app.pencil(tap, in: i.view)
     }
     func pencilInteraction(_ i: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
-        if squeeze.phase == .ended { app.pencilSqueezed(UIPencilInteraction.preferredSqueezeAction, at: squeeze.timestamp, tip: squeeze.hoverPose.flatMap { p in i.view.map { $0.convert(p.location, to: nil) } }) }
+        app.pencil(squeeze, in: i.view)
     }
 }

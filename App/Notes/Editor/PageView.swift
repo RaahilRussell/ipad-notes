@@ -564,7 +564,7 @@ struct PageView: UIViewRepresentable {
         }
         func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
             // Not for a stroke that was dropped because two fingers came down.
-            if penDown { view?.app.strokeEnded() }
+            if penDown { view?.app.canvas.lastPen = canvasView.drawingGestureRecognizer.location(in: nil); view?.app.strokeEnded() }
             penDown = false
             penLifted = CACurrentMediaTime()
             ended = Date()
@@ -706,6 +706,8 @@ struct PageView: UIViewRepresentable {
 
         @objc private func tapped(_ g: UITapGestureRecognizer) {
             guard let c = canvas, let v = view else { return }
+            // A finger beside the tools at the tip only puts them away.
+            if tapIsFinger, v.app.canvas.tip != nil { v.app.canvas.tip = nil; return }
             // The first tap outside only ends typing, also on another page.
             if canEdit, stack?.came(to: self) == true { return }
             let p = c.pagePoint(g), hit = c.items.item(at: p)
@@ -790,10 +792,10 @@ struct PageView: UIViewRepresentable {
         func scrollViewDidEndZooming(_ s: UIScrollView, with view: UIView?, atScale scale: CGFloat) { canvas?.zoomEnded() }
 
         func pencilInteraction(_ i: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
-            view?.app.pencilTapped(UIPencilInteraction.preferredTapAction, at: tap.timestamp)
+            view?.app.pencil(tap, in: i.view)
         }
         func pencilInteraction(_ i: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
-            if squeeze.phase == .ended { view?.app.pencilSqueezed(UIPencilInteraction.preferredSqueezeAction, at: squeeze.timestamp, tip: squeeze.hoverPose.flatMap { p in i.view.map { $0.convert(p.location, to: nil) } }) }
+            view?.app.pencil(squeeze, in: i.view)
         }
     }
 }
