@@ -1,6 +1,8 @@
 # Handoff
 
-## Crash fix, 2026-12-30: branch `claude/crash-fix`, on top of `claude/build-17`. Not on the iPad yet
+## Crash fix, 2026-12-30: branch `claude/crash-fix`, on top of `claude/build-17`
+
+**Continue here. Installed as build 18 over Wi-Fi on 2026-12-31**, 141 files of notes identical before and after; 361 core tests passed. This branch contains every other branch, on GitHub and on the Mac.
 
 Build 14 crashed twice on the iPad on 2026-12-29 (7:48 and 8:43 PM EST). Both times, while tidying in the background, the system copied the picture `PKDrawing.image(from:scale:)` had made and wrote to address 0. Why it had no memory to write to is not known, and it could not be made to happen in the simulator (320 pictures, 8 at a time). Builds 16 and 17 have the same code.
 
@@ -13,7 +15,7 @@ Build 14 crashed twice on the iPad on 2026-12-29 (7:48 and 8:43 PM EST). Both ti
 
 ## Build 17 is on the iPad, 2026-12-30: branch `claude/build-17`
 
-**Continue here.** Build 16 plus the ruled lines fix (a26a3e3). Installed over Wi-Fi, 141 files of notes identical before and after. 361 core tests, the four `VideoTests`, both `PictureTests` ways and `testZoomAndRotationKeepInkInPlace` pass. Page turning times are within the noise of build 16. The ruled lines gap described under build 16 is fixed; the keyboard button question there is still open.
+Build 16 plus the ruled lines fix (a26a3e3). Installed over Wi-Fi, 141 files of notes identical before and after. 361 core tests, the four `VideoTests`, both `PictureTests` ways and `testZoomAndRotationKeepInkInPlace` pass. Page turning times are within the noise of build 16. The ruled lines gap described under build 16 is fixed; the keyboard button question there is still open.
 
 ## Build 16 is on the iPad, 2026-12-30, 5:55 AM EST: branch `claude/build-16`
 
@@ -86,7 +88,7 @@ The code of `claude/project-thread-ma6lvf` (581b398), built and signed on the ow
 
 **Checked on the 13-inch simulator, iPadOS 26.5:** 7 writing tests (two-finger undo, pinch, zoom and turning, mixed undo and redo, force quit), the three steps of Choose Folder (pick, update, delete and pick again) and all 10 `FolderPatterns` pass. 349 core tests pass on the Mac. A copy of the iPad's notes of 1:20 AM opens, its ink shows, and opening it changed no file. Not run: the other screen and inside tests, landscape, speed. The iPad has iPadOS 27.2, which was not tested.
 
-**To install:** copy `Library` from the app's data container (`devicectl device copy from --domain-type appDataContainer --domain-identifier private.notes.ipad.28N3GP9MWX`), check that it can be read, `devicectl device install app` over the old one, copy again and compare. Never uninstall.
+**To install:** copy `Library` from the app's data container (`devicectl device copy from --domain-type appDataContainer --domain-identifier private.notes.ipad.28N3GP9MWX`), check it with `tools/check-notes.py`, `devicectl device install app` over the old one, copy again and compare. Never uninstall.
 
 ## Earlier, 2026-12-29, 3 PM EST: branch `claude/project-thread-ma6lvf`
 
