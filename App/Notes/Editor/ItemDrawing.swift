@@ -25,6 +25,14 @@ enum ItemDrawing {
         }
         return out
     }
+    /// The answer or problem as text, to see whether it changed.
+    static func shown(_ r: LineResult?) -> String {
+        switch r {
+        case .answer(let q, let exact): q.text() + (exact ?? "")
+        case .error(let e): "!" + e.message
+        default: ""
+        }
+    }
     static func measure(_ s: NSAttributedString, width: CGFloat = .greatestFiniteMagnitude) -> CGSize {
         let b = s.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
         return CGSize(width: ceil(b.width), height: ceil(b.height))
@@ -40,6 +48,28 @@ enum ItemDrawing {
         }
     }
 
+    /// Where the words are in typed text and math.
+    static func places(of words: SearchWords, in i: Item) -> [CGRect] {
+        let s: NSAttributedString, text: String
+        switch i {
+        case .text(let t): (s, text) = (self.text(t, dark: false), t.text)
+        case .math(let m): (s, text) = (math(m, nil, dark: false), m.source)
+        default: return []
+        }
+        let found = words.ranges(in: text), f = frame(i, nil)
+        guard !found.isEmpty else { return [] }
+        var width = f.width
+        if case .math = i { width = .greatestFiniteMagnitude }
+        let store = NSTextStorage(attributedString: s), layout = NSLayoutManager(), box = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+        box.lineFragmentPadding = 0
+        layout.addTextContainer(box)
+        store.addLayoutManager(layout)
+        return found.map {
+            let glyphs = layout.glyphRange(forCharacterRange: NSRange($0, in: text), actualCharacterRange: nil)
+            return layout.boundingRect(forGlyphRange: glyphs, in: box).offsetBy(dx: f.minX, dy: f.minY)
+        }
+    }
+
     static func draw(_ i: Item, _ r: LineResult?, dark: Bool, hideSource: Bool = false, in ctx: CGContext) {
         UIGraphicsPushContext(ctx)
         defer { UIGraphicsPopContext() }
@@ -51,7 +81,8 @@ enum ItemDrawing {
             if let f = s.fill { f.ui(dark: dark).setFill(); p.fill() }
             s.color.ui(dark: dark).setStroke()
             p.stroke()
-        case .graph, .image, .sticky, .tape, .unknown: break     // not made by this version
+        case .image: break      // drawn under the ink
+        case .graph, .sticky, .tape, .unknown: break     // not made by this version
         }
     }
     private static func path(_ s: PageShape) -> UIBezierPath {
@@ -61,9 +92,10 @@ enum ItemDrawing {
         case .oval: p = UIBezierPath(ovalIn: f)
         case .triangle:
             p = UIBezierPath()
-            p.move(to: CGPoint(x: f.midX, y: f.minY))
-            p.addLine(to: CGPoint(x: f.maxX, y: f.maxY))
-            p.addLine(to: CGPoint(x: f.minX, y: f.maxY))
+            let c = s.triangle.map(\.cg)
+            p.move(to: c[0])
+            p.addLine(to: c[1])
+            p.addLine(to: c[2])
             p.close()
         case .line, .arrow:
             p = UIBezierPath()

@@ -58,33 +58,51 @@ public enum NotebookMath {
         return lines.map { solve($0.trimmingCharacters(in: .whitespacesAndNewlines), &env, degrees) }
     }
 
+    static func answer(_ v: Quantity) throws -> LineResult {
+        guard v.sureText() != nil else { throw MathError.notExact }
+        return .answer(v, exact: v.isPlain ? NumberText.fraction(v.value) : nil)
+    }
+
+    /// The names that have a value after these lines, for a column written below them.
+    public static func names(after lines: [String], degrees: Bool = false) -> [String: Quantity] {
+        var env: [String: Quantity] = [:]
+        for l in lines { _ = solve(l.trimmingCharacters(in: .whitespacesAndNewlines), &env, degrees) }
+        return env
+    }
+
     private static func solve(_ line: String, _ env: inout [String: Quantity], _ degrees: Bool) -> LineResult {
         if line.isEmpty { return .empty }
         guard let equals = line.firstIndex(of: "=") else { return .text }
         do {
             if line.hasSuffix("=") {
                 let v = try Expression(String(line.dropLast()), known: Set(env.keys)).value(env, degrees: degrees)
-                return .answer(v, exact: v.isPlain ? NumberText.fraction(v.value) : nil)
+                return try answer(v)
             }
             let name = line[..<equals].trimmingCharacters(in: .whitespaces)
             let source = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)
-            guard !name.isEmpty, name.allSatisfy({ $0.isASCII && $0.isLetter }) else { return .text }
-            if name == "to" || MathFunction(rawValue: name) != nil || Expression.constants[name] != nil {
+            // Letters, then maybe a number, as in v2.
+            let letters = String(name.prefix { $0.isASCII && $0.isLetter })
+            guard !letters.isEmpty, name.dropFirst(letters.count).allSatisfy({ $0.isASCII && $0.isNumber }) else { return .text }
+            if letters == "to" || MathFunction(rawValue: letters) != nil || Expression.constants[letters] != nil {
                 throw MathError.reserved(name)
             }
             // If this line fails, an older value must not be used below it.
-            env[name] = nil
+            // The line itself may still use it, as in x = x + 1.
+            let old = env.removeValue(forKey: name)
+            var above = env
+            above[name] = old
 
             if name == "y", env["x"] == nil {
-                let e = try Expression(source, known: Set(env.keys).union(["x"]))
+                let e = try Expression(source, known: Set(above.keys).union(["x"]))
                 if e.names.contains("x") {
-                    var trial = env
+                    var trial = above
                     trial["x"] = Quantity(0.7391)
                     do { _ = try e.value(trial, degrees: degrees) } catch let error as MathError where error.isGap {}
-                    return .function(GraphFunction(source: source, expression: e, values: env, degrees: degrees))
+                    return .function(GraphFunction(source: source, expression: e, values: above, degrees: degrees))
                 }
             }
-            let v = try Expression(source, known: Set(env.keys)).value(env, degrees: degrees)
+            let v = try Expression(source, known: Set(above.keys)).value(above, degrees: degrees)
+            guard v.sureText() != nil else { throw MathError.notExact }
             env[name] = v
             return .set(name: name, v)
         } catch let error as MathError {

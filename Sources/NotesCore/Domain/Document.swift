@@ -26,6 +26,17 @@ public struct PDFBackground: Hashable, Codable, Sendable {
     public init(file: FileID, page: Int) { self.file = file; self.page = page }
 }
 
+public enum PDFLinks {
+    /// Only the web and email. A PDF can come from anyone, so nothing else is opened.
+    public static func mayOpen(_ u: URL) -> Bool {
+        switch u.scheme?.lowercased() {
+        case "http", "https": u.host()?.isEmpty == false
+        case "mailto": true
+        default: false
+        }
+    }
+}
+
 public struct Page: Hashable, Codable, Sendable, Identifiable {
     public var id = PageID(), size: PageSize, paper: Paper, background: PDFBackground?, items: [Item] = []
     public init(size: PageSize = .letter, paper: Paper = Paper(), background: PDFBackground? = nil) {
@@ -72,5 +83,7 @@ public struct Manifest: Hashable, Codable, Sendable, Identifiable {
     public var pages: [PageRef] = []
     public var trashed: [TrashedPage] = []
     public var files: [FileRef] = []
+    /// Nil in documents from before there were recordings.
+    public var recordings: [Recording]?
     public init(title: String, date: Date) { self.title = title; created = date; modified = date }
 }

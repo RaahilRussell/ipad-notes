@@ -1,6 +1,9 @@
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 
-/// SHA-256, written out because Apple's version is not on Windows, where the tests run.
+/// SHA-256. Apple's version is many times faster. The one written out here is for Windows, where the tests also run.
 public enum SHA256 {
     private static let k: [UInt32] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -10,6 +13,13 @@ public enum SHA256 {
     ]
 
     public static func hash(_ data: Data) -> Data {
+        #if canImport(CryptoKit)
+        Data(CryptoKit.SHA256.hash(data: data))
+        #else
+        slowHash(data)
+        #endif
+    }
+    static func slowHash(_ data: Data) -> Data {
         var h: [UInt32] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]
         var tail = [UInt8](data.suffix(data.count % 64))
         let whole = data.count - tail.count
@@ -49,6 +59,7 @@ public enum SHA256 {
 /// Data with its own checksum in front, so damage is always noticed.
 enum Sealed {
     private static let mark = Data("SEAL1".utf8)
+    static func isSealed(_ data: Data) -> Bool { data.prefix(mark.count) == mark }
     static func close(_ data: Data) -> Data { mark + SHA256.hash(data) + data }
     static func open(_ data: Data) -> Data? {
         let start = mark.count + 32

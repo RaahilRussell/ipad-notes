@@ -4,16 +4,18 @@ import UniformTypeIdentifiers
 
 struct LibraryScreen: View {
     @Environment(AppState.self) private var app
-    @State private var shelf = Shelf.all
+    private var shelf: Shelf { get { app.shelf } nonmutating set { app.shelf = newValue } }
     @AppStorage("sort") private var sort = SortOrder.edited.rawValue
     @State private var query = ""
-    @State private var showsSidebar = true
+    private var showsSidebar: Bool { get { app.showsShelves } nonmutating set { app.showsShelves = newValue } }
+    @State private var overlaysSidebar = false
     @State private var sheet: Sheet?
     @State private var importing = false
     @State private var isBusy = false
     @State private var asking: Question?
     @State private var text = ""
     @State private var deleting: [DocumentID] = []
+    @State private var removing: Folder?
 
     enum Sheet: Int, Identifiable { case notebook, settings; var id: Int { rawValue } }
     enum Question: Hashable { case rename(DocumentID), folder(FolderID?), renameFolder(FolderID) }
@@ -22,9 +24,19 @@ struct LibraryScreen: View {
     private var folder: FolderID? { if case .folder(let f) = shelf { f } else { nil } }
 
     var body: some View {
-        HStack(spacing: 0) {
-            if showsSidebar { sidebar.frame(width: Theme.sidebar).background(Theme.panel) }
-            main
+        GeometryReader { g in
+            // In a narrow window the sidebar lies over the notes, and choosing something puts it away.
+            let narrow = g.size.width < 700
+            ZStack(alignment: .leading) {
+                HStack(spacing: 0) {
+                    if showsSidebar, !narrow { sidebar.frame(width: Theme.sidebar).background(Theme.panel) }
+                    main(narrow)
+                }
+                if overlaysSidebar, narrow {
+                    Color.black.opacity(0.25).ignoresSafeArea().onTapGesture { overlaysSidebar = false }.accessibilityLabel("Close Sidebar").accessibilityAddTraits(.isButton)
+                    sidebar.frame(width: min(Theme.sidebar, g.size.width - 60)).background(Theme.panel).transition(.move(edge: .leading))
+                }
+            }
         }
         .foregroundStyle(Theme.text)
         .sheet(item: $sheet) { s in
@@ -48,6 +60,10 @@ struct LibraryScreen: View {
                             isPresented: Binding { !deleting.isEmpty } set: { if !$0 { deleting = [] } }, titleVisibility: .visible) {
             Button("Delete Forever", role: .destructive) { let list = deleting; Task { for d in list { await app.model.deleteForever(d) } } }
         } message: { Text("This cannot be undone. Backups made earlier still have it for a while.") }
+        .confirmationDialog("Delete the folder “\(removing?.name ?? "")”?", isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } }, titleVisibility: .visible, presenting: removing) { f in
+            Button("Delete Folder", role: .destructive) { remove(f) }
+        } message: { _ in Text("Its notes go to the Trash. Folders inside it are deleted too.") }
+        .onAppear { if let f = folder, library.folder(f) == nil { shelf = .all } }
     }
 
     // MARK: Sidebar
@@ -75,7 +91,7 @@ struct LibraryScreen: View {
         library.folders(in: parent).flatMap { [($0, depth)] + tree($0.id, depth + 1) }
     }
     private func row(_ name: String, _ symbol: String, _ s: Shelf, color: Color = Theme.text, indent: Int = 0) -> some View {
-        Button { shelf = s; query = "" } label: {
+        Button { shelf = s; query = ""; overlaysSidebar = false } label: {
             HStack { Image(systemName: symbol).foregroundStyle(color).frame(width: 26); Text(name).lineLimit(1); Spacer() }
                 .padding(.leading, 12 + CGFloat(min(indent, 6)) * 16).frame(minHeight: 44)
                 .background(shelf == s ? Theme.accent.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: Theme.corner)).contentShape(Rectangle())
@@ -86,35 +102,44 @@ struct LibraryScreen: View {
         Button("Rename", systemImage: "pencil") { ask(.renameFolder(f.id), f.name) }
         Menu("Move Into") {
             Button("Top Level") { app.model.changeLibrary { $0.moveFolder(f.id, into: nil) } }
-            ForEach(library.folders.filter { $0.id != f.id }) { o in Button(o.name) { app.model.changeLibrary { $0.moveFolder(f.id, into: o.id) } } }
+            let own = inside(f.id)
+            ForEach(library.folders.filter { !own.contains($0.id) }) { o in Button(o.name) { app.model.changeLibrary { $0.moveFolder(f.id, into: o.id) } } }
         }
         Button("Delete Folder", systemImage: "trash", role: .destructive) {
-            let had = library.documents(on: .all).count
-            app.model.changeLibrary { $0.removeFolder(f.id, date: Date()) }
-            let moved = had - library.documents(on: .all).count
-            if moved > 0 { app.model.notice = "Folder deleted. \(moved) document\(moved == 1 ? " is" : "s are") in the Trash." }
-            if let now = folder, library.folder(now) == nil { shelf = .all }
+            // Nothing is lost with an empty one.
+            if library.documents(on: .folder(f.id)).isEmpty, library.folders(in: f.id).isEmpty { remove(f) } else { removing = f }
         }
     }
+    private func remove(_ f: Folder) {
+        let had = library.documents(on: .all).count
+        app.model.changeLibrary { $0.removeFolder(f.id, date: Date()) }
+        let moved = had - library.documents(on: .all).count
+        if moved > 0 { app.model.notice = "Folder deleted. \(moved) document\(moved == 1 ? " is" : "s are") in the Trash." }
+        if let now = folder, library.folder(now) == nil { shelf = .all }
+    }
+    /// The folder itself and those inside it cannot hold it.
+    private func inside(_ f: FolderID) -> Set<FolderID> { library.folders(in: f).reduce([f]) { $0.union(inside($1.id)) } }
     @ViewBuilder private var status: some View {
         Group {
+            if app.backup.problem != nil { Label("Backup folder can't be reached", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.danger) } else {
             switch app.model.backupState {
             case .running: Label("Backing up…", systemImage: "arrow.triangle.2.circlepath")
             case .failed: Label("Last backup had a problem", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.danger)
             case .idle:
                 if let d = app.model.lastBackup { Label("Backed up \(d.formatted(.relative(presentation: .named)))", systemImage: "checkmark") } else { Label("Saved here. No backup yet", systemImage: "externaldrive") }
             }
+            }
         }.font(.footnote).foregroundStyle(Theme.small).padding(.horizontal, 12).padding(.vertical, 6)
     }
 
     // MARK: Main
 
-    private var main: some View {
+    private func main(_ narrow: Bool) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
-                IconButton(name: "Sidebar", symbol: "sidebar.left", tint: Theme.text) { withAnimation(.easeOut(duration: 0.2)) { showsSidebar.toggle() } }
-                Spacer()
-                TextField("Search", text: $query).textFieldStyle(.roundedBorder).frame(maxWidth: 280)
+                IconButton(name: "Sidebar", symbol: "sidebar.left", tint: Theme.text) { withAnimation(.easeOut(duration: 0.2)) { if narrow { overlaysSidebar.toggle() } else { showsSidebar.toggle() } } }
+                if !narrow { Spacer() }
+                TextField("Search", text: $query).textFieldStyle(.roundedBorder).frame(maxWidth: narrow ? .infinity : 280)
                 Menu { Picker("Sort", selection: $sort) { Text("Last Edited").tag(SortOrder.edited.rawValue); Text("Created").tag(SortOrder.created.rawValue); Text("Name").tag(SortOrder.name.rawValue) } } label: {
                     Image(systemName: "arrow.up.arrow.down").frame(width: 44, height: 44)
                 }.accessibilityLabel("Sort")
@@ -123,11 +148,11 @@ struct LibraryScreen: View {
                     Button("Notebook…", systemImage: "book.closed") { sheet = .notebook }
                     Button("Import PDF…", systemImage: "doc.richtext") { importing = true }
                     Button("Folder…", systemImage: "folder.badge.plus") { ask(.folder(folder), "") }
-                } label: { Label("New", systemImage: "plus").bold().padding(.horizontal, 6).frame(minHeight: 32) } primaryAction: { Task { await app.quickNote(in: folder) } }
-                    .menuStyle(.button).buttonStyle(.borderedProminent)
+                } label: { Label("New", systemImage: "plus").bold().padding(.horizontal, 6).frame(minHeight: 32).fixedSize() } primaryAction: { Task { await app.quickNote(in: folder) } }
+                    .menuStyle(.button).mainButton().accessibilityHint("Hold for a notebook, PDF or folder.")
             }
             if query.trimmingCharacters(in: .whitespaces).isEmpty { shelfView } else { SearchResults(query: query) }
-        }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }.padding(narrow ? 14 : 20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
     private var title: String {
         switch shelf {
@@ -145,8 +170,9 @@ struct LibraryScreen: View {
             Spacer()
             if shelf == .trash, !docs.isEmpty { Button("Empty Trash…", role: .destructive) { deleting = docs.map(\.id) } }
         }
+        if shelf == .all { FolderOffer() }
         if docs.isEmpty, folders.isEmpty {
-            Text(shelf == .trash ? "Trash is empty. Notes stay here until you delete them." : shelf == .favorites ? "Star a note to find it here." : "No notes here yet. Tap New to start one.")
+            Text(shelf == .trash ? "Trash is empty. Notes stay here until you delete them." : shelf == .favorites ? "Star a note to find it here." : "No notes here yet. Tap New to start one. Hold it for a notebook, PDF or folder.")
                 .foregroundStyle(Theme.small)
         }
         ScrollView {
@@ -167,7 +193,7 @@ struct LibraryScreen: View {
             }.buttonStyle(.plain).accessibilityLabel(e.title).contextMenu { menu(e) }
             Menu { menu(e) } label: {
                 HStack(spacing: 4) { Text(e.title).lineLimit(1); Image(systemName: "chevron.down").font(.caption2) }.font(.subheadline.weight(.medium)).foregroundStyle(Theme.text).frame(minHeight: 32)
-            }.accessibilityLabel("Options for \(e.title)")
+            }.accessibilityLabel(Text(verbatim: "Options for " + e.title))
             Text("\(e.pages) page\(e.pages == 1 ? "" : "s") · \(e.modified.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(Theme.small).lineLimit(1)
         }
     }
@@ -238,10 +264,12 @@ struct NewNotebookSheet: View {
                 CoverView(title: name.isEmpty ? "New Notebook" : name, cover: chosen).frame(width: 170).padding(.top, 24)
                 Form {
                     TextField("Name", text: $name)
-                    LabeledContent("Cover") {
+                    // Not LabeledContent: that makes one thing of the row for VoiceOver, and the colors cannot be reached.
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Cover").padding(.top, 6)
                         HStack(spacing: 4) {
                             ForEach(Theme.covers.indices, id: \.self) { i in
-                                Button { cover = i } label: { Circle().fill(RGBA(hex: Theme.covers[i]).color).frame(width: 24, height: 24).padding(3).overlay { Circle().stroke(i == cover ? Theme.accent : .clear, lineWidth: 2) }.frame(minHeight: 44) }
+                                Button { cover = i } label: { Circle().fill(RGBA(hex: Theme.covers[i]).color).frame(width: 24, height: 24).padding(3).overlay { Circle().stroke(i == cover ? Theme.accent : .clear, lineWidth: 2) }.frame(minHeight: 44).contentShape(Rectangle()) }
                                     .buttonStyle(.plain).accessibilityLabel(CoverView.names[i]).accessibilityAddTraits(i == cover ? .isSelected : [])
                             }
                         }

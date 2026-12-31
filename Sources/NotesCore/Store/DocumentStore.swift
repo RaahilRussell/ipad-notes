@@ -30,15 +30,29 @@ public struct OpenedDocument: Sendable {
     public var source: Source
     /// Made by a newer version of the app.
     public var isReadOnly: Bool
+    /// The checksum of the list as it was read, in a folder that other apps can change.
+    var mark: String?
 }
 
 /// Reads and writes one document's folder. Use it from one place at a time.
 public struct DocumentStore: Sendable {
     public let disk: any Disk
     public let id: DocumentID
-    public init(disk: any Disk, id: DocumentID) { self.disk = disk; self.id = id }
+    private let place: String
+    public init(disk: any Disk, id: DocumentID) { self.init(disk: disk, id: id, place: "Documents") }
+    private init(disk: any Disk, id: DocumentID, place: String) { self.disk = disk; self.id = id; self.place = place }
 
-    var folder: String { "Documents/\(id)" }
+    /// Where new documents are put together. Nothing looks for notes here, so one that is cut off never shows up half made.
+    static let making = "Making"
+    static func waiting(disk: any Disk, id: DocumentID, in place: String = making) -> DocumentStore { DocumentStore(disk: disk, id: id, place: place) }
+    /// Moves a finished document from the waiting folder into the library, in one step.
+    func moveIn() throws -> DocumentStore {
+        let to = DocumentStore(disk: disk, id: id)
+        try disk.move(folder, to: to.folder)
+        return to
+    }
+
+    var folder: String { "\(place)/\(id)" }
     private var main: String { folder + "/manifest.json" }
     private var previous: String { folder + "/manifest.previous.json" }
     private var history: String { folder + "/history" }
@@ -65,9 +79,11 @@ public struct DocumentStore: Sendable {
     }
 
     public func open() throws -> OpenedDocument {
+        // Taken first: a change right after it is noticed at the next save.
+        let mark = disk.isShared ? listMark() : nil
         for (path, source) in [(main, OpenedDocument.Source.current), (previous, .previous)] {
             switch try look(path) {
-            case .good(let m): return OpenedDocument(manifest: try source == .current ? m : pastEverySavedFile(m), source: source, isReadOnly: false)
+            case .good(let m): return OpenedDocument(manifest: try source == .current ? m : pastEverySavedFile(m), source: source, isReadOnly: false, mark: source == .current ? mark : nil)
             case .newer(let m): return OpenedDocument(manifest: m, source: source, isReadOnly: true)
             case .bad, .none: continue
             }
@@ -81,7 +97,7 @@ public struct DocumentStore: Sendable {
     }
 
     /// After going back to an older list, new saves must not write over newer page files.
-    private func pastEverySavedFile(_ m: Manifest) throws -> Manifest {
+    func pastEverySavedFile(_ m: Manifest) throws -> Manifest {
         var m = m
         do {
             for p in try disk.listIfPresent(folder + "/pages") {
@@ -116,11 +132,29 @@ public struct DocumentStore: Sendable {
                 guard parts.count == 2, let f = FileID(parts[0]) else { return nil }
                 return FileRef(id: f, type: parts[1], name: "Recovered file")
             }
+            // When each was recorded is lost, but it can still be played.
+            let sounds = try m.files.filter { $0.type == "aac" }.compactMap { f in
+                try disk.readIfPresent(filePath(f)).map { Recording(name: "Recovered recording", pieces: [.init(file: f.id, seconds: AACFrames.seconds(AACFrames.count($0).frames), last: 0)]) }
+            }
+            if !sounds.isEmpty { m.recordings = sounds }
             return try pastEverySavedFile(m)
         } catch let e as DiskError { throw StoreError.unreadable("\(e)") }
     }
 
     private func number(_ file: String) -> Int? { file.split(separator: ".").first.flatMap { Int($0) } }
+
+    /// Made with one tap. The mark stays out of backups, so a note that was restored on purpose is never taken for one.
+    private var quickMark: String { folder + "/quick" }
+    func markQuick() { try? disk.write(Data(), to: quickMark) }
+    /// True only for a one-tap note that is exactly as it was made. Any doubt, or any other file in its folder, means no.
+    func isUnusedQuickNote() -> Bool {
+        guard case .good(let m)? = try? look(main), m.revision == 1, m.pages.count == 1, m.trashed.isEmpty, m.files.isEmpty, m.pages[0].ink == nil,
+              let page = try? readPage(m.pages[0].id, 1), page.items.isEmpty, page.background == nil,
+              let all = try? disk.listIfPresent(folder), Set(all) == ["manifest.json", "pages", "quick"],
+              let kept = try? disk.listIfPresent(folder + "/pages"), kept == ["\(page.id)"],
+              let files = try? disk.listIfPresent(pages(page.id)), files == ["1.json"] else { return false }
+        return true
+    }
 
     // MARK: Pages
 
@@ -160,6 +194,15 @@ public struct DocumentStore: Sendable {
         } catch { return .unreadable("\(error)") }
     }
 
+    /// The PDF page behind a page, without reading its ink. Throws if the page cannot be read.
+    func background(_ ref: PageRef) throws -> PDFBackground? {
+        if let p = try readPage(ref.id, ref.revision) { return p.background }
+        switch load(ref) {
+        case .ready(let c), .older(let c): return c.page.background
+        case .damaged, .unreadable: throw StoreError.unreadable("A page could not be read")
+        }
+    }
+
     // MARK: Save
 
     /// Saves changed pages, then swaps in the new list. Returns the list as saved.
@@ -173,7 +216,7 @@ public struct DocumentStore: Sendable {
         func updated(_ old: PageRef) throws -> PageRef {
             guard let c = changed[old.id] else { return old }
             var ref = old
-            try disk.writeChecked(try Coding.encode(c.page), to: pageFile(ref.id, revision))
+            try disk.writeChecked(try Coding.file(c.page), to: pageFile(ref.id, revision))
             ref.revision = revision
             if inkChanged.contains(ref.id) {
                 if let ink = c.ink {
@@ -187,11 +230,13 @@ public struct DocumentStore: Sendable {
         for i in m.trashed.indices { m.trashed[i].page = try updated(manifest.trashed[i].page) }
 
         // Keep the old list only if it is good. A bad one must not replace a good spare.
-        if let old = try disk.readIfPresent(main), let decoded = try? Coding.decode(Manifest.self, old) {
-            guard decoded.format <= Manifest.currentFormat else { throw StoreError.readOnly }
-            try disk.swapIn(old, at: previous)
+        if let old = try disk.readIfPresent(main) {
+            if let decoded = try? Coding.decode(Manifest.self, old) {
+                guard decoded.format <= Manifest.currentFormat else { throw StoreError.readOnly }
+                try disk.swapIn(old, at: previous)
+            } else { try disk.setAside(old, from: main) }
         }
-        try disk.swapIn(try Coding.encode(m), at: main)
+        try disk.swapIn(try Coding.file(m), at: main)
         return m
     }
 
@@ -213,13 +258,37 @@ public struct DocumentStore: Sendable {
         return nil
     }
     /// Keeps the saved document as a version you can go back to. The oldest go once there are more than `limit`.
-    public func keepVersion(limit: Int = 30) throws {
+    /// With `apart`, there is about one for each such stretch of time: until it is over, the newest one is replaced.
+    /// It is replaced only if nothing in it was taken out since. Otherwise both stay, whatever the time.
+    public func keepVersion(limit: Int = 30, apart: TimeInterval = 0, holds: (Data, Data) -> Bool = { $0.count >= $1.count }) throws {
         guard case .good(let m) = try look(main) else { return }
         var all = try versions()
         guard all.last != m.revision else { return }
-        try disk.swapIn(try Coding.encode(m), at: "\(history)/\(m.revision).json")
+        var replaced: Int?
+        if apart > 0, let n = all.last, let last = try version(n) {
+            let before = try all.dropLast().last.flatMap { try version($0) }?.modified ?? m.created
+            if abs(last.modified.timeIntervalSince(before)) < apart, try has(m, allOf: last, holds) { replaced = n }
+        }
+        try disk.swapIn(try Coding.file(m), at: "\(history)/\(m.revision).json")
+        if let replaced { try removeVersion(replaced); all.removeLast() }
         all.append(m.revision)
         for n in all.dropLast(limit) { try removeVersion(n) }
+    }
+    /// Whether every page and file is still there, with at least as much on each page. If in doubt, no.
+    private func has(_ m: Manifest, allOf old: Manifest, _ holds: (Data, Data) -> Bool) throws -> Bool {
+        guard Set(old.files).isSubset(of: m.files) else { return false }
+        let now = Dictionary(m.pages.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for o in old.pages {
+            guard let n = now[o.id] else { return false }
+            if o.ink != n.ink, let a = o.ink {
+                guard let b = n.ink, let was = try readInk(o.id, a), let ink = try readInk(o.id, b), holds(ink, was) else { return false }
+            }
+            if o.revision != n.revision {
+                guard let was = try readPage(o.id, o.revision), let page = try readPage(o.id, n.revision) else { return false }
+                guard page.paper == was.paper, page.background == was.background, was.items.allSatisfy(page.items.contains) else { return false }
+            }
+        }
+        return true
     }
     public func removeVersion(_ n: Int) throws { try disk.remove("\(history)/\(n).json") }
 
@@ -233,7 +302,8 @@ public struct DocumentStore: Sendable {
 
     /// Removes files nothing uses. Does nothing at all if any list cannot be read. Returns what went.
     @discardableResult
-    public func cleanUp() throws -> [String] {
+    /// While the document is open, pages and pictures that were taken out stay, because redo can bring them back.
+    public func cleanUp(whileOpen: Bool = false) throws -> [String] {
         guard case .good(let current) = try look(main) else { return [] }
         var lists = [current]
         switch try look(previous) {
@@ -246,11 +316,23 @@ public struct DocumentStore: Sendable {
             lists.append(m)
         }
         let needed = Set(lists.flatMap(files))
+        let refs = Dictionary((current.pages + current.trashed.map(\.page)).map { ($0.id.description, $0) }, uniquingKeysWith: { a, _ in a })
         var extra: [String] = []
         for p in try disk.listIfPresent(folder + "/pages") {
-            for f in try disk.listIfPresent("\(folder)/pages/\(p)") { extra.append("\(folder)/pages/\(p)/\(f)") }
+            let all = try disk.listIfPresent("\(folder)/pages/\(p)")
+            var spare: Set<String> = []
+            if whileOpen, refs[p] == nil { continue }
+            // Also keep the copy before the current one, in case the current one is damaged.
+            if let r = refs[p] {
+                for (end, n) in [(".json", r.revision), (".ink", r.ink ?? Int.max)] {
+                    if let k = all.filter({ $0.hasSuffix(end) }).compactMap(number).filter({ $0 < n }).max() { spare.insert("\(k)\(end)") }
+                }
+            }
+            // In a shared folder, a file newer than the list may be from an app that is still saving.
+            for f in all where !spare.contains(f) && !(disk.isShared && (number(f) ?? .max) > current.revision) { extra.append("\(folder)/pages/\(p)/\(f)") }
         }
-        for f in try disk.listIfPresent(folder + "/files") { extra.append("\(folder)/files/\(f)") }
+        // In a shared folder, another copy of the app may have added a file that its list does not name yet.
+        if !whileOpen, !disk.isShared { for f in try disk.listIfPresent(folder + "/files") { extra.append("\(folder)/files/\(f)") } }
         extra.removeAll { needed.contains($0) }
         for f in extra { try disk.remove(f) }
         return extra

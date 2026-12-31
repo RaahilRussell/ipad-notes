@@ -9,6 +9,8 @@ public struct Folder: Hashable, Codable, Sendable, Identifiable {
 public struct Entry: Hashable, Codable, Sendable, Identifiable {
     public var id: DocumentID, title: String, cover: Cover, pages: Int, created: Date, modified: Date
     public var folder: FolderID?, isFavorite = false, trashed: Date?
+    /// The page that was showing when it was last left.
+    public var place: PageID?
     public init(_ m: Manifest, folder: FolderID? = nil) {
         id = m.id; title = m.title; cover = m.cover; pages = m.pages.count; created = m.created; modified = m.modified
         self.folder = folder
@@ -23,17 +25,26 @@ public struct Library: Hashable, Codable, Sendable {
     public var format = Library.currentFormat
     public private(set) var folders: [Folder] = []
     public private(set) var entries: [DocumentID: Entry] = [:]
+    /// Notes deleted for good, on purpose. Backups may let go of these, but not of notes that are merely not here.
+    public private(set) var deleted: [DocumentID: Date] = [:]
+    /// Notes in the list whose files are not here, perhaps not yet. What was known of them comes back with them.
+    private(set) var away: [DocumentID: Entry] = [:]
     public init() {}
 
-    private enum Key: String, CodingKey { case format, folders, entries }
+    private enum Key: String, CodingKey { case format, folders, entries, deleted, away }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
         format = try c.decode(Int.self, forKey: .format)
         folders = try c.decode([Folder].self, forKey: .folders)
         entries = Dictionary(try c.decode([Entry].self, forKey: .entries).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        deleted = Dictionary((try c.decodeIfPresent([Gone].self, forKey: .deleted) ?? []).map { ($0.id, $0.date) }, uniquingKeysWith: { a, _ in a })
+        away = Dictionary((try c.decodeIfPresent([Entry].self, forKey: .away) ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     }
+    private struct Gone: Codable { var id: DocumentID, date: Date }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: Key.self)
+        if !deleted.isEmpty { try c.encode(deleted.map { Gone(id: $0.key, date: $0.value) }.sorted { $0.id.description < $1.id.description }, forKey: .deleted) }
+        if !away.isEmpty { try c.encode(away.values.sorted { $0.id.description < $1.id.description }, forKey: .away) }
         try c.encode(format, forKey: .format)
         try c.encode(folders, forKey: .folders)
         try c.encode(entries.values.sorted { $0.id.description < $1.id.description }, forKey: .entries)
@@ -64,11 +75,15 @@ public struct Library: Hashable, Codable, Sendable {
 
     /// Adds or refreshes a document, keeping its folder and star.
     public mutating func update(_ m: Manifest) {
-        var e = Entry(m, folder: entries[m.id]?.folder)
-        e.isFavorite = entries[m.id]?.isFavorite ?? false
-        e.trashed = entries[m.id]?.trashed
+        let old = entries[m.id] ?? away[m.id]
+        var e = Entry(m, folder: old?.folder.flatMap { folder($0) == nil ? nil : $0 })
+        e.isFavorite = old?.isFavorite ?? false
+        e.trashed = old?.trashed
+        e.place = old?.place
+        away[m.id] = nil
         entries[m.id] = e
     }
+    public mutating func setPlace(_ d: DocumentID, _ p: PageID) { entries[d]?.place = p }
     public mutating func setFavorite(_ d: DocumentID, _ on: Bool) { entries[d]?.isFavorite = on }
     public mutating func move(_ d: DocumentID, to f: FolderID?) {
         guard f == nil || folder(f!) != nil else { return }
@@ -83,7 +98,9 @@ public struct Library: Hashable, Codable, Sendable {
         entries[d] = e
     }
     /// Only forgets the document. The caller removes its files.
-    public mutating func forget(_ d: DocumentID) { entries[d] = nil }
+    public mutating func forget(_ d: DocumentID) { entries[d] = nil; away[d] = nil; deleted[d] = Date() }
+    /// Its files are not there, and nobody asked for that.
+    mutating func drop(_ d: DocumentID) { if let e = entries.removeValue(forKey: d) { away[d] = e } }
 
     public mutating func add(_ f: Folder) {
         guard folder(f.id) == nil else { return }
@@ -128,7 +145,9 @@ public struct Library: Hashable, Codable, Sendable {
         for var e in wanted {
             if let f = e.folder, folder(f) == nil { e.folder = nil }
             entries[e.id] = e
+            away[e.id] = nil
         }
+        for d in documents { deleted[d] = nil }
     }
 }
 
@@ -151,23 +170,30 @@ public struct LibraryStore: Sendable {
                 found = true
             }
             var problems: [Problem] = []
-            let here = try disk.listIfPresent("Documents").compactMap { DocumentID($0) }
+            let here = Set(try disk.listIfPresent("Documents").compactMap { DocumentID($0) })
             for d in here where library.entries[d] == nil {
                 do { library.update(try DocumentStore(disk: disk, id: d).open().manifest) }
                 catch StoreError.notFound { continue }
                 catch { problems.append(Problem(document: d, reason: "\(error)")) }
             }
-            for d in library.entries.keys where !here.contains(d) { library.forget(d) }
+            for d in library.entries.keys where !here.contains(d) { library.drop(d) }
             return (library, problems)
         } catch let e as DiskError { throw StoreError.unreadable("\(e)") }
     }
 
-    public func save(_ l: Library) throws {
-        if let old = try disk.readIfPresent(Self.main), let decoded = try? Coding.decode(Library.self, old) {
-            guard decoded.format <= Library.currentFormat else { throw StoreError.readOnly }
-            try disk.swapIn(old, at: Self.spare)
+    /// Returns what it wrote. Given back as `last`, that need not be checked again, which takes a while for a big library.
+    @discardableResult
+    public func save(_ l: Library, last: Data? = nil) throws -> Data {
+        if let old = try disk.readIfPresent(Self.main) {
+            if old == last { try disk.swapIn(old, at: Self.spare) }
+            else if let decoded = try? Coding.decode(Library.self, old) {
+                guard decoded.format <= Library.currentFormat else { throw StoreError.readOnly }
+                try disk.swapIn(old, at: Self.spare)
+            } else { try disk.setAside(old, from: Self.main) }
         }
-        try disk.swapIn(try Coding.encode(l), at: Self.main)
+        let new = try Coding.file(l)
+        try disk.swapIn(new, at: Self.main)
+        return new
     }
     /// Deletes a document's files for good. Ask first.
     public func delete(_ d: DocumentID) throws { try disk.remove(DocumentStore(disk: disk, id: d).folder) }

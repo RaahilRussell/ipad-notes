@@ -12,7 +12,15 @@ private final class InstantTiledLayer: CATiledLayer {
 private final class PDFTiles: NSObject, CALayerDelegate {
     private let lock = NSLock()
     private var page: PDFPage?, size = CGSize.zero
-    func set(_ p: PDFPage?, _ s: CGSize) { lock.lock(); page = p; size = s; lock.unlock() }
+    /// True if that is something else than before.
+    func set(_ p: PDFPage?, _ s: CGSize) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if p === page, s == size { return false }
+        page = p
+        size = s
+        return true
+    }
     func draw(_ layer: CALayer, in ctx: CGContext) {
         lock.lock()
         let p = page, s = size
@@ -22,20 +30,32 @@ private final class PDFTiles: NSObject, CALayerDelegate {
     func action(for layer: CALayer, forKey event: String) -> CAAction? { NSNull() }
 }
 
+/// Draws the paper's lines sharply at any zoom, in tiles, away from the main thread.
+private final class LineTiles: NSObject, CALayerDelegate {
+    private let lock = NSLock()
+    private var look = PaperView.Look()
+    func set(_ l: PaperView.Look) { lock.lock(); look = l; lock.unlock() }
+    func draw(_ layer: CALayer, in ctx: CGContext) {
+        lock.lock()
+        let l = look
+        lock.unlock()
+        PaperDrawing.draw(l.paper, size: l.size, dark: l.dark, isPDF: l.isPDF, in: ctx)
+    }
+    func action(for layer: CALayer, forKey event: String) -> CAAction? { NSNull() }
+}
+
 /// The paper or PDF under the ink. Its bounds are in page units; the canvas scales it.
 final class PaperView: UIView {
-    override class var layerClass: AnyClass { InstantTiledLayer.self }
-
     struct Look: Equatable { var paper = Paper(), size = PageSize.letter, dark = false, isPDF = false }
     var look = Look() { didSet { if look != oldValue { redraw() } } }
     /// Screen points for one page unit when the page fits.
-    var fit: CGFloat = 1 { didSet { if fit != oldValue { showPDF(preview: false) } } }
+    var fit: CGFloat = 1 { didSet { if fit != oldValue { setNeedsLayout(); showPDF(preview: false) } } }
     var zoom: CGFloat = 1 { didSet { if zoom != oldValue { updateTiles() } } }
     private(set) var pdf: PDFPage?
     private var neighbors: [PDFPage] = []
 
-    private let lock = NSLock()
-    private var drawn = Look()          // the copy tiles are drawn from
+    /// The whole paper in one picture. It is always there, under the tiles, so a missing tile is never a page without lines.
+    private let whole = CALayer(), lines = InstantTiledLayer(), lineSource = LineTiles()
     private let picture = CALayer(), tiles = InstantTiledLayer(), tileSource = PDFTiles()
     private var ready: [(page: PDFPage, pixels: CGSize, image: CGImage)] = []
     private var working: Set<ObjectIdentifier> = []
@@ -45,7 +65,7 @@ final class PaperView: UIView {
         super.init(frame: frame)
         isOpaque = false
         isUserInteractionEnabled = false
-        for l in [layer as? CATiledLayer, tiles].compactMap({ $0 }) {
+        for l in [lines, tiles] {
             l.levelsOfDetail = 4
             l.levelsOfDetailBias = 3
             l.tileSize = CGSize(width: 512, height: 512)
@@ -54,20 +74,32 @@ final class PaperView: UIView {
         picture.isHidden = true
         tiles.delegate = tileSource
         tiles.isHidden = true
+        lines.delegate = lineSource
+        lines.needsDisplayOnBoundsChange = true
+        whole.contentsGravity = .resize
+        whole.minificationFilter = .trilinear      // thin lines stay even when the page is small
+        layer.addSublayer(whole)
+        layer.addSublayer(lines)
         layer.addSublayer(picture)
         layer.addSublayer(tiles)
         layer.shadowOpacity = 0.12
         layer.shadowRadius = 10
         layer.shadowOffset = CGSize(width: 0, height: 4)
+        redraw()
     }
     required init?(coder: NSCoder) { nil }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         quietly {
+            // As sharp as the layer of a view.
+            let sharp = max(traitCollection.displayScale, 1)
+            if lines.contentsScale != sharp { lines.contentsScale = sharp }
+            for l in [whole, lines] where l.frame != bounds { l.frame = bounds }
             picture.frame = bounds
             tiles.frame = bounds
         }
+        showWhole()
         layer.shadowPath = UIBezierPath(rect: bounds).cgPath
         updateTiles()
     }
@@ -78,18 +110,37 @@ final class PaperView: UIView {
         CATransaction.commit()
     }
     private func redraw() {
-        lock.lock()
-        drawn = look
-        lock.unlock()
-        setNeedsDisplay()
+        lineSource.set(look)
+        // Under everything, so that a PDF that is still being drawn is plain paper and not a hole.
+        layer.backgroundColor = (look.isPDF ? UIColor.white : PaperDrawing.background(look.paper.color, dark: look.dark)).cgColor
+        quietly { lines.isHidden = look.isPDF; whole.isHidden = look.isPDF }
+        // Tiles of another paper must not stay over the new one.
+        lines.contents = nil
+        if !look.isPDF { lines.setNeedsDisplay() }
+        setNeedsLayout()
     }
-
-    override func draw(_ rect: CGRect) {
-        guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        lock.lock()
-        let l = drawn
-        lock.unlock()
-        PaperDrawing.draw(l.paper, size: l.size, dark: l.dark, isPDF: l.isPDF, in: ctx)
+    /// Pages mostly have the same paper, so they share its picture.
+    private static let wholes: NSCache<NSString, CGImage> = { let c = NSCache<NSString, CGImage>(); c.countLimit = 3; return c }()
+    private var wholeKey = ""
+    /// Drawn before the page shows, unlike tiles, which come a moment later and leave gaps when the views around the page move.
+    private func showWhole() {
+        guard !look.isPDF, fit > 0, pixels.width > 1, pixels.height > 1 else { wholeKey = ""; whole.contents = nil; return }
+        let p = pixels, k = min(1, 4096 / max(p.width, p.height)), size = CGSize(width: max(1, (p.width * k).rounded()), height: max(1, (p.height * k).rounded()))
+        let key = "\(look) \(size)"
+        guard key != wholeKey else { return }
+        wholeKey = key
+        let image: CGImage? = Self.wholes.object(forKey: key as NSString) ?? { () -> CGImage? in
+            let f = UIGraphicsImageRendererFormat(), l = look
+            f.scale = 1
+            f.opaque = true
+            f.preferredRange = .standard
+            return UIGraphicsImageRenderer(size: size, format: f).image { c in
+                c.cgContext.scaleBy(x: size.width / l.size.cg.width, y: size.height / l.size.cg.height)
+                PaperDrawing.draw(l.paper, size: l.size, dark: l.dark, isPDF: false, in: c.cgContext)
+            }.cgImage
+        }()
+        if let image { Self.wholes.setObject(image, forKey: key as NSString) }
+        quietly { whole.contents = image }
     }
 
     // MARK: PDF
@@ -146,7 +197,8 @@ final class PaperView: UIView {
     }
     private func updateTiles() {
         let on = pdf != nil && zoom > fit * 1.01
-        tileSource.set(on ? pdf : nil, bounds.size)
+        // The layer itself makes sharper tiles when zooming. Starting over at every step of a pinch would draw the PDF again and again.
+        guard tileSource.set(on ? pdf : nil, bounds.size) else { return }
         quietly { tiles.isHidden = !on }
         if on { tiles.setNeedsDisplay() } else { tiles.contents = nil }
     }

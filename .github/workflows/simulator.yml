@@ -1,0 +1,58 @@
+# Runs the app on a 13-inch iPad simulator. Only when .github/simulator-request changes, because Mac minutes are few.
+# The first line of that file: which jobs to run, such as "pictures screens inside". Results are in the job's log.
+name: Simulator
+on:
+  push:
+    branches: [claude/project-thread-juy10f]
+    paths: [.github/simulator-request]
+permissions:
+  contents: read
+concurrency:
+  group: simulator
+  cancel-in-progress: true
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    outputs:
+      jobs: ${{ steps.p.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: p
+        run: echo "jobs=$(head -1 .github/simulator-request | tr ' ' '\n' | grep -E '^(pictures|screens|inside)$' | jq -Rsc 'split("\n")|map(select(.!=""))')" >> "$GITHUB_OUTPUT"
+  run:
+    needs: pick
+    if: needs.pick.outputs.jobs != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: ${{ fromJSON(needs.pick.outputs.jobs) }}
+    runs-on: macos-26
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run
+        timeout-minutes: 26
+        run: |
+          xcrun simctl list devices available | grep -i "13-inch" || true
+          only=()
+          if [ "${{ matrix.kind }}" = pictures ]; then
+            # Other pictures than all of them: lines such as "pictures UITests/PictureTests/testDark".
+            while read -r t; do only+=("-only-testing:$t"); done < <(grep "^pictures UITests" .github/simulator-request | cut -d' ' -f2)
+            [ ${#only[@]} = 0 ] && only=(-only-testing:UITests/PictureTests)
+            tools/test-app.sh screens "${only[@]}" || true
+          else
+            while read -r t; do only+=("-only-testing:$t"); done < <(grep "^${{ matrix.kind }} " .github/simulator-request | cut -d' ' -f2)
+            tools/test-app.sh ${{ matrix.kind }} ${only[@]+"${only[@]}"} || true
+          fi
+      - name: Results
+        if: always()
+        run: grep -hE "Test Case.*(passed|failed)|error:|Executed|PATTERN" build/test-*.log | cut -c1-400 | tail -400
+      - name: Pictures
+        if: always()
+        run: |
+          cd /tmp/notes-pictures 2>/dev/null || exit 0
+          for f in *.png; do sips -s format jpeg -s formatOptions 55 -Z 1366 "$f" --out "${f%.png}.jpg" >/dev/null; echo "PICTURE ${f%.png}"; base64 -i "${f%.png}.jpg" -b 4000 | sed 's/^/P64 /'; echo "PICTURE_END"; done

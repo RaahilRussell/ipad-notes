@@ -8,6 +8,7 @@ public struct DocumentEditor: Sendable {
         var order: [PageID]
         var trashed: [Trashed]
         var bookmarks: [PageID: String]
+        var all: Set<PageID> { Set(order + trashed.map(\.id)) }
     }
     enum Step: Hashable, Sendable {
         case page(PageID, before: Page, after: Page)
@@ -47,6 +48,8 @@ public struct DocumentEditor: Sendable {
     private var pages: [PageID: Page] = [:]
     private var inks: [PageID: InkID] = [:]
     private var undoList: [Change] = [], redoList: [Change] = []
+    /// What could be redone before the last group began. If the group ends up changing nothing, it comes back.
+    private var spareRedo: [Change] = []
     /// Given a name or cover by hand, so it is wanted even if blank.
     private var isNamed = false
     private var dirtyPages: Set<PageID> = [], dirtyInk: Set<PageID> = [], dirtyList = false
@@ -79,7 +82,7 @@ public struct DocumentEditor: Sendable {
     /// Ink the editor must still hold: on loaded pages, or needed to undo or redo.
     public var inksInUse: Set<InkID> {
         var out = Set(inks.values)
-        for c in undoList + redoList { for case .ink(_, let b, let a) in c.steps { out.formUnion([b, a].compactMap { $0 }) } }
+        for c in undoList + redoList + spareRedo { for case .ink(_, let b, let a) in c.steps { out.formUnion([b, a].compactMap { $0 }) } }
         return out
     }
 
@@ -91,21 +94,21 @@ public struct DocumentEditor: Sendable {
     }
 
     /// Frees a page's memory. Pages with unsaved changes or undo steps stay.
-    public mutating func unload(_ p: PageID) {
-        guard !dirtyPages.contains(p), !dirtyInk.contains(p) else { return }
-        for c in undoList + redoList {
+    public mutating func unload(_ p: PageID) { unload([p]) }
+    /// Many at once, because after adding a long PDF there are hundreds to look at.
+    public mutating func unload(_ list: Set<PageID>) {
+        var free = list.subtracting(dirtyPages).subtracting(dirtyInk)
+        for c in undoList + redoList + spareRedo {
             for s in c.steps {
+                if free.isEmpty { return }
                 switch s {
-                case .page(let q, _, _), .ink(let q, _, _): if p == q { return }
-                case .arrange(let b, let a):
-                    // Undoing or redoing this would need the whole page again.
-                    let was = b.order.contains(p) || b.trashed.contains { $0.id == p }, will = a.order.contains(p) || a.trashed.contains { $0.id == p }
-                    if was != will { return }
+                case .page(let q, _, _), .ink(let q, _, _): free.remove(q)
+                // Undoing or redoing this would need the whole page again.
+                case .arrange(let b, let a): free.subtract(b.all.symmetricDifference(a.all))
                 }
             }
         }
-        pages[p] = nil
-        inks[p] = nil
+        for p in free { pages[p] = nil; inks[p] = nil }
     }
 
     // MARK: Changing
@@ -174,11 +177,31 @@ public struct DocumentEditor: Sendable {
         // Steps that mention the page can no longer be undone or redone.
         undoList = []
         redoList = []
+        spareRedo = []
         dirtyList = true
     }
     public mutating func rename(_ title: String) { manifest.title = title; dirtyList = true; isNamed = true }
     public mutating func setCover(_ cover: Cover) { manifest.cover = cover; dirtyList = true; isNamed = true }
     public mutating func addFile(_ f: FileRef) { manifest.files.append(f); dirtyList = true }
+
+    mutating func removeFile(_ id: FileID) { manifest.files.removeAll { $0.id == id }; dirtyList = true }
+
+    // Recordings are not undo steps: undoing a word must not take a lecture away.
+    public var recordings: [Recording] { manifest.recordings ?? [] }
+    /// Adds a recording, or puts a changed one in its place.
+    public mutating func setRecording(_ r: Recording) {
+        var all = recordings
+        if let i = all.firstIndex(where: { $0.id == r.id }) { all[i] = r } else { all.append(r) }
+        manifest.recordings = all
+        dirtyList = true
+    }
+    public mutating func removeRecording(_ id: RecordingID) {
+        guard let r = recordings.first(where: { $0.id == id }) else { return }
+        let files = Set(r.pieces.map(\.file) + [r.transcript].compactMap { $0 }), left = recordings.filter { $0.id != id }
+        manifest.recordings = left.isEmpty ? nil : left
+        manifest.files.removeAll { files.contains($0.id) }
+        dirtyList = true
+    }
 
     private mutating func arrange(_ change: (inout Arrangement) -> Void) {
         var after = arrangement
@@ -190,13 +213,14 @@ public struct DocumentEditor: Sendable {
         let steps = steps.filter { !$0.changesNothing }
         guard !steps.isEmpty else { return }
         steps.forEach { apply($0) }
-        redoList = []
         if let group, let last = undoList.last, last.group == group, last.steps.count == 1, steps.count == 1,
            let joined = last.steps[0].joined(steps[0]) {
             undoList.removeLast()
-            if !joined.changesNothing { undoList.append(Change(steps: [joined], group: group)) }
+            if joined.changesNothing { (redoList, spareRedo) = (spareRedo, []) } else { undoList.append(Change(steps: [joined], group: group)) }
             return
         }
+        spareRedo = group == nil ? [] : redoList
+        redoList = []
         undoList.append(Change(steps: steps, group: group))
         if undoList.count > Self.undoLimit { undoList.removeFirst() }
     }
@@ -226,17 +250,23 @@ public struct DocumentEditor: Sendable {
     /// Returns the page to show, if one page changed.
     @discardableResult public mutating func undo() -> PageID? {
         guard let c = undoList.popLast() else { return nil }
+        let was = Set(arrangement.order)
+        spareRedo = []
         c.steps.reversed().forEach { apply($0.reversed) }
         redoList.append(Change(steps: c.steps, group: nil))
         endGroup()
-        return place(c)
+        return place(c) ?? back(was)
     }
     @discardableResult public mutating func redo() -> PageID? {
         guard let c = redoList.popLast() else { return nil }
+        let was = Set(arrangement.order)
+        spareRedo = []
         c.steps.forEach { apply($0) }
         undoList.append(c)
-        return place(c)
+        return place(c) ?? back(was)
     }
+    /// A page that has just come back, such as one out of the Trash.
+    private func back(_ was: Set<PageID>) -> PageID? { arrangement.order.first { !was.contains($0) } }
     private func place(_ c: Change) -> PageID? {
         for s in c.steps {
             switch s {
@@ -296,10 +326,10 @@ public struct DocumentEditor: Sendable {
         return m
     }
 
-    /// True for a new note nobody has written on. It can be removed when you leave.
+    /// True for a new note with nothing on it, even if something was written and undone. It can be removed when you leave.
     public var isUntouched: Bool {
-        guard !isNamed, arrangement.order.count == 1, arrangement.trashed.isEmpty, manifest.files.isEmpty, undoList.isEmpty, redoList.isEmpty,
+        guard !isNamed, arrangement.order.count == 1, arrangement.trashed.isEmpty, arrangement.bookmarks.isEmpty, manifest.files.isEmpty,
               let p = arrangement.order.first, let page = pages[p] else { return false }
-        return page.items.isEmpty && inks[p] == nil && refs[p]?.ink == nil && page.background == nil
+        return page.items.isEmpty && inks[p] == nil && page.background == nil && page.paper == manifest.paper && page.size == manifest.size
     }
 }

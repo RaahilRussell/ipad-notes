@@ -7,6 +7,6 @@ let package = Package(
     products: [.library(name: "NotesCore", targets: ["NotesCore"])],
     targets: [
         .target(name: "NotesCore"),
-        .testTarget(name: "NotesCoreTests", dependencies: ["NotesCore"]),
+        .testTarget(name: "NotesCoreTests", dependencies: ["NotesCore"], exclude: ["math-cases.tsv", "unit-cases.tsv"]),
     ]
 )

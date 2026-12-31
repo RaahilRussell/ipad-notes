@@ -58,6 +58,25 @@ private func note(_ s: String) -> Item { .sticky(StickyNote(frame: Rect(x: 0, y:
         #expect(!one.isUntouched)
     }
 
+    @Test func aLongFlatWordIsNotALine() {
+        for (w, h) in [(300.0, 20.0), (420, 24)] {
+            let word = (0...200).map { i -> Point in let t = Double(i) / 200; return Point(50 + t * w, 100 + sin(t * 40) * h / 2) }
+            #expect(Geometry.shape(from: word, width: 2, color: RGBA(hex: 0)) == nil)
+        }
+        let line = (0...100).map { Point(50 + Double($0) * 3, 100 + sin(Double($0) / 30) * 8) }
+        #expect(Geometry.shape(from: line, width: 2, color: RGBA(hex: 0))?.kind == .line)
+    }
+
+    @Test func theEraserTouchesOnlyTheLineOfAShape() {
+        let oval = Shape(kind: .oval, start: Point(0, 0), end: Point(200, 100), width: 2, color: RGBA(hex: 0))
+        #expect(oval.isTouched(by: [Point(100, -30), Point(100, 30)], reach: 4))
+        #expect(!oval.isTouched(by: [Point(80, 50), Point(120, 50)], reach: 4))
+        #expect(!oval.isTouched(by: [Point(300, 50), Point(320, 50)], reach: 4))
+        let line = Shape(kind: .line, start: Point(0, 0), end: Point(200, 0), width: 2, color: RGBA(hex: 0))
+        // A fast eraser leaves points far apart, on both sides of the line.
+        #expect(line.isTouched(by: [Point(100, -80), Point(103, 80)], reach: 4))
+    }
+
     @Test func undoAfterASaveKeepsNewFileNumbers() throws {
         var (e, p) = document()
         e.move(p[0], to: 1)
@@ -137,8 +156,11 @@ private func note(_ s: String) -> Item { .sticky(StickyNote(frame: Rect(x: 0, y:
 @Suite struct ToolTests {
     @Test func barFitsEveryWidth() {
         for width in stride(from: 320.0, through: 1400, by: 1) {
-            for tools in [Tool.finished, Tool.allCases] {
-                let b = BarLayout(width: width, tools: tools)
+            for (tools, hasHome) in [(Tool.finished, false), (Tool.allCases, false), (Tool.finished, true), (Tool.allCases, true)] {
+                let b = BarLayout(width: width, tools: tools, hasHome: hasHome)
+                #expect(b.left.contains(.home) == hasHome)
+                #expect(width < 496 || !b.missing.contains(.pages))
+                #expect(b.right.contains(.options), "the way to what is missing")
                 #expect(b.neededWidth <= width, "\(width)")
                 for t in [Tool.lasso, .writing, .eraser] { #expect(b.center.contains(.tool(t)), "\(width)") }
                 let shown = b.center.compactMap { if case .tool(let t) = $0 { t } else { nil } }
@@ -240,5 +262,17 @@ private func note(_ s: String) -> Item { .sticky(StickyNote(frame: Rect(x: 0, y:
                 #expect((g.lines.isEmpty && g.dots.isEmpty) == (style == .blank) || spacing > 30)
             }
         }
+    }
+
+    /// Settings from a version that did not know one of them.
+    @Test func olderSettingsAreKept() throws {
+        var t = ToolState()
+        t.eraserWidth = 33
+        t.fingerDraws = true
+        var old = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(t)) as? [String: Any])
+        old["answersInk"] = nil
+        let read = try #require(ToolState(saved: JSONSerialization.data(withJSONObject: old)))
+        #expect(read == t)
+        #expect(ToolState(saved: Data("no".utf8)) == nil)
     }
 }

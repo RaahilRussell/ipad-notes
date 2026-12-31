@@ -15,6 +15,8 @@ final class MemoryDisk: Disk, @unchecked Sendable {
     /// Power goes off during this many-th change from now.
     var cutAfter: Int?
     var failWrites = false
+    /// Like a folder that other apps can change.
+    var isShared = false
     private(set) var changes = 0
 
     init(_ files: [String: Data] = [:]) { self.files = files }

@@ -165,7 +165,8 @@ private func make(_ title: String, on disk: any Disk, text: String = "hello", at
         box.files[object] = Data("bad".utf8)
         #expect(try e.check(s) == [ink.key])
         let empty = MemoryDisk()
-        #expect(throws: BackupError.damaged([ink.key])) { try BackupEngine(library: empty, backup: box).restore(s) }
+        let r = try BackupEngine(library: empty, backup: box).restore(s)
+        #expect(r.damaged == [ink.key] && r.added.isEmpty)
         #expect(empty.files.isEmpty)
         _ = try e.run(now: t0 + day, full: true)
         #expect(try e.check(s).isEmpty)

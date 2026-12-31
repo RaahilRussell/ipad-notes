@@ -7,11 +7,16 @@ public actor DiskWorker {
     public func run<T: Sendable>(_ work: @Sendable () throws -> T) throws -> T { try work() }
 }
 
+/// Carries a value to the disk worker. Only for values that nothing changes afterwards.
+struct Carried<T>: @unchecked Sendable { let value: T }
+
 /// Turns the drawing app's own ink type into bytes and back.
 public struct InkCodec<Drawing> {
     public var decode: (Data) -> Drawing?
     public var encode: (Drawing) -> Data
-    public init(decode: @escaping (Data) -> Drawing?, encode: @escaping (Drawing) -> Data) { self.decode = decode; self.encode = encode }
+    /// Whether the first has everything that is in the second. Without it, only the sizes are compared.
+    public var holds: ((Drawing, Drawing) -> Bool)?
+    public init(decode: @escaping (Data) -> Drawing?, encode: @escaping (Drawing) -> Data, holds: ((Drawing, Drawing) -> Bool)? = nil) { self.decode = decode; self.encode = encode; self.holds = holds }
 }
 
 public enum PageState: Hashable, Sendable {
@@ -31,6 +36,14 @@ public final class DocumentSession<Drawing> {
     public private(set) var states: [PageID: PageState] = [:]
     public private(set) var saveState = SaveState.saved
     public private(set) var current: PageID
+    /// When scrolling through pages: those on screen. They stay in memory. Empty when one page shows at a time.
+    public private(set) var seen: Set<PageID> = []
+    @ObservationIgnored private var clear: Set<PageID> = []
+    /// Goes up each time a page is asked for, and not when scrolling reaches one.
+    public private(set) var jumps = 0
+    /// Page sizes met so far. They are not in the list of pages, so a page never loaded has the usual size for now.
+    @ObservationIgnored private var sizes: [PageID: PageSize] = [:]
+    @ObservationIgnored private let usualSize: PageSize
     public let source: OpenedDocument.Source
     public let isReadOnly: Bool
     /// True for a one-tap note. If nothing is written, it goes away when closed.
@@ -39,23 +52,48 @@ public final class DocumentSession<Drawing> {
     @ObservationIgnored public var isDrawing = false
     /// Called after each save.
     @ObservationIgnored public var onSave: ((Manifest) -> Void)?
+    /// Called before the document is closed, so that a recording can be finished.
+    @ObservationIgnored public var onClose: (() async -> Void)?
+    /// Called when another app's version was kept as a new note.
+    @ObservationIgnored var onOutside: ((Manifest) -> Void)?
 
     @ObservationIgnored public let store: DocumentStore
     @ObservationIgnored private let worker: DiskWorker
     @ObservationIgnored private let codec: InkCodec<Drawing>
     @ObservationIgnored private var inks: [InkID: Drawing] = [:]
     @ObservationIgnored private var clock = SaveClock()
+    /// What its files held when they were last read or written here. Only used in a folder that other apps can change.
+    @ObservationIgnored private var seenFiles = Seen()
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var saving: Task<Bool, Never>?
+    /// A PDF being added. Closing waits for it.
+    private var adding: Task<PageID?, Never>?
+    @ObservationIgnored private var addingFiles = 0
+    var isAddingFile: Bool { addingFiles > 0 || adding != nil }
+    /// The PDF page behind each page, once known. It never changes.
+    private var backgrounds: [PageID: PDFBackground?] = [:]
 
     public init(_ opened: OpenedDocument, store: DocumentStore, worker: DiskWorker, codec: InkCodec<Drawing>) {
         editor = DocumentEditor(opened.manifest)
+        usualSize = opened.manifest.size
         source = opened.source
         isReadOnly = opened.isReadOnly
         current = opened.manifest.pages.first?.id ?? PageID()
         self.store = store
         self.worker = worker
         self.codec = codec
+        if store.disk.isShared, opened.source == .current { seenFiles.list = opened.mark ?? store.mark(of: opened.manifest) }
+    }
+
+    /// The list was saved from elsewhere in this app, so it is not a change from outside.
+    func expect(_ m: Manifest) { if store.disk.isShared { seenFiles.list = store.mark(of: m) } }
+    /// Another app changed this note, and there is nothing of ours that would be lost by reading it again.
+    func isChangedOutside() async -> Bool {
+        // A recording going on belongs to this session, so the note is not read again under it.
+        guard store.disk.isShared, !isReadOnly, !isDrawing, !isAddingPDF, onClose == nil, !editor.hasUnsaved, saveState == .saved, saving == nil else { return false }
+        let store = store, seen = seenFiles, refs = (editor.order + editor.trashed).filter { editor.page($0) != nil }.compactMap { editor.ref($0) }
+        let changed = (try? await worker.run { store.hasGoodChange(since: seen, pages: refs) }) ?? false
+        return changed && !editor.hasUnsaved && saveState == .saved && saving == nil && !isDrawing && onClose == nil
     }
 
     private static func time() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -72,41 +110,98 @@ public final class DocumentSession<Drawing> {
     public func show(_ p: PageID) async {
         guard editor.order.contains(p) else { return }
         current = p
+        jumps += 1
         await load(p)
         guard current == p else { return }
-        let near = Set([p, neighbor(-1), neighbor(1)].compactMap { $0 })
-        for n in near { await load(n) }
+        await tidy()
+    }
+    public func size(of p: PageID) -> PageSize { editor.page(p)?.size ?? sizes[p] ?? usualSize }
+    /// Scrolling has moved. `showing` are the pages on screen, `clearly` those that show well enough not to scroll to them.
+    public func scrolled(to p: PageID, showing: Set<PageID>, clearly: Set<PageID>) {
+        let there = showing.intersection(editor.order)
+        clear = clearly.intersection(there)
+        if editor.order.contains(p), current != p { current = p }
+        guard seen != there else { return }
+        seen = there
+        if !there.isEmpty { Task { await tidy() } }
+    }
+    /// The person writes or taps on a page that is on screen. Nothing moves.
+    public func touched(_ p: PageID) { if seen.contains(p), current != p { current = p } }
+
+    /// Gets the pages around ready, and lets go of far ones.
+    private func tidy() async {
+        // Refresh after every suspension. Scrolling and page order can change during a load.
+        var tried: Set<PageID> = []
+        var keep: Set<PageID>
+        while true {
+            let page = current, order = editor.order
+            keep = seen
+            keep.insert(page)
+            if let i = order.firstIndex(of: page) {
+                if i > 0 { keep.insert(order[i - 1]) }
+                if i + 1 < order.count { keep.insert(order[i + 1]) }
+            }
+            guard let n = keep.first(where: { states[$0] == nil && !tried.contains($0) }) else { break }
+            tried.insert(n)
+            await load(n)
+        }
         // A running save may not be on disk yet, so wait for "saved" before freeing anything.
         guard saveState == .saved, !editor.hasUnsaved else { return }
-        for far in states.keys where !near.contains(far) && far != current && states[far]?.canEdit == true {
-            editor.unload(far)
-            if editor.page(far) == nil { states[far] = nil }
+        // On a copy, so that the screens hear of it once, and only if something went.
+        var far: Set<PageID> = []
+        for (id, state) in states where state.canEdit && !keep.contains(id) { far.insert(id) }
+        if !far.isEmpty {
+            var e = editor
+            far.forEach { sizes[$0] = e.page($0)?.size ?? sizes[$0] }
+            e.unload(far)
+            let gone = far.filter { e.page($0) == nil }
+            if !gone.isEmpty { editor = e; gone.forEach { states[$0] = nil } }
         }
-        dropUnusedInk()
+        if !inks.isEmpty { dropUnusedInk() }
     }
     public func retry(_ p: PageID) async {
         states[p] = nil
         await load(p)
     }
+    /// Loads that are running. Who asks for the same page waits for the same load, and does not go on without it.
+    private var loads: [PageID: Task<Void, Never>] = [:]
     private func load(_ p: PageID) async {
+        if let t = loads[p] { return await t.value }
+        guard states[p] == nil else { return }
+        let t = Task { await read(p); loads[p] = nil }
+        loads[p] = t
+        await t.value
+    }
+    private func read(_ p: PageID) async {
         guard states[p] == nil else { return }
         if editor.page(p) != nil { states[p] = .ready; return }
         guard let ref = editor.ref(p) else { return }
         states[p] = .loading
         let store = store
-        let result = (try? await worker.run { store.load(ref) }) ?? .unreadable("")
+        let decode = Carried(value: codec.decode)
+        // Ink is unpacked away from the screen too, because a full page takes a while.
+        let (result, drawing, marks) = (try? await worker.run { () -> (PageLoad, Carried<Drawing?>, [String: String]) in
+            let marks = store.disk.isShared ? store.marks(ref) : [:]
+            let r = store.load(ref)
+            switch r {
+            case .ready(let c), .older(let c): return (r, Carried(value: c.ink.flatMap(decode.value)), marks)
+            case .damaged, .unreadable: return (r, Carried(value: nil), marks)
+            }
+        }) ?? (.unreadable(""), Carried(value: nil), [:])
         guard editor.page(p) == nil else { states[p] = .ready; return }
+        seenFiles.files.merge(marks) { _, new in new }
         switch result {
-        case .ready(let c): accept(c, as: .ready)
-        case .older(let c): accept(c, as: .older)
+        case .ready(let c): accept(c, drawing.value, as: .ready)
+        case .older(let c): accept(c, drawing.value, as: .older)
         case .damaged: states[p] = .damaged
         case .unreadable(let why): states[p] = .unreadable(why)
         }
     }
-    private func accept(_ c: PageContent, as state: PageState) {
+    private func accept(_ c: PageContent, _ drawing: Drawing?, as state: PageState) {
+        sizes[c.page.id] = c.page.size
         var id: InkID?
-        if let data = c.ink {
-            guard let d = codec.decode(data) else { states[c.page.id] = .damaged; return }
+        if c.ink != nil {
+            guard let d = drawing else { states[c.page.id] = .damaged; return }
             id = InkID()
             inks[id!] = d
         }
@@ -130,7 +225,8 @@ public final class DocumentSession<Drawing> {
         var e = editor
         body(&e)
         editor = e
-        for p in editor.order where states[p] == nil && editor.page(p) != nil { states[p] = .ready }
+        let known = states      // read once, because this runs for every page after every stroke
+        for p in e.order where known[p] == nil && e.page(p) != nil { states[p] = .ready }
         if !editor.order.contains(current), !editor.order.isEmpty {
             // The page shown was removed: show the one now in its place.
             let next = editor.order[min(place, editor.order.count - 1)]
@@ -146,17 +242,80 @@ public final class DocumentSession<Drawing> {
         change { if let items { $0.editWithInk(p, ink: id, items) } else { $0.setInk(p, to: id) } }
         if inks.count > 150 { dropUnusedInk() }
     }
+    /// Keeps a picture with the document. Put it on a page afterwards.
+    public func addFile(_ data: Data, type: String, name: String) async -> FileRef? {
+        guard !isReadOnly else { return nil }
+        let store = store
+        addingFiles += 1
+        defer { addingFiles -= 1 }
+        guard let f = try? await worker.run({ try store.addFile(data, type: type, name: name) }) else { return nil }
+        change { $0.addFile(f) }
+        return f
+    }
+
+    // MARK: PDFs
+
+    public var isAddingPDF: Bool { adding != nil }
+    /// Adds a PDF's pages after a page, or at the end, as one undo step. Returns the first new page.
+    /// The file is written first, so a page never points to a file that is not there.
+    /// Undo leaves the file in the document's list, so cleaning up never takes what redo needs.
+    public func addPDF(_ data: Data, name: String, sizes: [PageSize], after p: PageID?) async -> PageID? {
+        guard !isReadOnly, adding == nil, !sizes.isEmpty else { return nil }
+        let store = store
+        let t = Task { () -> PageID? in
+            defer { adding = nil }
+            // What was just written should not have to wait for a long PDF.
+            _ = await save()
+            guard let f = try? await worker.run({ try store.addFile(data, type: "pdf", name: name) }) else { return nil }
+            let new = sizes.enumerated().map { i, s in
+                Page(size: s, paper: Paper(style: .blank, color: .white), background: PDFBackground(file: f.id, page: i))
+            }
+            for n in new { backgrounds.updateValue(n.background, forKey: n.id) }
+            change { e in
+                e.addFile(f)
+                e.insert(new, at: p.flatMap { e.order.firstIndex(of: $0) }.map { $0 + 1 } ?? e.order.count)
+            }
+            return new[0].id
+        }
+        adding = t
+        return await t.value
+    }
+
+    /// Finds out which PDF page is behind each page. A few at a time, so that saving can go on in between.
+    public func readBackgrounds() async {
+        for p in editor.order + editor.trashed where backgrounds[p] == nil {
+            if let page = editor.page(p) { backgrounds.updateValue(page.background, forKey: p) }
+        }
+        let left = (editor.order + editor.trashed).filter { backgrounds[$0] == nil }.compactMap { editor.ref($0) }, store = store
+        for i in stride(from: 0, to: left.count, by: 50) {
+            let some = Array(left[i..<min(i + 50, left.count)])
+            let found = try? await worker.run { some.map { r in (r.id, Result { try store.background(r) }) } }
+            for case (let p, .success(let b)) in found ?? [] { backgrounds.updateValue(b, forKey: p) }
+        }
+    }
+    /// Where each PDF page is in the document now. Call `readBackgrounds` first. Of two copies, the first counts.
+    public var pdfPlaces: [PDFBackground: PageID] {
+        Dictionary(editor.order.compactMap { p in (backgrounds[p] ?? nil).map { ($0, p) } }, uniquingKeysWith: { a, _ in a })
+    }
+    /// PDFs with a page in the document or its trash. An undone one has none.
+    public var pdfsInUse: [FileRef] {
+        let used = Set((editor.order + editor.trashed).compactMap { (backgrounds[$0] ?? nil)?.file })
+        return editor.files.filter { used.contains($0.id) }
+    }
+
     public func undo() { step { $0.undo() } }
     public func redo() { step { $0.redo() } }
     private func step(_ body: (inout DocumentEditor) -> PageID?) {
         var place: PageID?
         change { place = body(&$0) }
-        if let place, place != current { go(to: place) }
+        guard let place else { return }
+        if clear.contains(place) { current = place } else if place != current || !seen.isEmpty { go(to: place) }
     }
     /// Changes page at once, then loads it, unless the person has moved on by then.
     private func go(to p: PageID) {
         current = p
-        Task { if current == p { await show(p) } }
+        jumps += 1
+        Task { if current == p { await load(p); if current == p { await tidy() } } }
     }
 
     private func noteChange() {
@@ -205,28 +364,41 @@ public final class DocumentSession<Drawing> {
         guard editor.hasUnsaved else { return saveState == .saved }
         guard clock.begin() else { return false }
         saveState = clock.state
-        guard let p = editor.takeUnsaved() else { clock.succeeded(); saveState = clock.state; return true }
+        // `_editor`, here and below: what is saved shows nowhere on the page, so the screens need not be drawn again.
+        guard let p = _editor.takeUnsaved() else { clock.succeeded(); saveState = clock.state; return true }
         do {
-            var changed: [PageID: PageContent] = [:]
-            for (id, page) in p.pages {
-                var data: Data?
+            var drawings: [PageID: Drawing] = [:]
+            for id in p.pages.keys {
                 if p.inkChanged.contains(id), let ink = p.ink[id] ?? nil {
                     // Saving "no ink" by mistake would lose it, so stop instead.
                     guard let d = inks[ink] else { throw DiskError.failed("The ink for a page is missing") }
-                    data = codec.encode(d)
+                    drawings[id] = d
                 }
-                changed[id] = PageContent(page: page, ink: data)
             }
-            let store = store, pages = changed, inkChanged = p.inkChanged, list = p.manifest
-            let m = try await worker.run { try store.save(list, changed: pages, inkChanged: inkChanged, now: Date()) }
-            editor.saved(m)
+            let store = store, pages = p.pages, inkChanged = p.inkChanged, list = p.manifest
+            let ink = Carried(value: drawings), encode = Carried(value: codec.encode)
+            let seen = seenFiles
+            let (m, now, kept) = try await worker.run {
+                var list = list
+                // If another app changed the note meanwhile, its version is kept as a note of its own.
+                let kept = try store.keepOutside(seen, saving: Set(pages.keys), &list)
+                var changed: [PageID: PageContent] = [:]
+                for (id, page) in pages { changed[id] = PageContent(page: page, ink: ink.value[id].map(encode.value)) }
+                let m = try store.save(list, changed: changed, inkChanged: inkChanged, now: Date())
+                return (m, store.disk.isShared ? seen.after(m, changed: Set(pages.keys), in: store) : seen, kept)
+            }
+            // Pages may have been loaded during the save.
+            seenFiles.list = now.list
+            seenFiles.files.merge(now.files) { _, new in new }
+            _editor.saved(m)
             clock.succeeded()
             saveState = clock.state
             onSave?(m)
+            if let kept { onOutside?(kept) }
             schedule()
             return !editor.hasUnsaved
         } catch {
-            editor.saveFailed(p)
+            _editor.saveFailed(p)
             clock.failed(Self.reason(error), at: Self.time())
             saveState = clock.state
             schedule()
@@ -243,13 +415,14 @@ public final class DocumentSession<Drawing> {
 
     /// Saves everything before closing. False means something is still unsaved: keep the document open.
     public func finish() async -> Bool {
+        while isAddingFile { if let adding { _ = await adding.value } else { try? await Task.sleep(for: .milliseconds(10)) } }
         editor.endGroup()
         // More than once, because changes can arrive during a save. After a failure, the timer tries again.
         for _ in 0..<3 where editor.hasUnsaved || saving != nil {
             _ = await save()
             if case .failed = saveState { return false }
         }
-        if editor.hasUnsaved { return false }
+        if editor.hasUnsaved || saving != nil { return false }
         timer?.cancel()
         return true
     }
